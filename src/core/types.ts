@@ -9,7 +9,7 @@
 export const PROJECT_FORMAT = 'visual-explanation-studio';
 export const PROJECT_FORMAT_VERSION = 1;
 
-export type ObjectType = 'text' | 'shape' | 'note' | 'image' | 'container';
+export type ObjectType = 'text' | 'shape' | 'note' | 'image' | 'container' | 'drawing';
 export type ShapeKind = 'rect' | 'circle';
 
 export interface Vec2 {
@@ -24,8 +24,18 @@ export interface Size {
 
 /** Object-specific properties. Unknown keys are preserved on round-trip. */
 export interface ObjectProperties {
-  /** Text / note / container title content. */
+  /** Text / container title content. For notes: Markdown source. */
   text?: string;
+  /**
+   * For type === 'drawing': stroke points relative to the object's
+   * bounding-box top-left (position), in workspace units at creation time.
+   * Rendered via an SVG viewBox of the object size, so resizing scales it.
+   */
+  points?: Vec2[];
+  /** For type === 'drawing': stroke color (CSS color). */
+  stroke?: string;
+  /** For type === 'drawing': stroke width in workspace units. */
+  strokeWidth?: number;
   /** Fill/background color (CSS color). */
   fill?: string;
   /** Text color (CSS color). */

@@ -37,7 +37,12 @@ export function createObject(
     },
     note: {
       size: { width: 220, height: 150 },
-      properties: { text: 'A note…', fill: '#f7d774', color: '#3a2f10', fontSize: 16 },
+      properties: {
+        text: '## A note\n\nNotes speak **Markdown**.\n\n- [ ] Try a task\n- Edit me in the inspector',
+        fill: '#f7d774',
+        color: '#3a2f10',
+        fontSize: 16,
+      },
     },
     image: {
       size: { width: 300, height: 200 },
@@ -46,6 +51,10 @@ export function createObject(
     container: {
       size: { width: 420, height: 300 },
       properties: { text: 'Container', fill: 'rgba(124, 92, 255, 0.08)', color: '#c9bcff', fontSize: 16 },
+    },
+    drawing: {
+      size: { width: 200, height: 120 },
+      properties: { points: [], stroke: '#ffb020', strokeWidth: 3 },
     },
   };
   const base = defaults[type];
@@ -59,6 +68,36 @@ export function createObject(
     connections: [],
     ...overrides,
   };
+}
+
+/**
+ * Build a drawing object from stroke points in workspace (world) coordinates.
+ * The bounding box is padded by half the stroke width so the stroke is not
+ * clipped; stored points are relative to the padded box's top-left.
+ */
+export function createDrawingObject(
+  worldPoints: Vec2[],
+  stroke = '#ffb020',
+  strokeWidth = 3,
+): StudioObject {
+  const xs = worldPoints.map((p) => p.x);
+  const ys = worldPoints.map((p) => p.y);
+  const pad = strokeWidth / 2 + 2;
+  const minX = Math.min(...xs) - pad;
+  const minY = Math.min(...ys) - pad;
+  const width = Math.max(12, Math.max(...xs) + pad - minX);
+  const height = Math.max(12, Math.max(...ys) + pad - minY);
+  return createObject('drawing', { x: minX, y: minY }, {
+    size: { width, height },
+    properties: {
+      points: worldPoints.map((p) => ({
+        x: Math.round((p.x - minX) * 10) / 10,
+        y: Math.round((p.y - minY) * 10) / 10,
+      })),
+      stroke,
+      strokeWidth,
+    },
+  });
 }
 
 export function createPage(name: string): Page {
@@ -104,14 +143,34 @@ export function parseProject(raw: unknown): Project {
       if (!o || typeof o.id !== 'string' || typeof o.type !== 'string') {
         throw new Error(`Object ${j} on page ${i} is missing id/type.`);
       }
+      const minSize = o.type === 'drawing' ? 8 : 24;
+      const properties = { ...(o.properties ?? {}) };
+      if (o.type === 'drawing') {
+        // Sanitize stroke data; additive type, so pre-drawing v1 files are
+        // unaffected. Points are relative to the bounding-box top-left.
+        const rawPoints = Array.isArray(properties.points) ? properties.points : [];
+        properties.points = rawPoints
+          .filter(
+            (pt): pt is Vec2 =>
+              !!pt &&
+              typeof pt === 'object' &&
+              Number.isFinite(Number((pt as Vec2).x)) &&
+              Number.isFinite(Number((pt as Vec2).y)),
+          )
+          .map((pt) => ({ x: Number(pt.x), y: Number(pt.y) }));
+        properties.stroke =
+          typeof properties.stroke === 'string' ? properties.stroke : '#ffb020';
+        const w = Number(properties.strokeWidth);
+        properties.strokeWidth = Number.isFinite(w) ? Math.min(40, Math.max(0.5, w)) : 3;
+      }
       return {
         ...o,
         position: { x: Number(o.position?.x ?? 0), y: Number(o.position?.y ?? 0) },
         size: {
-          width: Math.max(24, Number(o.size?.width ?? 200)),
-          height: Math.max(24, Number(o.size?.height ?? 120)),
+          width: Math.max(minSize, Number(o.size?.width ?? 200)),
+          height: Math.max(minSize, Number(o.size?.height ?? 120)),
         },
-        properties: o.properties ?? {},
+        properties,
         children: Array.isArray(o.children) ? o.children : [],
         connections: Array.isArray(o.connections) ? o.connections : [],
       } as StudioObject;
@@ -197,14 +256,33 @@ export function sampleProject(): Project {
     size: { width: 170, height: 170 },
   });
   const note = createObject('note', { x: 680, y: 400 }, {
+    size: { width: 280, height: 230 },
     properties: {
-      text: 'Everything here is an object.\nDrag me, resize me,\nconnect me to something!',
+      text: [
+        '## Everything is an object',
+        '',
+        'Notes speak **Markdown** — headings, *emphasis*, `code`, lists:',
+        '',
+        '- Drag me, resize me',
+        '- Connect me to something',
+        '- [ ] Sketch with the ✏️ Draw tool',
+        '- [x] Read this note',
+        '',
+        '> Double-click a note to edit it.',
+      ].join('\n'),
       fill: '#f7d774',
       color: '#3a2f10',
-      fontSize: 16,
+      fontSize: 15,
     },
   });
-  page1.objects = [title, browser, dns, server, packets, note];
+  // A hand-drawn underline swoosh under the title, showcasing freehand strokes.
+  const swooshPoints: Vec2[] = [];
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24;
+    swooshPoints.push({ x: 66 + t * 470, y: 104 + Math.sin(t * Math.PI * 2.2) * 7 });
+  }
+  const swoosh = createDrawingObject(swooshPoints, '#ffb020', 4);
+  page1.objects = [title, swoosh, browser, dns, server, packets, note];
   const link = (from: StudioObject, to: StudioObject, label: string): Connection => ({
     id: uid('conn'),
     fromId: from.id,

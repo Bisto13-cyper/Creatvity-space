@@ -7,7 +7,7 @@ project JSON export or access to the local backend API.
 ## Mental model
 
 **Everything is an object.** A *Project* contains *Pages*. A Page contains
-*Objects* (text, shapes, notes, images, containers) placed freely on a 2D
+*Objects* (text, shapes, notes, images, containers, drawings) placed freely on a 2D
 workspace, plus *Connections* (labeled arrows) between objects. Coordinates
 are in workspace units; `position` is the object's top-left corner.
 
@@ -39,11 +39,15 @@ are in workspace units; `position` is the object's top-left corner.
 ```jsonc
 {
   "id": "shape-xxxxxxxx",        // stable, unique within the project
-  "type": "shape",               // text | shape | note | image | container
+  "type": "shape",               // text | shape | note | image | container | drawing
   "position": { "x": 60, "y": 170 },
   "size": { "width": 200, "height": 120 },
   "properties": {
-    "text": "Label or content",  // text/note/shape/container
+    "text": "Label or content",  // text/shape/container; for note: Markdown source
+    "points": [{"x": 4, "y": 9}], // drawing only: stroke points RELATIVE to
+                                  // position (bbox top-left); resizing scales
+    "stroke": "#ffb020",          // drawing only: stroke color
+    "strokeWidth": 3,             // drawing only: width in workspace units
     "fill": "#4f6df5",           // background color (CSS color)
     "color": "#ffffff",          // text color
     "fontSize": 19,
@@ -62,6 +66,20 @@ are in workspace units; `position` is the object's top-left corner.
 ```
 
 `fromId`/`toId` must reference objects **on the same page**.
+
+### Notes & drawings
+
+- **Notes** store Markdown in `properties.text`. It is rendered with a safe
+  subset renderer (headings, bold/italic, code, lists, `- [ ]` tasks,
+  blockquotes, links, rules). Raw HTML is escaped, never executed — write
+  Markdown, not HTML. Only http/https/mailto links render as anchors.
+- **Drawings** are one freehand stroke each. `properties.points` are
+  `{x, y}` points relative to `position`; keep them inside
+  `size.width × size.height` (the renderer scales via viewBox, so resizing
+  the object scales the stroke). To create one: pick a bounding box, set
+  `position`/`size` to it, and store points relative to its top-left.
+  `stroke`/`strokeWidth` style it. Agents may create/edit drawings like any
+  object; preserve point order (it is the stroke path).
 
 ## Rules for safe modification
 

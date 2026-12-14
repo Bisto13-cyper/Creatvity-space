@@ -96,6 +96,8 @@ export function Sidebar(p: Props) {
         Shift+click multi-select · Shift+drag marquee.
         <br />
         Ctrl+G group · double-click a group to enter it.
+        <br />
+        P or ✏️ Draw to sketch · notes speak Markdown.
       </div>
     </aside>
   );

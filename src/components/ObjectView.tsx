@@ -1,5 +1,7 @@
-import type { PointerEvent } from 'react';
+import type { MouseEvent, PointerEvent } from 'react';
 import type { StudioObject } from '../core/types';
+import { renderMarkdown } from '../core/markdown';
+import { strokePath } from '../core/drawing';
 
 interface Props {
   object: StudioObject;
@@ -11,13 +13,15 @@ interface Props {
   onPointerDown: (e: PointerEvent, object: StudioObject) => void;
   onResizePointerDown: (e: PointerEvent, object: StudioObject) => void;
   onDoubleClick?: (object: StudioObject) => void;
+  /** Toggle a Markdown task checkbox in a note (source line index). */
+  onToggleTask?: (object: StudioObject, lineIndex: number) => void;
 }
 
 /**
  * DOM renderer for one object. Rendering is isolated behind this component so
  * a Konva/canvas renderer can replace it later without touching the model.
  */
-export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick }: Props) {
+export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask }: Props) {
   const p = object.properties;
   const style: React.CSSProperties = {
     left: object.position.x,
@@ -45,10 +49,44 @@ export function ObjectView({ object, selected, connectSource, showResize, locked
       </div>
     );
   } else if (object.type === 'note') {
+    // renderMarkdown escapes all source HTML first; only its own generated
+    // tags reach the DOM, so dangerouslySetInnerHTML is safe here.
     body = (
-      <div className="obj-note" style={{ background: p.fill ?? '#f7d774' }}>
-        {p.text}
-      </div>
+      <div
+        className="obj-note md"
+        style={{ background: p.fill ?? '#f7d774' }}
+        dangerouslySetInnerHTML={{ __html: renderMarkdown(p.text ?? '') }}
+      />
+    );
+  } else if (object.type === 'drawing') {
+    const points = Array.isArray(p.points) ? p.points : [];
+    body = (
+      <svg
+        className="obj-drawing"
+        viewBox={`0 0 ${object.size.width} ${object.size.height}`}
+        preserveAspectRatio="none"
+        width="100%"
+        height="100%"
+      >
+        {/* Fat invisible hit-stroke so thin drawings are easy to click. */}
+        <path
+          d={strokePath(points)}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={Math.max(14, (p.strokeWidth ?? 3) * 4)}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          pointerEvents="stroke"
+        />
+        <path
+          d={strokePath(points)}
+          fill="none"
+          stroke={p.stroke ?? '#ffb020'}
+          strokeWidth={p.strokeWidth ?? 3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
     );
   } else if (object.type === 'container') {
     body = (
@@ -60,11 +98,32 @@ export function ObjectView({ object, selected, connectSource, showResize, locked
     body = <div className="obj-text">{p.text}</div>;
   }
 
+  const isTaskCheckbox = (target: EventTarget | null): HTMLInputElement | null =>
+    target instanceof HTMLInputElement && target.dataset.mdLine !== undefined ? target : null;
+
+  const handlePointerDown = (e: PointerEvent) => {
+    // Let task checkboxes receive their click instead of starting a drag.
+    if (isTaskCheckbox(e.target)) {
+      e.stopPropagation();
+      return;
+    }
+    onPointerDown(e, object);
+  };
+
+  const handleClick = (e: MouseEvent) => {
+    const box = isTaskCheckbox(e.target);
+    if (box && onToggleTask && !locked) {
+      e.stopPropagation();
+      onToggleTask(object, Number(box.dataset.mdLine));
+    }
+  };
+
   return (
     <div
       className={`obj obj-${object.type} ${selected ? 'is-selected' : ''} ${connectSource ? 'is-connect-source' : ''} ${locked ? 'is-locked' : ''}`}
       style={style}
-      onPointerDown={(e) => onPointerDown(e, object)}
+      onPointerDown={handlePointerDown}
+      onClick={handleClick}
       onDoubleClick={() => onDoubleClick?.(object)}
       data-object-id={object.id}
     >

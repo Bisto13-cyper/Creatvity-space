@@ -6,6 +6,7 @@ import { ObjectView } from './components/ObjectView';
 import { useProjectStore } from './core/store';
 import {
   cloneProject,
+  createDrawingObject,
   createObject,
   createPage,
   createProject,
@@ -14,7 +15,11 @@ import {
   serializeProject,
   uid,
 } from './core/project';
-import type { Group, ObjectType, Page, Project, StudioObject } from './core/types';
+import { strokeLength, strokePath, thinPoints } from './core/drawing';
+import { toggleMarkdownTask } from './core/markdown';
+import type { Group, ObjectType, Page, Project, StudioObject, Vec2 } from './core/types';
+
+const PEN_COLORS = ['#ffb020', '#ff6b7a', '#4f6df5', '#0ea47a', '#f4f4f8', '#7c5cff'];
 
 interface Viewport {
   x: number;
@@ -34,7 +39,8 @@ type DragState =
       moved: boolean;
     }
   | { kind: 'resize'; id: string; startX: number; startY: number; orig: StudioObject; snapshot: Project; moved: boolean }
-  | { kind: 'marquee'; startX: number; startY: number; curX: number; curY: number };
+  | { kind: 'marquee'; startX: number; startY: number; curX: number; curY: number }
+  | { kind: 'draw'; points: Vec2[] };
 
 export default function App() {
   const store = useProjectStore();
@@ -45,6 +51,10 @@ export default function App() {
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [view, setView] = useState<Viewport>({ x: 40, y: 30, scale: 1 });
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
+  const [drawMode, setDrawMode] = useState(false);
+  const [penColor, setPenColor] = useState(PEN_COLORS[0]);
+  const [penWidth, setPenWidth] = useState(3);
+  const [draftStroke, setDraftStroke] = useState<Vec2[] | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
   const canvasRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -149,6 +159,7 @@ export default function App() {
     updatePage({ ...page, objects: [...page.objects, obj] });
     setSelectedIds([obj.id]);
     setEnteredGroupId(null);
+    setDrawMode(false);
   };
 
   /** Remove groups left with <2 members; clear their members' groupId. */
@@ -389,7 +400,10 @@ export default function App() {
 
   /* ---------- connections ---------- */
 
-  const startConnect = (id: string) => setConnectFrom((cur) => (cur === id ? null : id));
+  const startConnect = (id: string) => {
+    setDrawMode(false);
+    setConnectFrom((cur) => (cur === id ? null : id));
+  };
 
   const completeConnect = (targetId: string) => {
     if (!connectFrom || connectFrom === targetId) {
@@ -405,8 +419,39 @@ export default function App() {
 
   /* ---------- pointer interaction ---------- */
 
+  const toWorld = useCallback(
+    (clientX: number, clientY: number): Vec2 => {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect) return { x: 0, y: 0 };
+      return {
+        x: (clientX - rect.left - view.x) / view.scale,
+        y: (clientY - rect.top - view.y) / view.scale,
+      };
+    },
+    [view],
+  );
+
+  const startDraw = (e: PointerEvent) => {
+    (canvasRef.current as HTMLElement)?.setPointerCapture(e.pointerId);
+    const first = toWorld(e.clientX, e.clientY);
+    drag.current = { kind: 'draw', points: [first] };
+    setDraftStroke([first]);
+  };
+
+  const toggleDrawMode = useCallback(() => {
+    setDrawMode((cur) => {
+      if (!cur) setConnectFrom(null);
+      return !cur;
+    });
+    setDraftStroke(null);
+  }, []);
+
   const onCanvasPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return;
+    if (drawMode && e.button === 0 && !e.shiftKey && !spaceDown.current) {
+      startDraw(e);
+      return;
+    }
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     if (e.shiftKey && e.button === 0 && !spaceDown.current) {
       // Shift+drag on empty canvas = marquee selection (pan stays default).
@@ -424,6 +469,10 @@ export default function App() {
     e.stopPropagation();
     if (spaceDown.current || e.button === 1) {
       onCanvasPointerDown(e);
+      return;
+    }
+    if (drawMode && e.button === 0 && !e.shiftKey) {
+      startDraw(e); // sketch over objects too; selection stays untouched
       return;
     }
     if (connectFrom) {
@@ -456,7 +505,33 @@ export default function App() {
     if (obj.groupId && obj.groupId !== enteredGroupId) {
       setEnteredGroupId(obj.groupId);
       setSelectedIds([obj.id]);
+      return;
     }
+    if (obj.type === 'note' && !isLocked(obj)) {
+      // Edit Markdown in the inspector (rendered view stays on canvas).
+      setSelectedIds([obj.id]);
+      window.setTimeout(() => {
+        const el = document.getElementById(`inspector-text-${obj.id}`);
+        if (el instanceof HTMLTextAreaElement) {
+          el.focus();
+          el.setSelectionRange(el.value.length, el.value.length);
+        }
+      }, 0);
+    }
+  };
+
+  const onToggleTask = (obj: StudioObject, lineIndex: number) => {
+    if (isLocked(obj)) return;
+    updateObject(
+      {
+        ...obj,
+        properties: {
+          ...obj.properties,
+          text: toggleMarkdownTask(obj.properties.text ?? '', lineIndex),
+        },
+      },
+      `task-${obj.id}-${lineIndex}`,
+    );
   };
 
   const onResizePointerDown = (e: PointerEvent, obj: StudioObject) => {
@@ -477,6 +552,16 @@ export default function App() {
   const onPointerMove = (e: PointerEvent) => {
     const d = drag.current;
     if (!d) return;
+    if (d.kind === 'draw') {
+      const pt = toWorld(e.clientX, e.clientY);
+      const last = d.points[d.points.length - 1];
+      // Thin while capturing: skip points < ~3 screen px from the last kept.
+      if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 3 / view.scale) {
+        d.points = [...d.points, pt];
+        setDraftStroke(d.points);
+      }
+      return;
+    }
     const dx = e.clientX - d.startX;
     const dy = e.clientY - d.startY;
     if (d.kind === 'pan') {
@@ -503,11 +588,13 @@ export default function App() {
         movedById.set(id, { ...orig, position: { x: orig.position.x + wdx, y: orig.position.y + wdy } });
       }
     } else {
+      const minW = d.orig.type === 'drawing' ? 12 : 36;
+      const minH = d.orig.type === 'drawing' ? 12 : 30;
       movedById.set(d.id, {
         ...d.orig,
         size: {
-          width: Math.max(36, d.orig.size.width + wdx),
-          height: Math.max(30, d.orig.size.height + wdy),
+          width: Math.max(minW, d.orig.size.width + wdx),
+          height: Math.max(minH, d.orig.size.height + wdy),
         },
       });
     }
@@ -525,6 +612,18 @@ export default function App() {
     const d = drag.current;
     drag.current = null;
     if (!d) return;
+    if (d.kind === 'draw') {
+      setDraftStroke(null);
+      const points = thinPoints(d.points, 1.5 / view.scale);
+      // Ignore accidental clicks: need a real stroke, not a dot.
+      if (points.length >= 2 && strokeLength(points) >= 8) {
+        const obj = createDrawingObject(points, penColor, penWidth);
+        updatePage({ ...page, objects: [...page.objects, obj] });
+        setSelectedIds([obj.id]);
+        setEnteredGroupId(null);
+      }
+      return; // stay in draw mode for the next stroke; Esc/tool exits
+    }
     if (d.kind === 'marquee') {
       setMarquee(null);
       const rect = canvasRef.current?.getBoundingClientRect();
@@ -630,7 +729,15 @@ export default function App() {
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0) {
         e.preventDefault();
         deleteObjects(selectedIds);
+      } else if (!mod && key === 'p') {
+        toggleDrawMode();
       } else if (e.key === 'Escape') {
+        if (drawMode) {
+          setDrawMode(false);
+          setDraftStroke(null);
+          drag.current = null;
+          return;
+        }
         setConnectFrom(null);
         if (enteredGroupId) {
           // Exit the group, keeping the whole group selected.
@@ -650,7 +757,7 @@ export default function App() {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection]);
+  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode]);
 
   const center = (o: StudioObject) => ({
     x: o.position.x + o.size.width / 2,
@@ -706,6 +813,46 @@ export default function App() {
             <button className="btn" disabled={!store.canRedo} onClick={store.redo} title="Redo (Ctrl+Shift+Z)">↪ Redo</button>
             <button className="btn" disabled={!canGroup} onClick={groupSelection} title="Group selection (Ctrl+G)">⧉ Group</button>
             <button className="btn" disabled={!canUngroup} onClick={ungroupSelection} title="Ungroup (Ctrl+Shift+G)">Ungroup</button>
+            <button
+              className={`btn ${drawMode ? 'is-active' : ''}`}
+              onClick={toggleDrawMode}
+              title="Freehand draw (P) — drag on canvas to sketch, Esc to exit"
+            >
+              ✏️ Draw
+            </button>
+            {drawMode && (
+              <>
+                <span className="pen-swatches" role="group" aria-label="Pen color">
+                  {PEN_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      className={`pen-swatch ${penColor === c ? 'is-active' : ''}`}
+                      style={{ background: c }}
+                      title={`Pen ${c}`}
+                      onClick={() => setPenColor(c)}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    className="pen-color-input"
+                    value={penColor}
+                    title="Custom pen color"
+                    onChange={(e) => setPenColor(e.target.value)}
+                  />
+                </span>
+                <label className="pen-width" title="Pen width">
+                  <input
+                    type="range"
+                    min={1}
+                    max={16}
+                    step={0.5}
+                    value={penWidth}
+                    onChange={(e) => setPenWidth(Number(e.target.value))}
+                  />
+                  <span>{penWidth}</span>
+                </label>
+              </>
+            )}
           </div>
           <div className="toolbar-group">
             <button className="btn" onClick={() => zoomBy(1 / 1.2)}>−</button>
@@ -756,6 +903,11 @@ export default function App() {
             Connecting… click the target object (Esc to cancel)
           </div>
         )}
+        {drawMode && !connectFrom && (
+          <div className="connect-banner is-draw-banner">
+            ✏️ Draw mode — drag to sketch (Shift+drag still marquees, Space+drag pans, Esc to exit)
+          </div>
+        )}
         {enteredGroupId && (
           <div className="connect-banner is-group-banner">
             Inside group “{groupById.get(enteredGroupId)?.name ?? ''}” — click a member to select it alone, Esc to exit
@@ -764,7 +916,7 @@ export default function App() {
 
         <div
           ref={canvasRef}
-          className="canvas"
+          className={`canvas ${drawMode ? 'is-drawing' : ''}`}
           onPointerDown={onCanvasPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -821,8 +973,21 @@ export default function App() {
                 onPointerDown={onObjectPointerDown}
                 onResizePointerDown={onResizePointerDown}
                 onDoubleClick={onObjectDoubleClick}
+                onToggleTask={onToggleTask}
               />
             ))}
+            {draftStroke && draftStroke.length > 0 && (
+              <svg className="connections draft-stroke" width="1" height="1">
+                <path
+                  d={strokePath(draftStroke)}
+                  fill="none"
+                  stroke={penColor}
+                  strokeWidth={penWidth}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            )}
           </div>
           {marquee && canvasRect && (
             <div
@@ -843,7 +1008,7 @@ export default function App() {
           <span>{page.connections.length} connections</span>
           <span>{selectedIds.length} selected</span>
           <span className="muted">
-            Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group to enter · Ctrl+A all · Ctrl+D duplicate
+            P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group/note · Ctrl+A all · Ctrl+D duplicate
           </span>
           <span className="muted">Autosaved locally · format v{project.version}</span>
         </footer>

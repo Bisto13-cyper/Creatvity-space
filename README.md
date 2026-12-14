@@ -11,7 +11,7 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md).
 
-## Status: Phase 0/1 MVP foundation + Phase 2 workspace (multi-select, grouping, layers)
+## Status: Phase 0/1 MVP + Phase 2 workspace + Phase 3 start (drawing, markdown notes)
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
@@ -32,7 +32,8 @@ FastAPI + SQLite backend skeleton with agent-friendly endpoints.
 
 First open loads a sample project, *How the Internet Works*, across two pages
 (a connected diagram + a pyramid of blocks) so the studio is alive immediately.
-The pyramid blocks are pre-grouped to showcase grouping.
+The pyramid blocks are pre-grouped to showcase grouping; page 1 has a
+markdown note and a hand-drawn underline to showcase notes + drawing.
 
 ### Multi-select, grouping & layers
 
@@ -60,6 +61,30 @@ The pyramid blocks are pre-grouped to showcase grouping.
 - Undo/redo covers multi-move, group/ungroup, bulk delete/duplicate, layer
   reorder, visibility/lock toggles, and align/distribute.
 
+### Freehand drawing & markdown notes
+
+- **Drawing:** toolbar **✏️ Draw** (or `P`) toggles draw mode — drag on the
+  canvas (even over objects) to sketch a stroke with live preview; preset
+  pen colors + custom color + width slider appear in the toolbar. Esc or the
+  tool button exits; you stay in draw mode between strokes. Points are
+  thinned while capturing and accidental clicks are discarded. A stroke
+  becomes a `drawing` object: selectable (fat invisible hit-stroke),
+  draggable, groupable, layerable (✏️ in layers), connectable, duplicable;
+  the inspector edits stroke color/width, and resizing scales the stroke.
+  Model: `properties.points` are relative to the object's bounding-box
+  top-left, rendered via an SVG viewBox of the object size. Additive type —
+  format stays **version 1**.
+- **Markdown notes:** note `properties.text` is Markdown source, rendered
+  formatted on the canvas. Double-click a note to edit the source in the
+  inspector (typing coalesces into one undo step). Supported: `#`–`######`
+  headings, **bold**, *italic*, `code`, fenced code blocks, bullet/numbered
+  lists, `- [ ]` task lists (checkboxes toggle on the canvas and write back
+  to the source), blockquotes, links, horizontal rules, strikethrough.
+  Rendering is a small safe renderer (`src/core/markdown.ts`): source HTML is
+  escaped before any transform, so raw HTML/scripts can never execute, and
+  only http/https/mailto links become anchors. Layers show the first line
+  as plain text.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -71,6 +96,7 @@ The pyramid blocks are pre-grouped to showcase grouping.
 | Ctrl/Cmd+G · Ctrl+Shift+G | Group · ungroup |
 | Double-click group · Esc | Enter group · exit / clear |
 | Ctrl/Cmd+D | Duplicate selection |
+| P · Esc | Toggle draw mode · exit draw/connect/group |
 | Delete / Backspace | Delete selection (locked objects are kept) |
 | Space+drag / drag background · scroll | Pan · zoom |
 
@@ -81,6 +107,8 @@ src/
   core/
     types.ts     Object model: Project / Page / StudioObject / Connection
     project.ts   Create, sample, serialize, validate-lite, import/export
+    drawing.ts   Stroke thinning / length / smooth SVG path
+    markdown.ts  Safe Markdown renderer for notes (escape-first)
     store.ts     State + undo/redo history + localStorage autosave
   components/
     Sidebar.tsx    Project name, pages, object palette
@@ -159,8 +187,9 @@ Projects are versioned JSON documents. Stable ids, no embedded binaries
 }
 ```
 
-Object types in the MVP: `text`, `shape` (`rect`/`circle`), `note`, `image`,
-`container`. Objects may also carry `groupId` (grouping), `visible`, and
+Object types: `text`, `shape` (`rect`/`circle`), `note` (Markdown source in
+`properties.text`), `image`, `container`, `drawing` (`properties.points`
+relative to the bounding box, plus `stroke`/`strokeWidth`). Objects may also carry `groupId` (grouping), `visible`, and
 `locked`; pages carry a `groups` array. All are additive and optional, so
 older v1 files remain valid. The model already carries `children` (nesting)
 and `connections` so later phases extend rather than break the format. See
@@ -168,15 +197,17 @@ and `connections` so later phases extend rather than break the format. See
 
 Known limitations of this slice: no nested groups (grouping a selection that
 contains groups merges them into one), containers are still visual only
-(children are modeled, not yet interactive), and layer drag-reorder uses
-HTML5 drag events (↑/↓ buttons are the precise alternative).
+(children are modeled, not yet interactive), layer drag-reorder uses HTML5
+drag events (↑/↓ buttons are the precise alternative), drawing is one stroke
+per object (no eraser/multi-stroke objects yet), and Markdown is a safe
+subset (no raw HTML, images, tables, or nested lists).
 
 ## Roadmap summary
 
 0. **Prototype** — validate concepts/rendering (this MVP's SVG/DOM hybrid).
 1. **Foundation & Project Core** — object model, format, state, history, FastAPI/SQLite. ← *this codebase*
 2. Workspace engine — grouping ✓, layers panel ✓, multi-select ✓; nested pages/workspaces and performance next.
-3. Basic objects & content — drawing, markdown notes, asset management.
+3. Basic objects & content — drawing ✓, markdown notes ✓; asset management next.
 4. Connections & advanced structures — flowcharts, composite structures, custom nodes.
 5. Animation & interactive explanation — GSAP timeline, story mode.
 6. Code Studio — sandboxed JavaScript per object/project.

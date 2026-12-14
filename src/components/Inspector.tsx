@@ -1,4 +1,5 @@
 import type { Connection, Page, StudioObject } from '../core/types';
+import { markdownPreview } from '../core/markdown';
 
 interface Props {
   /** Currently selected objects (0, 1, or many). */
@@ -23,7 +24,9 @@ interface Props {
 function labelFor(page: Page, id: string): string {
   const o = page.objects.find((x) => x.id === id);
   if (!o) return '(deleted)';
-  const text = (o.properties.text ?? '').split('\n')[0].slice(0, 24);
+  if (o.type === 'drawing') return 'Drawing';
+  const raw = o.properties.text ?? '';
+  const text = o.type === 'note' ? markdownPreview(raw, 24) : raw.split('\n')[0].slice(0, 24);
   return text || o.type;
 }
 
@@ -115,16 +118,30 @@ export function Inspector(p: Props) {
       </div>
       <fieldset className="inspector-fields" disabled={o.locked === true}>
 
-      {o.type !== 'image' && (
+      {o.type !== 'image' && o.type !== 'drawing' && (
         <>
-          <label className="field-label">Text</label>
+          <label className="field-label">{o.type === 'note' ? 'Markdown' : 'Text'}</label>
           <textarea
-            className="text-input"
-            rows={3}
+            id={`inspector-text-${o.id}`}
+            className={`text-input ${o.type === 'note' ? 'md-source' : ''}`}
+            rows={o.type === 'note' ? 9 : 3}
             value={o.properties.text ?? ''}
             onChange={(e) => setProp({ text: e.target.value }, `text-${o.id}`)}
           />
+          {o.type === 'note' && (
+            <p className="muted small">
+              Supports # headings, **bold**, *italic*, `code`, lists, - [ ] tasks,
+              &gt; quotes, links. Rendered live on the canvas; task checkboxes
+              toggle there too.
+            </p>
+          )}
         </>
+      )}
+      {o.type === 'drawing' && (
+        <p className="muted small">
+          Freehand stroke · {Array.isArray(o.properties.points) ? o.properties.points.length : 0} points.
+          Resizing the object scales the stroke.
+        </p>
       )}
       {o.type === 'image' && (
         <>
@@ -139,35 +156,68 @@ export function Inspector(p: Props) {
       )}
 
       <div className="grid-2">
-        <div>
-          <label className="field-label">Fill</label>
-          <input
-            type="color"
-            className="color-input"
-            value={toHex(o.properties.fill)}
-            onChange={(e) => setProp({ fill: e.target.value }, `fill-${o.id}`)}
-          />
-        </div>
-        <div>
-          <label className="field-label">Text color</label>
-          <input
-            type="color"
-            className="color-input"
-            value={toHex(o.properties.color, '#ffffff')}
-            onChange={(e) => setProp({ color: e.target.value }, `color-${o.id}`)}
-          />
-        </div>
-        <div>
-          <label className="field-label">Font size</label>
-          <input
-            type="number"
-            className="text-input"
-            min={8}
-            max={96}
-            value={o.properties.fontSize ?? 16}
-            onChange={(e) => setProp({ fontSize: Number(e.target.value) || 16 }, `fs-${o.id}`)}
-          />
-        </div>
+        {o.type === 'drawing' ? (
+          <>
+            <div>
+              <label className="field-label">Stroke color</label>
+              <input
+                type="color"
+                className="color-input"
+                value={toHex(o.properties.stroke, '#ffb020')}
+                onChange={(e) => setProp({ stroke: e.target.value }, `stroke-${o.id}`)}
+              />
+            </div>
+            <div>
+              <label className="field-label">Stroke width</label>
+              <input
+                type="number"
+                className="text-input"
+                min={1}
+                max={40}
+                step={0.5}
+                value={o.properties.strokeWidth ?? 3}
+                onChange={(e) =>
+                  setProp(
+                    { strokeWidth: Math.min(40, Math.max(0.5, Number(e.target.value) || 3)) },
+                    `sw-${o.id}`,
+                  )
+                }
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <label className="field-label">Fill</label>
+              <input
+                type="color"
+                className="color-input"
+                value={toHex(o.properties.fill)}
+                onChange={(e) => setProp({ fill: e.target.value }, `fill-${o.id}`)}
+              />
+            </div>
+            <div>
+              <label className="field-label">Text color</label>
+              <input
+                type="color"
+                className="color-input"
+                value={toHex(o.properties.color, '#ffffff')}
+                onChange={(e) => setProp({ color: e.target.value }, `color-${o.id}`)}
+              />
+            </div>
+            <div>
+              <label className="field-label">Font size</label>
+              <input
+                type="number"
+                className="text-input"
+                min={8}
+                max={96}
+                value={o.properties.fontSize ?? 16}
+                onChange={(e) => setProp({ fontSize: Number(e.target.value) || 16 }, `fs-${o.id}`)}
+              />
+            </div>
+          </>
+        )}
         {o.type === 'shape' && (
           <div>
             <label className="field-label">Shape</label>
@@ -204,9 +254,9 @@ export function Inspector(p: Props) {
           <input
             type="number"
             className="text-input"
-            min={24}
+            min={o.type === 'drawing' ? 8 : 24}
             value={Math.round(o.size.width)}
-            onChange={(e) => set({ size: { ...o.size, width: Math.max(24, Number(e.target.value) || 24) } }, `w-${o.id}`)}
+            onChange={(e) => set({ size: { ...o.size, width: Math.max(o.type === 'drawing' ? 8 : 24, Number(e.target.value) || 24) } }, `w-${o.id}`)}
           />
         </div>
         <div>
@@ -214,9 +264,9 @@ export function Inspector(p: Props) {
           <input
             type="number"
             className="text-input"
-            min={24}
+            min={o.type === 'drawing' ? 8 : 24}
             value={Math.round(o.size.height)}
-            onChange={(e) => set({ size: { ...o.size, height: Math.max(24, Number(e.target.value) || 24) } }, `h-${o.id}`)}
+            onChange={(e) => set({ size: { ...o.size, height: Math.max(o.type === 'drawing' ? 8 : 24, Number(e.target.value) || 24) } }, `h-${o.id}`)}
           />
         </div>
       </div>

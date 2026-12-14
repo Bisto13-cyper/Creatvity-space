@@ -1,5 +1,6 @@
 import { useState, type DragEvent, type MouseEvent } from 'react';
 import type { Group, Page, StudioObject } from '../core/types';
+import { markdownPreview } from '../core/markdown';
 
 interface Props {
   page: Page;
@@ -22,10 +23,15 @@ const TYPE_ICON: Record<StudioObject['type'], string> = {
   note: '🗒',
   image: '🖼',
   container: '▦',
+  drawing: '✏️',
 };
 
 export function objectLabel(o: StudioObject): string {
-  const text = (o.properties.text ?? '').split('\n')[0].trim().slice(0, 28);
+  if (o.type === 'drawing') return 'Drawing';
+  const raw = o.properties.text ?? '';
+  const text = o.type === 'note'
+    ? markdownPreview(raw)
+    : raw.split('\n')[0].trim().slice(0, 28);
   return text || o.type;
 }
 
