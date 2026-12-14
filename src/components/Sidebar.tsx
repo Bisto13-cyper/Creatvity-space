@@ -26,7 +26,7 @@ export function Sidebar(p: Props) {
         <div className="brand-mark">◆</div>
         <div>
           <div className="brand-name">Visual Explanation</div>
-          <div className="brand-sub">Studio · Phase 0/1 MVP</div>
+          <div className="brand-sub">Studio · Phase 2 workspace</div>
         </div>
       </div>
 
@@ -91,7 +91,11 @@ export function Sidebar(p: Props) {
       <div className="sidebar-foot">
         Everything is an object.
         <br />
-        Drag the background to pan · scroll to zoom.
+        Drag background to pan · scroll to zoom.
+        <br />
+        Shift+click multi-select · Shift+drag marquee.
+        <br />
+        Ctrl+G group · double-click a group to enter it.
       </div>
     </aside>
   );

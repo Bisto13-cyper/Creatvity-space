@@ -2,6 +2,7 @@ import {
   PROJECT_FORMAT,
   PROJECT_FORMAT_VERSION,
   type Connection,
+  type Group,
   type ObjectType,
   type Page,
   type Project,
@@ -61,7 +62,7 @@ export function createObject(
 }
 
 export function createPage(name: string): Page {
-  return { id: uid('page'), name, objects: [], connections: [] };
+  return { id: uid('page'), name, objects: [], connections: [], groups: [] };
 }
 
 export function createProject(name = 'Untitled Explanation'): Project {
@@ -115,6 +116,33 @@ export function parseProject(raw: unknown): Project {
         connections: Array.isArray(o.connections) ? o.connections : [],
       } as StudioObject;
     });
+    const rawGroups = Array.isArray((page as Page).groups) ? (page as Page).groups : [];
+    const groups: Group[] = [];
+    const groupIds = new Set<string>();
+    for (const g of rawGroups) {
+      if (g && typeof g.id === 'string' && !groupIds.has(g.id)) {
+        groupIds.add(g.id);
+        groups.push({
+          id: g.id,
+          name: typeof g.name === 'string' ? g.name : 'Group',
+          visible: g.visible !== false,
+          locked: g.locked === true,
+        });
+      }
+    }
+    for (const o of objects) {
+      // Drop dangling group references; normalize additive optional fields so
+      // pre-grouping v1 files (no groupId/visible/locked) load cleanly.
+      o.groupId = typeof o.groupId === 'string' && groupIds.has(o.groupId) ? o.groupId : null;
+      o.visible = o.visible !== false;
+      o.locked = o.locked === true;
+    }
+    // Dissolve groups left with fewer than two members.
+    const memberCount = new Map<string, number>();
+    for (const o of objects) if (o.groupId) memberCount.set(o.groupId, (memberCount.get(o.groupId) ?? 0) + 1);
+    const liveGroups = groups.filter((g) => (memberCount.get(g.id) ?? 0) >= 2);
+    const liveIds = new Set(liveGroups.map((g) => g.id));
+    for (const o of objects) if (o.groupId && !liveIds.has(o.groupId)) o.groupId = null;
     const ids = new Set(objects.map((o) => o.id));
     const connections = (Array.isArray(page.connections) ? page.connections : []).filter(
       (c): c is Connection => !!c && ids.has(c.fromId) && ids.has(c.toId),
@@ -124,6 +152,7 @@ export function parseProject(raw: unknown): Project {
       name: typeof page.name === 'string' ? page.name : `Page ${i + 1}`,
       objects,
       connections,
+      groups: liveGroups,
     };
   });
   const activePageId = pages.some((pg) => pg.id === p.activePageId) ? p.activePageId! : pages[0].id;
@@ -197,6 +226,8 @@ export function sampleProject(): Project {
     ['Information', '#0ea47a', 440],
     ['Data', '#f59e0b', 560],
   ];
+  const pyramidGroupId = uid('group');
+  page2.groups = [{ id: pyramidGroupId, name: 'Pyramid', visible: true, locked: false }];
   page2.objects = [
     createObject('text', { x: 200, y: 20 }, {
       properties: { text: 'From Data to Wisdom', fontSize: 32, color: '#f4f4f8' },
@@ -206,6 +237,7 @@ export function sampleProject(): Project {
       createObject('shape', { x: 430 - width / 2, y: 110 + i * 118 }, {
         size: { width, height: 104 },
         properties: { text: label, shape: 'rect', fill, color: '#fff', fontSize: 20 },
+        groupId: pyramidGroupId,
       }),
     ),
     createObject('note', { x: 820, y: 160 }, {

@@ -5,15 +5,19 @@ interface Props {
   object: StudioObject;
   selected: boolean;
   connectSource: boolean;
+  /** Show the resize handle (single, unlocked selection only). */
+  showResize?: boolean;
+  locked?: boolean;
   onPointerDown: (e: PointerEvent, object: StudioObject) => void;
   onResizePointerDown: (e: PointerEvent, object: StudioObject) => void;
+  onDoubleClick?: (object: StudioObject) => void;
 }
 
 /**
  * DOM renderer for one object. Rendering is isolated behind this component so
  * a Konva/canvas renderer can replace it later without touching the model.
  */
-export function ObjectView({ object, selected, connectSource, onPointerDown, onResizePointerDown }: Props) {
+export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick }: Props) {
   const p = object.properties;
   const style: React.CSSProperties = {
     left: object.position.x,
@@ -58,13 +62,14 @@ export function ObjectView({ object, selected, connectSource, onPointerDown, onR
 
   return (
     <div
-      className={`obj obj-${object.type} ${selected ? 'is-selected' : ''} ${connectSource ? 'is-connect-source' : ''}`}
+      className={`obj obj-${object.type} ${selected ? 'is-selected' : ''} ${connectSource ? 'is-connect-source' : ''} ${locked ? 'is-locked' : ''}`}
       style={style}
       onPointerDown={(e) => onPointerDown(e, object)}
+      onDoubleClick={() => onDoubleClick?.(object)}
       data-object-id={object.id}
     >
       {body}
-      {selected && (
+      {(showResize ?? selected) && (
         <div
           className="obj-resize-handle"
           title="Drag to resize"

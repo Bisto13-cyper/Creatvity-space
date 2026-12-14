@@ -27,7 +27,8 @@ are in workspace units; `position` is the object's top-left corner.
       "id": "page-xxxxxxxx",
       "name": "Page name",
       "objects": [ /* StudioObject[] — array order = layer order (later = on top) */ ],
-      "connections": [ /* Connection[] */ ]
+      "connections": [ /* Connection[] */ ],
+      "groups": [ /* Group[] — may be absent in older v1 files; treat as [] */ ]
     }
   ]
 }
@@ -72,7 +73,11 @@ are in workspace units; `position` is the object's top-left corner.
 4. **Validate before writing.** Every connection endpoint exists on its page;
    `activePageId` exists; sizes are positive; `version` is supported (1).
 5. **Minimal, targeted edits.** Change only what the task requires; keep
-   object order (layering) unless reordering is the task.
+   object order (layering) unless reordering is the task. Keep group members
+   contiguous, keep `groupId` pointing at an existing group on the same page
+   (or `null`), and don't delete/rename groups the user made unless asked.
+   Respect `locked`/`visible`: don't move or delete locked objects, and don't
+   assume hidden objects are gone.
 6. **Layout sense.** Default object size ≈ 200×120; leave ≥ 40 units between
    objects; titles at the top; flow usually left→right or top→bottom.
 7. **Update `updatedAt`** and return the complete document (or use the API

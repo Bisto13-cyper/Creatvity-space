@@ -49,6 +49,25 @@ export interface StudioObject {
   children: string[];
   /** Ids of connections touching this object (mirror of page.connections). */
   connections: string[];
+  /**
+   * Group this object belongs to (see Page.groups), or null/undefined when
+   * ungrouped. Additive optional field: v1 files without it load as ungrouped.
+   */
+  groupId?: string | null;
+  /** Hidden objects are not rendered/selectable on canvas. Default true. */
+  visible?: boolean;
+  /** Locked objects cannot be dragged, edited, or deleted. Default false. */
+  locked?: boolean;
+}
+
+/** A named set of objects on a page that select/move/layer as one unit. */
+export interface Group {
+  id: string;
+  name: string;
+  /** Group-level visibility; hiding a group hides all members. Default true. */
+  visible?: boolean;
+  /** Group-level lock; locking a group locks all members. Default false. */
+  locked?: boolean;
 }
 
 export interface Connection {
@@ -63,6 +82,8 @@ export interface Page {
   name: string;
   objects: StudioObject[];
   connections: Connection[];
+  /** Groups on this page. Members reference a group via StudioObject.groupId. */
+  groups: Group[];
 }
 
 export interface Project {

@@ -1,16 +1,23 @@
 import type { Connection, Page, StudioObject } from '../core/types';
 
 interface Props {
-  object: StudioObject | null;
+  /** Currently selected objects (0, 1, or many). */
+  objects: StudioObject[];
   page: Page;
   connecting: boolean;
   onChange: (object: StudioObject, coalesceKey?: string) => void;
-  onDelete: (id: string) => void;
-  onDuplicate: (id: string) => void;
+  onDelete: (ids: string[]) => void;
+  onDuplicate: (ids: string[]) => void;
   onReorder: (id: string, dir: 1 | -1) => void;
   onStartConnect: (id: string) => void;
   onDeleteConnection: (id: string) => void;
   onRenameConnection: (id: string, label: string) => void;
+  onGroup: () => void;
+  onUngroup: () => void;
+  onAlign: (axis: 'left' | 'top') => void;
+  onDistributeHorizontal: () => void;
+  onToggleVisible: (id: string) => void;
+  onToggleLocked: (id: string) => void;
 }
 
 function labelFor(page: Page, id: string): string {
@@ -21,7 +28,49 @@ function labelFor(page: Page, id: string): string {
 }
 
 export function Inspector(p: Props) {
-  const o = p.object;
+  const o = p.objects.length === 1 ? p.objects[0] : null;
+  if (p.objects.length > 1) {
+    const ids = p.objects.map((x) => x.id);
+    const groupIds = new Set(p.objects.map((x) => x.groupId).filter(Boolean));
+    const allSameGroup = groupIds.size === 1 && p.objects.every((x) => x.groupId);
+    return (
+      <aside className="inspector">
+        <div className="section-head"><span>{p.objects.length} objects selected</span></div>
+        <p className="muted small">
+          {p.objects.map((x) => labelFor(p.page, x.id)).join(' · ')}
+        </p>
+        <div className="btn-row">
+          {allSameGroup ? (
+            <button className="btn" onClick={p.onUngroup} title="Ungroup (Ctrl+Shift+G)">Ungroup</button>
+          ) : (
+            <button className="btn" onClick={p.onGroup} title="Group (Ctrl+G)">⧉ Group</button>
+          )}
+          {groupIds.size > 0 && !allSameGroup && (
+            <button className="btn" onClick={p.onUngroup} title="Ungroup (Ctrl+Shift+G)">Ungroup</button>
+          )}
+          <button className="btn" onClick={() => p.onDuplicate(ids)}>Duplicate all</button>
+          <button className="btn danger" onClick={() => p.onDelete(ids)}>Delete all</button>
+        </div>
+        <div className="section-head"><span>Align</span></div>
+        <div className="btn-row">
+          <button className="btn" onClick={() => p.onAlign('left')}>Align left</button>
+          <button className="btn" onClick={() => p.onAlign('top')}>Align top</button>
+          <button
+            className="btn"
+            disabled={p.objects.length < 3}
+            onClick={p.onDistributeHorizontal}
+            title="Evenly space 3+ objects horizontally"
+          >
+            Distribute ↔
+          </button>
+        </div>
+        <p className="muted small">
+          Drag any selected object to move them together. Shift/Ctrl/Cmd+click
+          toggles selection; Shift+drag on empty canvas marquees.
+        </p>
+      </aside>
+    );
+  }
   if (!o) {
     return (
       <aside className="inspector">
@@ -50,9 +99,21 @@ export function Inspector(p: Props) {
   return (
     <aside className="inspector">
       <div className="section-head">
-        <span>{o.type}</span>
+        <span>{o.type}{o.groupId ? ' · grouped' : ''}{o.locked ? ' · 🔒 locked' : ''}</span>
         <span className="muted small">{o.id}</span>
       </div>
+      <div className="btn-row">
+        <button className="btn" onClick={() => p.onToggleVisible(o.id)}>
+          {o.visible === false ? '👁 Show' : '🚫 Hide'}
+        </button>
+        <button className="btn" onClick={() => p.onToggleLocked(o.id)}>
+          {o.locked ? '🔓 Unlock' : '🔒 Lock'}
+        </button>
+        {o.groupId && (
+          <button className="btn" onClick={p.onUngroup} title="Ungroup (Ctrl+Shift+G)">Ungroup</button>
+        )}
+      </div>
+      <fieldset className="inspector-fields" disabled={o.locked === true}>
 
       {o.type !== 'image' && (
         <>
@@ -161,12 +222,13 @@ export function Inspector(p: Props) {
       </div>
 
       <div className="btn-row">
-        <button className="btn" onClick={() => p.onDuplicate(o.id)}>Duplicate</button>
+        <button className="btn" onClick={() => p.onDuplicate([o.id])}>Duplicate</button>
         <button className="btn" onClick={() => p.onReorder(o.id, 1)} title="Bring forward">↑ Layer</button>
         <button className="btn" onClick={() => p.onReorder(o.id, -1)} title="Send backward">↓ Layer</button>
-        <button className="btn danger" onClick={() => p.onDelete(o.id)}>Delete</button>
+        <button className="btn danger" onClick={() => p.onDelete([o.id])}>Delete</button>
       </div>
 
+      </fieldset>
       <div className="section-head"><span>Connections</span></div>
       <button
         className={`btn wide ${p.connecting ? 'is-active' : ''}`}

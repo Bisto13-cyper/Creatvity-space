@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { Inspector } from './components/Inspector';
+import { LayersPanel } from './components/LayersPanel';
 import { ObjectView } from './components/ObjectView';
 import { useProjectStore } from './core/store';
 import {
@@ -13,7 +14,7 @@ import {
   serializeProject,
   uid,
 } from './core/project';
-import type { ObjectType, Page, Project, StudioObject } from './core/types';
+import type { Group, ObjectType, Page, Project, StudioObject } from './core/types';
 
 interface Viewport {
   x: number;
@@ -23,13 +24,25 @@ interface Viewport {
 
 type DragState =
   | { kind: 'pan'; startX: number; startY: number; view: Viewport }
-  | { kind: 'move'; id: string; startX: number; startY: number; orig: StudioObject; snapshot: Project; moved: boolean }
-  | { kind: 'resize'; id: string; startX: number; startY: number; orig: StudioObject; snapshot: Project; moved: boolean };
+  | {
+      kind: 'move';
+      ids: string[];
+      startX: number;
+      startY: number;
+      orig: Map<string, StudioObject>;
+      snapshot: Project;
+      moved: boolean;
+    }
+  | { kind: 'resize'; id: string; startX: number; startY: number; orig: StudioObject; snapshot: Project; moved: boolean }
+  | { kind: 'marquee'; startX: number; startY: number; curX: number; curY: number };
 
 export default function App() {
   const store = useProjectStore();
   const { project } = store;
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  /** Group the user has double-clicked into: members select individually. */
+  const [enteredGroupId, setEnteredGroupId] = useState<string | null>(null);
+  const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [view, setView] = useState<Viewport>({ x: 40, y: 30, scale: 1 });
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
@@ -42,7 +55,38 @@ export default function App() {
     () => project.pages.find((p) => p.id === project.activePageId) ?? project.pages[0],
     [project],
   );
-  const selected = page.objects.find((o) => o.id === selectedId) ?? null;
+  const groupById = useMemo(() => new Map(page.groups.map((g) => [g.id, g])), [page.groups]);
+  const selectedObjects = useMemo(
+    () => page.objects.filter((o) => selectedIds.includes(o.id)),
+    [page.objects, selectedIds],
+  );
+
+  const isVisible = useCallback(
+    (o: StudioObject) => o.visible !== false && (!o.groupId || groupById.get(o.groupId)?.visible !== false),
+    [groupById],
+  );
+  const isLocked = useCallback(
+    (o: StudioObject) => o.locked === true || (!!o.groupId && groupById.get(o.groupId)?.locked === true),
+    [groupById],
+  );
+
+  /** Expand ids to whole groups (unless that group is currently entered). */
+  const expandToGroups = useCallback(
+    (ids: string[]): string[] => {
+      const out = new Set<string>();
+      for (const id of ids) {
+        const obj = page.objects.find((o) => o.id === id);
+        if (!obj) continue;
+        if (obj.groupId && obj.groupId !== enteredGroupId) {
+          for (const m of page.objects) if (m.groupId === obj.groupId) out.add(m.id);
+        } else {
+          out.add(obj.id);
+        }
+      }
+      return [...out];
+    },
+    [page.objects, enteredGroupId],
+  );
 
   const updatePage = useCallback(
     (nextPage: Page, coalesceKey?: string) => {
@@ -64,6 +108,29 @@ export default function App() {
     [page, updatePage],
   );
 
+  const clearSelection = useCallback(() => {
+    setSelectedIds([]);
+    setEnteredGroupId(null);
+  }, []);
+
+  /** Select ids (group-expanded); additive toggles them in/out. */
+  const selectIds = useCallback(
+    (ids: string[], additive: boolean) => {
+      const expanded = expandToGroups(ids);
+      if (!additive) {
+        setSelectedIds(expanded);
+        return;
+      }
+      setSelectedIds((cur) => {
+        const allIn = expanded.every((id) => cur.includes(id));
+        return allIn
+          ? cur.filter((id) => !expanded.includes(id))
+          : [...new Set([...cur, ...expanded])];
+      });
+    },
+    [expandToGroups],
+  );
+
   /* ---------- object actions ---------- */
 
   const addObject = (type: ObjectType, shape?: 'rect' | 'circle') => {
@@ -80,33 +147,86 @@ export default function App() {
       obj = { ...obj, properties: { ...obj.properties, src } };
     }
     updatePage({ ...page, objects: [...page.objects, obj] });
-    setSelectedId(obj.id);
+    setSelectedIds([obj.id]);
+    setEnteredGroupId(null);
   };
 
-  const deleteObject = useCallback(
-    (id: string) => {
+  /** Remove groups left with <2 members; clear their members' groupId. */
+  const pruneGroups = (objects: StudioObject[], groups: Group[]): { objects: StudioObject[]; groups: Group[] } => {
+    const count = new Map<string, number>();
+    for (const o of objects) if (o.groupId) count.set(o.groupId, (count.get(o.groupId) ?? 0) + 1);
+    const live = groups.filter((g) => (count.get(g.id) ?? 0) >= 2);
+    const liveIds = new Set(live.map((g) => g.id));
+    return {
+      groups: live,
+      objects: objects.map((o) =>
+        o.groupId && !liveIds.has(o.groupId) ? { ...o, groupId: null } : o,
+      ),
+    };
+  };
+
+  const deleteObjects = useCallback(
+    (ids: string[]) => {
+      const removable = new Set(
+        page.objects.filter((o) => ids.includes(o.id) && !isLocked(o)).map((o) => o.id),
+      );
+      if (removable.size === 0) return;
+      const remaining = page.objects.filter((o) => !removable.has(o.id));
+      const pruned = pruneGroups(remaining, page.groups);
       updatePage({
         ...page,
-        objects: page.objects.filter((o) => o.id !== id),
-        connections: page.connections.filter((c) => c.fromId !== id && c.toId !== id),
+        objects: pruned.objects,
+        groups: pruned.groups,
+        connections: page.connections.filter((c) => !removable.has(c.fromId) && !removable.has(c.toId)),
       });
-      if (selectedId === id) setSelectedId(null);
+      setSelectedIds((cur) => cur.filter((id) => !removable.has(id)));
     },
-    [page, selectedId, updatePage],
+    [page, isLocked, updatePage],
   );
 
-  const duplicateObject = (id: string) => {
-    const orig = page.objects.find((o) => o.id === id);
-    if (!orig) return;
-    const copy: StudioObject = {
-      ...JSON.parse(JSON.stringify(orig)),
-      id: uid(orig.type),
-      position: { x: orig.position.x + 28, y: orig.position.y + 28 },
-      connections: [],
-    };
-    updatePage({ ...page, objects: [...page.objects, copy] });
-    setSelectedId(copy.id);
-  };
+  const duplicateObjects = useCallback(
+    (ids: string[]) => {
+      const originals = page.objects.filter((o) => ids.includes(o.id));
+      if (originals.length === 0) return;
+      const idMap = new Map<string, string>();
+      for (const o of originals) idMap.set(o.id, uid(o.type));
+
+      // A group is copied as a new group only when all its members are duplicated.
+      const groupMap = new Map<string, string>();
+      const newGroups: Group[] = [];
+      for (const g of page.groups) {
+        const members = page.objects.filter((o) => o.groupId === g.id);
+        if (members.length > 0 && members.every((m) => idMap.has(m.id))) {
+          const copyId = uid('group');
+          groupMap.set(g.id, copyId);
+          newGroups.push({ ...g, id: copyId, name: `${g.name} copy` });
+        }
+      }
+
+      const copies: StudioObject[] = originals.map((orig) => ({
+        ...(JSON.parse(JSON.stringify(orig)) as StudioObject),
+        id: idMap.get(orig.id)!,
+        position: { x: orig.position.x + 28, y: orig.position.y + 28 },
+        groupId: orig.groupId ? (groupMap.get(orig.groupId) ?? null) : null,
+        locked: false,
+        connections: [],
+      }));
+      // Remap connections internal to the duplicated set.
+      const newConnections = page.connections
+        .filter((c) => idMap.has(c.fromId) && idMap.has(c.toId))
+        .map((c) => ({ ...c, id: uid('conn'), fromId: idMap.get(c.fromId)!, toId: idMap.get(c.toId)! }));
+
+      updatePage({
+        ...page,
+        objects: [...page.objects, ...copies],
+        groups: [...page.groups, ...newGroups],
+        connections: [...page.connections, ...newConnections],
+      });
+      setSelectedIds(copies.map((c) => c.id));
+      setEnteredGroupId(null);
+    },
+    [page, updatePage],
+  );
 
   const reorderObject = (id: string, dir: 1 | -1) => {
     const idx = page.objects.findIndex((o) => o.id === id);
@@ -114,6 +234,156 @@ export default function App() {
     if (idx < 0 || swap < 0 || swap >= page.objects.length) return;
     const objects = [...page.objects];
     [objects[idx], objects[swap]] = [objects[swap], objects[idx]];
+    updatePage({ ...page, objects });
+  };
+
+  /* ---------- grouping ---------- */
+
+  const groupSelection = useCallback(() => {
+    const members = page.objects.filter((o) => selectedIds.includes(o.id));
+    if (members.length < 2) return;
+    const existing = new Set(members.map((o) => o.groupId).filter(Boolean));
+    if (existing.size === 1 && members.every((o) => o.groupId)) return; // already one group
+    const group: Group = {
+      id: uid('group'),
+      name: `Group ${page.groups.length + 1}`,
+      visible: true,
+      locked: false,
+    };
+    const memberIds = new Set(members.map((o) => o.id));
+    // Keep members contiguous in z-order (at the topmost member's slot),
+    // preserving relative order, so layers render as one block.
+    const rest = page.objects.filter((o) => !memberIds.has(o.id));
+    const topIdx = Math.max(...members.map((o) => page.objects.indexOf(o)));
+    const insertAt = rest.filter((o) => page.objects.indexOf(o) < topIdx).length;
+    const grouped = members.map((o) => ({ ...o, groupId: group.id }));
+    const objects = [...rest.slice(0, insertAt), ...grouped, ...rest.slice(insertAt)];
+    const pruned = pruneGroups(objects, [
+      ...page.groups.filter((g) => !existing.has(g.id)),
+      group,
+    ]);
+    updatePage({ ...page, objects: pruned.objects, groups: pruned.groups });
+    setEnteredGroupId(null);
+  }, [page, selectedIds, updatePage]);
+
+  const ungroupSelection = useCallback(() => {
+    const groupIds = new Set(
+      page.objects
+        .filter((o) => selectedIds.includes(o.id) && o.groupId)
+        .map((o) => o.groupId as string),
+    );
+    if (groupIds.size === 0) return;
+    updatePage({
+      ...page,
+      objects: page.objects.map((o) =>
+        o.groupId && groupIds.has(o.groupId) ? { ...o, groupId: null } : o,
+      ),
+      groups: page.groups.filter((g) => !groupIds.has(g.id)),
+    });
+    setEnteredGroupId(null);
+  }, [page, selectedIds, updatePage]);
+
+  /* ---------- align / distribute ---------- */
+
+  const alignSelection = (axis: 'left' | 'top') => {
+    const movable = selectedObjects.filter((o) => !isLocked(o));
+    if (movable.length < 2) return;
+    const target =
+      axis === 'left'
+        ? Math.min(...movable.map((o) => o.position.x))
+        : Math.min(...movable.map((o) => o.position.y));
+    const ids = new Set(movable.map((o) => o.id));
+    updatePage({
+      ...page,
+      objects: page.objects.map((o) =>
+        ids.has(o.id)
+          ? { ...o, position: { ...o.position, [axis === 'left' ? 'x' : 'y']: target } }
+          : o,
+      ),
+    });
+  };
+
+  const distributeHorizontal = () => {
+    const movable = selectedObjects
+      .filter((o) => !isLocked(o))
+      .sort((a, b) => a.position.x - b.position.x);
+    if (movable.length < 3) return;
+    const first = movable[0].position.x;
+    const last = movable[movable.length - 1].position.x;
+    const step = (last - first) / (movable.length - 1);
+    const newX = new Map(movable.map((o, i) => [o.id, first + step * i]));
+    updatePage({
+      ...page,
+      objects: page.objects.map((o) =>
+        newX.has(o.id) ? { ...o, position: { ...o.position, x: newX.get(o.id)! } } : o,
+      ),
+    });
+  };
+
+  /* ---------- layers ---------- */
+
+  const toggleObjectVisible = (id: string) =>
+    updatePage({
+      ...page,
+      objects: page.objects.map((o) => (o.id === id ? { ...o, visible: o.visible === false } : o)),
+    });
+  const toggleObjectLocked = (id: string) =>
+    updatePage({
+      ...page,
+      objects: page.objects.map((o) => (o.id === id ? { ...o, locked: o.locked !== true } : o)),
+    });
+  const toggleGroupVisible = (id: string) =>
+    updatePage({
+      ...page,
+      groups: page.groups.map((g) => (g.id === id ? { ...g, visible: g.visible === false } : g)),
+    });
+  const toggleGroupLocked = (id: string) =>
+    updatePage({
+      ...page,
+      groups: page.groups.map((g) => (g.id === id ? { ...g, locked: g.locked !== true } : g)),
+    });
+  const renameGroup = (id: string, name: string) =>
+    updatePage({
+      ...page,
+      groups: page.groups.map((g) => (g.id === id ? { ...g, name } : g)),
+    });
+
+  /** Objects of a layer block: a group key moves all members, else one object. */
+  const layerBlock = (key: string): StudioObject[] =>
+    key.startsWith('group:')
+      ? page.objects.filter((o) => o.groupId === key.slice('group:'.length))
+      : page.objects.filter((o) => o.id === key);
+
+  const reorderLayer = (dragKey: string, targetKey: string) => {
+    const block = layerBlock(dragKey);
+    const target = layerBlock(targetKey);
+    if (block.length === 0 || target.length === 0) return;
+    if (block.some((o) => target.some((t) => t.id === o.id))) return;
+    const blockIds = new Set(block.map((o) => o.id));
+    const rest = page.objects.filter((o) => !blockIds.has(o.id));
+    // Landing in front of the target when dragging toward the front,
+    // behind it when dragging toward the back.
+    const targetFirstIdx = rest.findIndex((o) => o.id === target[0].id);
+    const targetTopIdx = rest.findIndex((o) => o.id === target[target.length - 1].id);
+    const blockWasBelow = page.objects.indexOf(block[0]) < page.objects.indexOf(target[0]);
+    const insertAt = blockWasBelow ? targetTopIdx + 1 : targetFirstIdx;
+    const objects = [...rest.slice(0, insertAt), ...block, ...rest.slice(insertAt)];
+    updatePage({ ...page, objects });
+  };
+
+  const nudgeLayer = (key: string, dir: 1 | -1) => {
+    const block = layerBlock(key);
+    if (block.length === 0) return;
+    if (block.length === 1 && !key.startsWith('group:')) {
+      reorderObject(block[0].id, dir);
+      return;
+    }
+    const blockIds = new Set(block.map((o) => o.id));
+    const rest = page.objects.filter((o) => !blockIds.has(o.id));
+    const firstIdx = page.objects.indexOf(block[0]);
+    const insertAt = Math.min(rest.length, Math.max(0, firstIdx + dir));
+    if (insertAt === firstIdx) return;
+    const objects = [...rest.slice(0, insertAt), ...block, ...rest.slice(insertAt)];
     updatePage({ ...page, objects });
   };
 
@@ -130,7 +400,7 @@ export default function App() {
     const conn = { id: uid('conn'), fromId: connectFrom, toId: targetId, label: label || undefined };
     updatePage({ ...page, connections: [...page.connections, conn] });
     setConnectFrom(null);
-    setSelectedId(targetId);
+    setSelectedIds([targetId]);
   };
 
   /* ---------- pointer interaction ---------- */
@@ -138,14 +408,21 @@ export default function App() {
   const onCanvasPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    if (e.shiftKey && e.button === 0 && !spaceDown.current) {
+      // Shift+drag on empty canvas = marquee selection (pan stays default).
+      drag.current = { kind: 'marquee', startX: e.clientX, startY: e.clientY, curX: e.clientX, curY: e.clientY };
+      setMarquee({ x: e.clientX, y: e.clientY, w: 0, h: 0 });
+      setConnectFrom(null);
+      return;
+    }
     drag.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, view };
-    setSelectedId(null);
+    clearSelection();
     setConnectFrom(null);
   };
 
   const onObjectPointerDown = (e: PointerEvent, obj: StudioObject) => {
     e.stopPropagation();
-    if (spaceDown.current) {
+    if (spaceDown.current || e.button === 1) {
       onCanvasPointerDown(e);
       return;
     }
@@ -153,21 +430,38 @@ export default function App() {
       completeConnect(obj.id);
       return;
     }
-    setSelectedId(obj.id);
+    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+      selectIds([obj.id], true);
+      return; // toggle only; no drag on a modifier click
+    }
+    if (enteredGroupId && obj.groupId !== enteredGroupId) setEnteredGroupId(null);
+    const nextSelection = selectedIds.includes(obj.id) ? selectedIds : expandToGroups([obj.id]);
+    if (!selectedIds.includes(obj.id)) setSelectedIds(nextSelection);
+
+    const movable = page.objects.filter((o) => nextSelection.includes(o.id) && !isLocked(o));
+    if (movable.length === 0) return; // locked selection: select only
     (canvasRef.current as HTMLElement)?.setPointerCapture(e.pointerId);
     drag.current = {
       kind: 'move',
-      id: obj.id,
+      ids: movable.map((o) => o.id),
       startX: e.clientX,
       startY: e.clientY,
-      orig: obj,
+      orig: new Map(movable.map((o) => [o.id, o])),
       snapshot: cloneProject(project),
       moved: false,
     };
   };
 
+  const onObjectDoubleClick = (obj: StudioObject) => {
+    if (obj.groupId && obj.groupId !== enteredGroupId) {
+      setEnteredGroupId(obj.groupId);
+      setSelectedIds([obj.id]);
+    }
+  };
+
   const onResizePointerDown = (e: PointerEvent, obj: StudioObject) => {
     e.stopPropagation();
+    if (isLocked(obj)) return;
     (canvasRef.current as HTMLElement)?.setPointerCapture(e.pointerId);
     drag.current = {
       kind: 'resize',
@@ -189,24 +483,39 @@ export default function App() {
       setView({ ...d.view, x: d.view.x + dx, y: d.view.y + dy });
       return;
     }
+    if (d.kind === 'marquee') {
+      d.curX = e.clientX;
+      d.curY = e.clientY;
+      setMarquee({
+        x: Math.min(d.startX, e.clientX),
+        y: Math.min(d.startY, e.clientY),
+        w: Math.abs(dx),
+        h: Math.abs(dy),
+      });
+      return;
+    }
     if (Math.abs(dx) + Math.abs(dy) > 2) d.moved = true;
     const wdx = dx / view.scale;
     const wdy = dy / view.scale;
-    const nextObj: StudioObject =
-      d.kind === 'move'
-        ? { ...d.orig, position: { x: d.orig.position.x + wdx, y: d.orig.position.y + wdy } }
-        : {
-            ...d.orig,
-            size: {
-              width: Math.max(36, d.orig.size.width + wdx),
-              height: Math.max(30, d.orig.size.height + wdy),
-            },
-          };
+    const movedById = new Map<string, StudioObject>();
+    if (d.kind === 'move') {
+      for (const [id, orig] of d.orig) {
+        movedById.set(id, { ...orig, position: { x: orig.position.x + wdx, y: orig.position.y + wdy } });
+      }
+    } else {
+      movedById.set(d.id, {
+        ...d.orig,
+        size: {
+          width: Math.max(36, d.orig.size.width + wdx),
+          height: Math.max(30, d.orig.size.height + wdy),
+        },
+      });
+    }
     store.replace({
       ...project,
       pages: project.pages.map((p) =>
         p.id === page.id
-          ? { ...p, objects: p.objects.map((o) => (o.id === nextObj.id ? nextObj : o)) }
+          ? { ...p, objects: p.objects.map((o) => movedById.get(o.id) ?? o) }
           : p,
       ),
     });
@@ -215,7 +524,31 @@ export default function App() {
   const onPointerUp = () => {
     const d = drag.current;
     drag.current = null;
-    if (d && d.kind !== 'pan' && d.moved) store.commitSnapshot(d.snapshot);
+    if (!d) return;
+    if (d.kind === 'marquee') {
+      setMarquee(null);
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const toWorld = (cx: number, cy: number) => ({
+        x: (cx - rect.left - view.x) / view.scale,
+        y: (cy - rect.top - view.y) / view.scale,
+      });
+      const a = toWorld(Math.min(d.startX, d.curX), Math.min(d.startY, d.curY));
+      const b = toWorld(Math.max(d.startX, d.curX), Math.max(d.startY, d.curY));
+      const hit = page.objects
+        .filter(
+          (o) =>
+            isVisible(o) &&
+            o.position.x < b.x &&
+            o.position.x + o.size.width > a.x &&
+            o.position.y < b.y &&
+            o.position.y + o.size.height > a.y,
+        )
+        .map((o) => o.id);
+      setSelectedIds(expandToGroups(hit));
+      return;
+    }
+    if (d.kind !== 'pan' && d.moved) store.commitSnapshot(d.snapshot);
   };
 
   const onWheel = (e: WheelEvent) => {
@@ -248,7 +581,7 @@ export default function App() {
     try {
       const imported = parseProjectJson(await file.text());
       store.commit(imported);
-      setSelectedId(null);
+      clearSelection();
       setView({ x: 40, y: 30, scale: 1 });
     } catch (err) {
       window.alert(`Could not import project: ${err instanceof Error ? err.message : String(err)}`);
@@ -276,19 +609,36 @@ export default function App() {
       if (e.code === 'Space' && !isTyping()) spaceDown.current = true;
       if (isTyping()) return;
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === 'z') {
+      const key = e.key.toLowerCase();
+      if (mod && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) store.redo();
         else store.undo();
-      } else if (mod && e.key.toLowerCase() === 'y') {
+      } else if (mod && key === 'y') {
         e.preventDefault();
         store.redo();
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
+      } else if (mod && key === 'g') {
         e.preventDefault();
-        deleteObject(selectedId);
+        if (e.shiftKey) ungroupSelection();
+        else groupSelection();
+      } else if (mod && key === 'a') {
+        e.preventDefault();
+        setSelectedIds(page.objects.filter(isVisible).map((o) => o.id));
+      } else if (mod && key === 'd') {
+        e.preventDefault();
+        if (selectedIds.length > 0) duplicateObjects(selectedIds);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0) {
+        e.preventDefault();
+        deleteObjects(selectedIds);
       } else if (e.key === 'Escape') {
         setConnectFrom(null);
-        setSelectedId(null);
+        if (enteredGroupId) {
+          // Exit the group, keeping the whole group selected.
+          setSelectedIds(page.objects.filter((o) => o.groupId === enteredGroupId).map((o) => o.id));
+          setEnteredGroupId(null);
+        } else {
+          clearSelection();
+        }
       }
     };
     const up = (e: KeyboardEvent) => {
@@ -300,12 +650,21 @@ export default function App() {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [store, selectedId, deleteObject]);
+  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection]);
 
   const center = (o: StudioObject) => ({
     x: o.position.x + o.size.width / 2,
     y: o.position.y + o.size.height / 2,
   });
+
+  const canGroup =
+    selectedObjects.length >= 2 &&
+    !(
+      selectedObjects.every((o) => o.groupId) &&
+      new Set(selectedObjects.map((o) => o.groupId)).size === 1
+    );
+  const canUngroup = selectedObjects.some((o) => o.groupId);
+  const canvasRect = canvasRef.current?.getBoundingClientRect();
 
   return (
     <div className="app">
@@ -314,13 +673,13 @@ export default function App() {
         onRenameProject={(name) => store.commit({ ...project, name }, 'project-name')}
         onSelectPage={(pageId) => {
           store.replace({ ...project, activePageId: pageId });
-          setSelectedId(null);
+          clearSelection();
           setConnectFrom(null);
         }}
         onAddPage={() => {
           const p = createPage(`Page ${project.pages.length + 1}`);
           store.commit({ ...project, pages: [...project.pages, p], activePageId: p.id });
-          setSelectedId(null);
+          clearSelection();
         }}
         onRenamePage={(pageId, name) =>
           store.commit(
@@ -335,7 +694,7 @@ export default function App() {
             pages,
             activePageId: project.activePageId === pageId ? pages[0].id : project.activePageId,
           });
-          setSelectedId(null);
+          clearSelection();
         }}
         onAddObject={addObject}
       />
@@ -345,6 +704,8 @@ export default function App() {
           <div className="toolbar-group">
             <button className="btn" disabled={!store.canUndo} onClick={store.undo} title="Undo (Ctrl+Z)">↩ Undo</button>
             <button className="btn" disabled={!store.canRedo} onClick={store.redo} title="Redo (Ctrl+Shift+Z)">↪ Redo</button>
+            <button className="btn" disabled={!canGroup} onClick={groupSelection} title="Group selection (Ctrl+G)">⧉ Group</button>
+            <button className="btn" disabled={!canUngroup} onClick={ungroupSelection} title="Ungroup (Ctrl+Shift+G)">Ungroup</button>
           </div>
           <div className="toolbar-group">
             <button className="btn" onClick={() => zoomBy(1 / 1.2)}>−</button>
@@ -371,7 +732,7 @@ export default function App() {
               className="btn"
               onClick={() => {
                 store.commit(sampleProject());
-                setSelectedId(null);
+                clearSelection();
               }}
             >
               Load sample
@@ -381,7 +742,7 @@ export default function App() {
               onClick={() => {
                 if (window.confirm('Start a new empty project? Export first if you want to keep this one.')) {
                   store.commit(createProject());
-                  setSelectedId(null);
+                  clearSelection();
                 }
               }}
             >
@@ -393,6 +754,11 @@ export default function App() {
         {connectFrom && (
           <div className="connect-banner">
             Connecting… click the target object (Esc to cancel)
+          </div>
+        )}
+        {enteredGroupId && (
+          <div className="connect-banner is-group-banner">
+            Inside group “{groupById.get(enteredGroupId)?.name ?? ''}” — click a member to select it alone, Esc to exit
           </div>
         )}
 
@@ -421,7 +787,7 @@ export default function App() {
               {page.connections.map((c) => {
                 const from = page.objects.find((o) => o.id === c.fromId);
                 const to = page.objects.find((o) => o.id === c.toId);
-                if (!from || !to) return null;
+                if (!from || !to || !isVisible(from) || !isVisible(to)) return null;
                 const a = center(from);
                 const b = center(to);
                 const mx = (a.x + b.x) / 2;
@@ -444,51 +810,89 @@ export default function App() {
                 );
               })}
             </svg>
-            {page.objects.map((obj) => (
+            {page.objects.filter(isVisible).map((obj) => (
               <ObjectView
                 key={obj.id}
                 object={obj}
-                selected={obj.id === selectedId}
+                selected={selectedIds.includes(obj.id)}
+                showResize={selectedIds.length === 1 && selectedIds[0] === obj.id && !isLocked(obj)}
+                locked={isLocked(obj)}
                 connectSource={obj.id === connectFrom}
                 onPointerDown={onObjectPointerDown}
                 onResizePointerDown={onResizePointerDown}
+                onDoubleClick={onObjectDoubleClick}
               />
             ))}
           </div>
+          {marquee && canvasRect && (
+            <div
+              className="marquee"
+              style={{
+                left: marquee.x - canvasRect.left,
+                top: marquee.y - canvasRect.top,
+                width: marquee.w,
+                height: marquee.h,
+              }}
+            />
+          )}
         </div>
 
         <footer className="statusbar">
           <span>{page.name}</span>
           <span>{page.objects.length} objects</span>
           <span>{page.connections.length} connections</span>
+          <span>{selectedIds.length} selected</span>
+          <span className="muted">
+            Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group to enter · Ctrl+A all · Ctrl+D duplicate
+          </span>
           <span className="muted">Autosaved locally · format v{project.version}</span>
         </footer>
       </main>
 
-      <Inspector
-        object={selected}
-        page={page}
-        connecting={connectFrom !== null}
-        onChange={updateObject}
-        onDelete={deleteObject}
-        onDuplicate={duplicateObject}
-        onReorder={reorderObject}
-        onStartConnect={startConnect}
-        onDeleteConnection={(id) =>
-          updatePage({ ...page, connections: page.connections.filter((c) => c.id !== id) })
-        }
-        onRenameConnection={(id, label) =>
-          updatePage(
-            {
-              ...page,
-              connections: page.connections.map((c) =>
-                c.id === id ? { ...c, label: label || undefined } : c,
-              ),
-            },
-            `conn-label-${id}`,
-          )
-        }
-      />
+      <div className="right-panel">
+        <LayersPanel
+          page={page}
+          selectedIds={selectedIds}
+          onSelect={selectIds}
+          onToggleObjectVisible={toggleObjectVisible}
+          onToggleObjectLocked={toggleObjectLocked}
+          onToggleGroupVisible={toggleGroupVisible}
+          onToggleGroupLocked={toggleGroupLocked}
+          onRenameGroup={renameGroup}
+          onReorderLayer={reorderLayer}
+          onNudgeLayer={nudgeLayer}
+        />
+        <Inspector
+          objects={selectedObjects}
+          page={page}
+          connecting={connectFrom !== null}
+          onChange={updateObject}
+          onDelete={deleteObjects}
+          onDuplicate={duplicateObjects}
+          onReorder={reorderObject}
+          onStartConnect={startConnect}
+          onDeleteConnection={(id) =>
+            updatePage({ ...page, connections: page.connections.filter((c) => c.id !== id) })
+          }
+          onRenameConnection={(id, label) =>
+            updatePage(
+              {
+                ...page,
+                connections: page.connections.map((c) =>
+                  c.id === id ? { ...c, label: label || undefined } : c,
+                ),
+              },
+              `conn-label-${id}`,
+            )
+          }
+          onGroup={groupSelection}
+          onUngroup={ungroupSelection}
+          onAlign={alignSelection}
+          onDistributeHorizontal={distributeHorizontal}
+          onToggleVisible={toggleObjectVisible}
+          onToggleLocked={toggleObjectLocked}
+        />
+      </div>
     </div>
   );
 }
