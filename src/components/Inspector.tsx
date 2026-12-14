@@ -1,0 +1,200 @@
+import type { Connection, Page, StudioObject } from '../core/types';
+
+interface Props {
+  object: StudioObject | null;
+  page: Page;
+  connecting: boolean;
+  onChange: (object: StudioObject, coalesceKey?: string) => void;
+  onDelete: (id: string) => void;
+  onDuplicate: (id: string) => void;
+  onReorder: (id: string, dir: 1 | -1) => void;
+  onStartConnect: (id: string) => void;
+  onDeleteConnection: (id: string) => void;
+  onRenameConnection: (id: string, label: string) => void;
+}
+
+function labelFor(page: Page, id: string): string {
+  const o = page.objects.find((x) => x.id === id);
+  if (!o) return '(deleted)';
+  const text = (o.properties.text ?? '').split('\n')[0].slice(0, 24);
+  return text || o.type;
+}
+
+export function Inspector(p: Props) {
+  const o = p.object;
+  if (!o) {
+    return (
+      <aside className="inspector">
+        <div className="section-head"><span>Inspector</span></div>
+        <p className="muted">
+          Select an object to edit its properties, duplicate it, change its layer,
+          or connect it to another object.
+        </p>
+        <p className="muted">
+          Page “{p.page.name}” · {p.page.objects.length} objects ·{' '}
+          {p.page.connections.length} connections
+        </p>
+      </aside>
+    );
+  }
+
+  const set = (patch: Partial<StudioObject>, key?: string) =>
+    p.onChange({ ...o, ...patch }, key ?? `obj-${o.id}`);
+  const setProp = (patch: Record<string, unknown>, key?: string) =>
+    set({ properties: { ...o.properties, ...patch } }, key);
+
+  const myConnections: Connection[] = p.page.connections.filter(
+    (c) => c.fromId === o.id || c.toId === o.id,
+  );
+
+  return (
+    <aside className="inspector">
+      <div className="section-head">
+        <span>{o.type}</span>
+        <span className="muted small">{o.id}</span>
+      </div>
+
+      {o.type !== 'image' && (
+        <>
+          <label className="field-label">Text</label>
+          <textarea
+            className="text-input"
+            rows={3}
+            value={o.properties.text ?? ''}
+            onChange={(e) => setProp({ text: e.target.value }, `text-${o.id}`)}
+          />
+        </>
+      )}
+      {o.type === 'image' && (
+        <>
+          <label className="field-label">Image URL</label>
+          <input
+            className="text-input"
+            placeholder="https://…"
+            value={o.properties.src ?? ''}
+            onChange={(e) => setProp({ src: e.target.value }, `src-${o.id}`)}
+          />
+        </>
+      )}
+
+      <div className="grid-2">
+        <div>
+          <label className="field-label">Fill</label>
+          <input
+            type="color"
+            className="color-input"
+            value={toHex(o.properties.fill)}
+            onChange={(e) => setProp({ fill: e.target.value }, `fill-${o.id}`)}
+          />
+        </div>
+        <div>
+          <label className="field-label">Text color</label>
+          <input
+            type="color"
+            className="color-input"
+            value={toHex(o.properties.color, '#ffffff')}
+            onChange={(e) => setProp({ color: e.target.value }, `color-${o.id}`)}
+          />
+        </div>
+        <div>
+          <label className="field-label">Font size</label>
+          <input
+            type="number"
+            className="text-input"
+            min={8}
+            max={96}
+            value={o.properties.fontSize ?? 16}
+            onChange={(e) => setProp({ fontSize: Number(e.target.value) || 16 }, `fs-${o.id}`)}
+          />
+        </div>
+        {o.type === 'shape' && (
+          <div>
+            <label className="field-label">Shape</label>
+            <select
+              className="text-input"
+              value={o.properties.shape ?? 'rect'}
+              onChange={(e) => setProp({ shape: e.target.value })}
+            >
+              <option value="rect">Rectangle</option>
+              <option value="circle">Circle</option>
+            </select>
+          </div>
+        )}
+        <div>
+          <label className="field-label">X</label>
+          <input
+            type="number"
+            className="text-input"
+            value={Math.round(o.position.x)}
+            onChange={(e) => set({ position: { ...o.position, x: Number(e.target.value) || 0 } }, `x-${o.id}`)}
+          />
+        </div>
+        <div>
+          <label className="field-label">Y</label>
+          <input
+            type="number"
+            className="text-input"
+            value={Math.round(o.position.y)}
+            onChange={(e) => set({ position: { ...o.position, y: Number(e.target.value) || 0 } }, `y-${o.id}`)}
+          />
+        </div>
+        <div>
+          <label className="field-label">Width</label>
+          <input
+            type="number"
+            className="text-input"
+            min={24}
+            value={Math.round(o.size.width)}
+            onChange={(e) => set({ size: { ...o.size, width: Math.max(24, Number(e.target.value) || 24) } }, `w-${o.id}`)}
+          />
+        </div>
+        <div>
+          <label className="field-label">Height</label>
+          <input
+            type="number"
+            className="text-input"
+            min={24}
+            value={Math.round(o.size.height)}
+            onChange={(e) => set({ size: { ...o.size, height: Math.max(24, Number(e.target.value) || 24) } }, `h-${o.id}`)}
+          />
+        </div>
+      </div>
+
+      <div className="btn-row">
+        <button className="btn" onClick={() => p.onDuplicate(o.id)}>Duplicate</button>
+        <button className="btn" onClick={() => p.onReorder(o.id, 1)} title="Bring forward">↑ Layer</button>
+        <button className="btn" onClick={() => p.onReorder(o.id, -1)} title="Send backward">↓ Layer</button>
+        <button className="btn danger" onClick={() => p.onDelete(o.id)}>Delete</button>
+      </div>
+
+      <div className="section-head"><span>Connections</span></div>
+      <button
+        className={`btn wide ${p.connecting ? 'is-active' : ''}`}
+        onClick={() => p.onStartConnect(o.id)}
+      >
+        {p.connecting ? 'Click a target object…' : '➜ Connect to another object'}
+      </button>
+      {myConnections.length === 0 && <p className="muted small">No connections yet.</p>}
+      {myConnections.map((c) => (
+        <div key={c.id} className="conn-row">
+          <div className="conn-route">
+            {labelFor(p.page, c.fromId)} → {labelFor(p.page, c.toId)}
+          </div>
+          <input
+            className="text-input"
+            placeholder="Label (optional)"
+            value={c.label ?? ''}
+            onChange={(e) => p.onRenameConnection(c.id, e.target.value)}
+          />
+          <button className="icon-btn danger" title="Delete connection" onClick={() => p.onDeleteConnection(c.id)}>
+            ×
+          </button>
+        </div>
+      ))}
+    </aside>
+  );
+}
+
+function toHex(value: unknown, fallback = '#4f6df5'): string {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
+}

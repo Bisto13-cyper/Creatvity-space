@@ -1,0 +1,105 @@
+# Agent Specification — Visual Explanation Studio
+
+This file tells an AI agent how to understand and safely modify a Visual
+Explanation Studio project. Give this file to a compatible agent along with a
+project JSON export or access to the local backend API.
+
+## Mental model
+
+**Everything is an object.** A *Project* contains *Pages*. A Page contains
+*Objects* (text, shapes, notes, images, containers) placed freely on a 2D
+workspace, plus *Connections* (labeled arrows) between objects. Coordinates
+are in workspace units; `position` is the object's top-left corner.
+
+## Project format (version 1)
+
+```jsonc
+{
+  "format": "visual-explanation-studio", // must be this string
+  "version": 1,                          // format version; check before editing
+  "id": "project-xxxxxxxx",              // stable project id
+  "name": "How the Internet Works",
+  "createdAt": "ISO-8601",
+  "updatedAt": "ISO-8601",               // update when you modify
+  "activePageId": "page-xxxxxxxx",       // must reference an existing page
+  "pages": [
+    {
+      "id": "page-xxxxxxxx",
+      "name": "Page name",
+      "objects": [ /* StudioObject[] — array order = layer order (later = on top) */ ],
+      "connections": [ /* Connection[] */ ]
+    }
+  ]
+}
+```
+
+### StudioObject
+
+```jsonc
+{
+  "id": "shape-xxxxxxxx",        // stable, unique within the project
+  "type": "shape",               // text | shape | note | image | container
+  "position": { "x": 60, "y": 170 },
+  "size": { "width": 200, "height": 120 },
+  "properties": {
+    "text": "Label or content",  // text/note/shape/container
+    "fill": "#4f6df5",           // background color (CSS color)
+    "color": "#ffffff",          // text color
+    "fontSize": 19,
+    "shape": "rect",             // shape only: "rect" | "circle"
+    "src": "https://…"           // image only: URL or asset path, NEVER binary/base64
+  },
+  "children": [],                // nested object ids (containers; reserved)
+  "connections": []              // ids of connections touching this object
+}
+```
+
+### Connection
+
+```jsonc
+{ "id": "conn-xxxxxxxx", "fromId": "shape-…", "toId": "shape-…", "label": "optional" }
+```
+
+`fromId`/`toId` must reference objects **on the same page**.
+
+## Rules for safe modification
+
+1. **Stable ids.** Never change an existing object's/page's id, and never
+   reuse an id for a different thing. New ids: `<type>-<8 random chars>`.
+2. **Preserve the unknown.** Keep fields/properties you don't understand —
+   the format is extensible and other tools may rely on them.
+3. **No embedded binaries.** Images/media are URLs or relative asset paths.
+4. **Validate before writing.** Every connection endpoint exists on its page;
+   `activePageId` exists; sizes are positive; `version` is supported (1).
+5. **Minimal, targeted edits.** Change only what the task requires; keep
+   object order (layering) unless reordering is the task.
+6. **Layout sense.** Default object size ≈ 200×120; leave ≥ 40 units between
+   objects; titles at the top; flow usually left→right or top→bottom.
+7. **Update `updatedAt`** and return the complete document (or use the API
+   endpoints below for incremental changes).
+
+## Backend API (local, default http://localhost:8000)
+
+| Method | Path | Use |
+|---|---|---|
+| GET | `/health` | Check the service is up |
+| GET | `/projects` | List projects (metadata) |
+| POST | `/projects` | Create from a full project document |
+| GET | `/projects/{id}` | Read the full document |
+| PUT | `/projects/{id}` | Replace the document (after validating) |
+| DELETE | `/projects/{id}` | Delete — destructive; confirm with the user first |
+| GET | `/projects/{id}/pages` | Page summaries with object/connection counts |
+| GET | `/projects/{id}/objects` | All objects flattened, each with `pageId`/`pageName` — best first read |
+| POST | `/projects/{id}/objects` | Add one object: `{"page_id": "…", "object": {…}}` (id auto-generated if omitted; duplicate ids rejected with 409) |
+
+Interactive OpenAPI docs: `GET /docs`. There is no authentication in the
+local-first MVP — only use the API on the user's own machine, and treat
+delete/replace operations as requiring user confirmation.
+
+## Suggested agent workflow
+
+1. `GET /projects/{id}/objects` to understand content and layout.
+2. Plan changes in terms of objects/connections, reusing existing ids.
+3. Prefer incremental `POST …/objects` for additions; use `PUT` only for
+   edits that need the whole document, after validating it.
+4. Re-read the project to verify the result, and report what changed.
