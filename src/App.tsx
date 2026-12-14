@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, t
 import { Sidebar } from './components/Sidebar';
 import { Inspector } from './components/Inspector';
 import { LayersPanel } from './components/LayersPanel';
+import { StepsPanel } from './components/StepsPanel';
+import { Presentation } from './components/Presentation';
 import { ObjectView } from './components/ObjectView';
 import { useProjectStore } from './core/store';
 import {
@@ -17,6 +19,16 @@ import {
 } from './core/project';
 import { strokeLength, strokePath, thinPoints } from './core/drawing';
 import { toggleMarkdownTask } from './core/markdown';
+import {
+  animationTotalMs,
+  boundsOf,
+  enteringAtStep,
+  fitCamera,
+  interpolateCamera,
+  revealedAtStep,
+  sampleAnimation,
+  sampleToStyle,
+} from './core/animation';
 import type { Group, ObjectType, Page, Project, StudioObject, Vec2 } from './core/types';
 
 const PEN_COLORS = ['#ffb020', '#ff6b7a', '#4f6df5', '#0ea47a', '#f4f4f8', '#7c5cff'];
@@ -56,6 +68,12 @@ export default function App() {
   const [penWidth, setPenWidth] = useState(3);
   const [draftStroke, setDraftStroke] = useState<Vec2[] | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
+  const [presenting, setPresenting] = useState(false);
+  /** Editor animation playback: objects animating since startedAt (ms). */
+  const [playback, setPlayback] = useState<{ ids: string[]; startedAt: number } | null>(null);
+  const [previewStepIndex, setPreviewStepIndex] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(0);
+  const viewTween = useRef<number | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const drag = useRef<DragState | null>(null);
@@ -189,6 +207,10 @@ export default function App() {
         objects: pruned.objects,
         groups: pruned.groups,
         connections: page.connections.filter((c) => !removable.has(c.fromId) && !removable.has(c.toId)),
+        steps: (page.steps ?? []).map((step) => ({
+          ...step,
+          objectIds: step.objectIds.filter((id) => !removable.has(id)),
+        })),
       });
       setSelectedIds((cur) => cur.filter((id) => !removable.has(id)));
     },
@@ -398,6 +420,131 @@ export default function App() {
     updatePage({ ...page, objects });
   };
 
+  /* ---------- story steps + animation preview ---------- */
+
+  const revealedInPreview = useMemo(
+    () => (previewStepIndex === null ? null : revealedAtStep(page, previewStepIndex)),
+    [page, previewStepIndex],
+  );
+
+  const tweenView = useCallback(
+    (to: Viewport) => {
+      if (viewTween.current) cancelAnimationFrame(viewTween.current);
+      const from = view;
+      const startedAt = performance.now();
+      const tick = () => {
+        const t = (performance.now() - startedAt) / 650;
+        if (t >= 1) {
+          setView(to);
+          viewTween.current = null;
+          return;
+        }
+        setView(interpolateCamera(from, to, t));
+        viewTween.current = requestAnimationFrame(tick);
+      };
+      viewTween.current = requestAnimationFrame(tick);
+    },
+    [view],
+  );
+
+  const startPlayback = useCallback((ids: string[]) => {
+    const startedAt = performance.now();
+    setNowMs(startedAt);
+    setPlayback({ ids, startedAt });
+  }, []);
+
+  const previewAnimation = useCallback(
+    (obj: StudioObject) => {
+      if (obj.properties.animation) startPlayback([obj.id]);
+    },
+    [startPlayback],
+  );
+
+  const previewStep = useCallback(
+    (stepIndex: number) => {
+      const steps = page.steps ?? [];
+      const step = steps[stepIndex];
+      if (!step) return;
+      setPreviewStepIndex(stepIndex);
+      setSelectedIds(step.objectIds);
+      setEnteredGroupId(null);
+      startPlayback(enteringAtStep(page, stepIndex));
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (rect) {
+        const revealed = revealedAtStep(page, stepIndex);
+        const objects = page.objects.filter((o) => revealed.has(o.id) && isVisible(o));
+        const cam = step.camera
+          ? { x: step.camera.x, y: step.camera.y, scale: step.camera.zoom }
+          : fitCamera(boundsOf(objects), { width: rect.width, height: rect.height }, 72, 1.3);
+        tweenView(cam);
+      }
+    },
+    [page, isVisible, startPlayback, tweenView],
+  );
+
+  const exitStepPreview = useCallback(() => {
+    setPreviewStepIndex(null);
+    setPlayback(null);
+  }, []);
+
+  const addStep = () => {
+    const steps = page.steps ?? [];
+    const step = {
+      id: uid('step'),
+      title: `Step ${steps.length + 1}`,
+      objectIds: [...selectedIds],
+      note: '',
+    };
+    updatePage({ ...page, steps: [...steps, step] });
+  };
+  const renameStep = (stepId: string, title: string) =>
+    updatePage(
+      { ...page, steps: (page.steps ?? []).map((st) => (st.id === stepId ? { ...st, title } : st)) },
+      `step-title-${stepId}`,
+    );
+  const setStepNote = (stepId: string, note: string) =>
+    updatePage(
+      { ...page, steps: (page.steps ?? []).map((st) => (st.id === stepId ? { ...st, note } : st)) },
+      `step-note-${stepId}`,
+    );
+  const deleteStep = (stepId: string) => {
+    updatePage({ ...page, steps: (page.steps ?? []).filter((st) => st.id !== stepId) });
+    setPreviewStepIndex(null);
+  };
+  const moveStep = (stepId: string, dir: 1 | -1) => {
+    const steps = [...(page.steps ?? [])];
+    const idx = steps.findIndex((st) => st.id === stepId);
+    const swap = idx + dir;
+    if (idx < 0 || swap < 0 || swap >= steps.length) return;
+    [steps[idx], steps[swap]] = [steps[swap], steps[idx]];
+    updatePage({ ...page, steps });
+    setPreviewStepIndex(null);
+  };
+
+  /* rAF clock for editor animation playback; clears when finite anims end. */
+  useEffect(() => {
+    if (!playback) return;
+    let raf = 0;
+    const tick = () => {
+      const now = performance.now();
+      setNowMs(now);
+      const totals = playback.ids
+        .map((id) => page.objects.find((o) => o.id === id)?.properties.animation)
+        .filter(Boolean)
+        .map((anim) => animationTotalMs(anim!));
+      const finiteEnd = totals.length > 0 && totals.every(Number.isFinite)
+        ? Math.max(...totals)
+        : Infinity;
+      if (now - playback.startedAt > finiteEnd + 60) {
+        setPlayback(null);
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playback, page.objects]);
+
   /* ---------- connections ---------- */
 
   const startConnect = (id: string) => {
@@ -448,6 +595,7 @@ export default function App() {
 
   const onCanvasPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return;
+    if (viewTween.current) cancelAnimationFrame(viewTween.current);
     if (drawMode && e.button === 0 && !e.shiftKey && !spaceDown.current) {
       startDraw(e);
       return;
@@ -651,6 +799,7 @@ export default function App() {
   };
 
   const onWheel = (e: WheelEvent) => {
+    if (viewTween.current) cancelAnimationFrame(viewTween.current);
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
     const mx = e.clientX - rect.left;
@@ -732,6 +881,10 @@ export default function App() {
       } else if (!mod && key === 'p') {
         toggleDrawMode();
       } else if (e.key === 'Escape') {
+        if (previewStepIndex !== null || playback) {
+          exitStepPreview();
+          return;
+        }
         if (drawMode) {
           setDrawMode(false);
           setDraftStroke(null);
@@ -757,12 +910,22 @@ export default function App() {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode]);
+  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode, previewStepIndex, playback, exitStepPreview]);
 
   const center = (o: StudioObject) => ({
     x: o.position.x + o.size.width / 2,
     y: o.position.y + o.size.height / 2,
   });
+
+  if (presenting) {
+    return (
+      <Presentation
+        project={project}
+        initialPageId={page.id}
+        onExit={() => setPresenting(false)}
+      />
+    );
+  }
 
   const canGroup =
     selectedObjects.length >= 2 &&
@@ -782,6 +945,7 @@ export default function App() {
           store.replace({ ...project, activePageId: pageId });
           clearSelection();
           setConnectFrom(null);
+          exitStepPreview();
         }}
         onAddPage={() => {
           const p = createPage(`Page ${project.pages.length + 1}`);
@@ -855,6 +1019,16 @@ export default function App() {
             )}
           </div>
           <div className="toolbar-group">
+            <button
+              className="btn present-btn"
+              onClick={() => {
+                exitStepPreview();
+                setPresenting(true);
+              }}
+              title="Present this explanation step by step (Esc exits)"
+            >
+              ▶ Present
+            </button>
             <button className="btn" onClick={() => zoomBy(1 / 1.2)}>−</button>
             <span className="zoom-label">{Math.round(view.scale * 100)}%</span>
             <button className="btn" onClick={() => zoomBy(1.2)}>＋</button>
@@ -908,6 +1082,15 @@ export default function App() {
             ✏️ Draw mode — drag to sketch (Shift+drag still marquees, Space+drag pans, Esc to exit)
           </div>
         )}
+        {previewStepIndex !== null && (page.steps ?? [])[previewStepIndex] && (
+          <div className="connect-banner is-step-banner">
+            Step {previewStepIndex + 1}: {(page.steps ?? [])[previewStepIndex].title} — later
+            objects are dimmed.{' '}
+            <button className="banner-btn" onClick={exitStepPreview}>
+              Exit preview (Esc)
+            </button>
+          </div>
+        )}
         {enteredGroupId && (
           <div className="connect-banner is-group-banner">
             Inside group “{groupById.get(enteredGroupId)?.name ?? ''}” — click a member to select it alone, Esc to exit
@@ -945,7 +1128,16 @@ export default function App() {
                 const mx = (a.x + b.x) / 2;
                 const my = (a.y + b.y) / 2 - 40;
                 return (
-                  <g key={c.id} className="connection">
+                  <g
+                    key={c.id}
+                    className="connection"
+                    opacity={
+                      revealedInPreview &&
+                      (!revealedInPreview.has(c.fromId) || !revealedInPreview.has(c.toId))
+                        ? 0.14
+                        : 1
+                    }
+                  >
                     <path
                       d={`M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`}
                       fill="none"
@@ -962,20 +1154,30 @@ export default function App() {
                 );
               })}
             </svg>
-            {page.objects.filter(isVisible).map((obj) => (
-              <ObjectView
-                key={obj.id}
-                object={obj}
-                selected={selectedIds.includes(obj.id)}
-                showResize={selectedIds.length === 1 && selectedIds[0] === obj.id && !isLocked(obj)}
-                locked={isLocked(obj)}
-                connectSource={obj.id === connectFrom}
-                onPointerDown={onObjectPointerDown}
-                onResizePointerDown={onResizePointerDown}
-                onDoubleClick={onObjectDoubleClick}
-                onToggleTask={onToggleTask}
-              />
-            ))}
+            {page.objects.filter(isVisible).map((obj) => {
+              const anim = obj.properties.animation;
+              const sample =
+                playback && anim && playback.ids.includes(obj.id)
+                  ? sampleAnimation(anim, nowMs - playback.startedAt, obj.type)
+                  : undefined;
+              return (
+                <ObjectView
+                  key={obj.id}
+                  object={obj}
+                  selected={selectedIds.includes(obj.id)}
+                  showResize={selectedIds.length === 1 && selectedIds[0] === obj.id && !isLocked(obj)}
+                  locked={isLocked(obj)}
+                  connectSource={obj.id === connectFrom}
+                  onPointerDown={onObjectPointerDown}
+                  onResizePointerDown={onResizePointerDown}
+                  onDoubleClick={onObjectDoubleClick}
+                  onToggleTask={onToggleTask}
+                  animationStyle={sample ? sampleToStyle(sample) : undefined}
+                  drawProgress={sample?.drawProgress}
+                  dimmed={revealedInPreview !== null && !revealedInPreview.has(obj.id)}
+                />
+              );
+            })}
             {draftStroke && draftStroke.length > 0 && (
               <svg className="connections draft-stroke" width="1" height="1">
                 <path
@@ -1008,7 +1210,7 @@ export default function App() {
           <span>{page.connections.length} connections</span>
           <span>{selectedIds.length} selected</span>
           <span className="muted">
-            P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group/note · Ctrl+A all · Ctrl+D duplicate
+            P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group/note · ▶ Present tells the story
           </span>
           <span className="muted">Autosaved locally · format v{project.version}</span>
         </footer>
@@ -1026,6 +1228,17 @@ export default function App() {
           onRenameGroup={renameGroup}
           onReorderLayer={reorderLayer}
           onNudgeLayer={nudgeLayer}
+        />
+        <StepsPanel
+          page={page}
+          selectedCount={selectedIds.length}
+          previewStepIndex={previewStepIndex}
+          onAddStep={addStep}
+          onRenameStep={renameStep}
+          onStepNote={setStepNote}
+          onDeleteStep={deleteStep}
+          onMoveStep={moveStep}
+          onPreviewStep={previewStep}
         />
         <Inspector
           objects={selectedObjects}
@@ -1056,6 +1269,7 @@ export default function App() {
           onDistributeHorizontal={distributeHorizontal}
           onToggleVisible={toggleObjectVisible}
           onToggleLocked={toggleObjectLocked}
+          onPreviewAnimation={previewAnimation}
         />
       </div>
     </div>

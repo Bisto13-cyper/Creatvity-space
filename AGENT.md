@@ -28,7 +28,8 @@ are in workspace units; `position` is the object's top-left corner.
       "name": "Page name",
       "objects": [ /* StudioObject[] — array order = layer order (later = on top) */ ],
       "connections": [ /* Connection[] */ ],
-      "groups": [ /* Group[] — may be absent in older v1 files; treat as [] */ ]
+      "groups": [ /* Group[] — may be absent in older v1 files; treat as [] */ ],
+      "steps": [ /* PresentationStep[] — story beats; may be absent, treat as [] */ ]
     }
   ]
 }
@@ -52,7 +53,15 @@ are in workspace units; `position` is the object's top-left corner.
     "color": "#ffffff",          // text color
     "fontSize": 19,
     "shape": "rect",             // shape only: "rect" | "circle"
-    "src": "https://…"           // image only: URL or asset path, NEVER binary/base64
+    "src": "https://…",          // image only: URL or asset path, NEVER binary/base64
+    "animation": {               // optional; played when revealed presenting
+      "preset": "slide-in",      // fade-in|slide-in|pop|pulse|float|spin|draw-on
+      "delayMs": 150,            // 0..60000, stagger after reveal
+      "durationMs": 700,         // 50..60000 per iteration
+      "easing": "ease-out",      // linear|ease|ease-in|ease-out|ease-in-out|bounce
+      "repeat": 1,               // positive integer or "infinite" (ambient)
+      "direction": "left"        // slide-in only: left|right|up|down (origin side)
+    }
   },
   "children": [],                // nested object ids (containers; reserved)
   "connections": []              // ids of connections touching this object
@@ -66,6 +75,27 @@ are in workspace units; `position` is the object's top-left corner.
 ```
 
 `fromId`/`toId` must reference objects **on the same page**.
+
+### Animation & story steps
+
+- **Animation** lives in `properties.animation` (schema above). It plays in
+  presentation mode when the object's step arrives (or at the first frame
+  for objects in no step), staggered by `delayMs`. `pulse`/`float` are
+  ambient — pair with `"repeat": "infinite"`. `draw-on` only affects
+  `drawing` objects (stroke reveal); on other types it degrades to
+  fade-in. Invalid presets are dropped on import; numeric fields are
+  clamped. To remove an animation, delete the `animation` property.
+- **Steps** live in `page.steps`:
+  `{ "id": "step-xxxxxxxx", "title": "…", "objectIds": ["…"],
+     "camera": {"x": 0, "y": 0, "zoom": 1}, "note": "speaker note" }`
+  (`camera`/`note` optional). During presentation each step reveals its
+  `objectIds`; objects in **no** step are visible from the start, and a
+  page with no steps presents as one implicit step. `camera.x/y` are
+  screen-space translate in px and `zoom` is scale (0.15–3); omit
+  `camera` to auto-frame revealed objects. `objectIds` must reference
+  objects on the same page (dangling ids are dropped on import). An object
+  may appear in multiple steps; it is revealed at the first one. Keep step
+  order = story order, and give steps short, speakable titles.
 
 ### Notes & drawings
 
@@ -95,7 +125,10 @@ are in workspace units; `position` is the object's top-left corner.
    contiguous, keep `groupId` pointing at an existing group on the same page
    (or `null`), and don't delete/rename groups the user made unless asked.
    Respect `locked`/`visible`: don't move or delete locked objects, and don't
-   assume hidden objects are gone.
+   assume hidden objects are gone. When deleting objects, also remove
+   their ids from `page.steps[].objectIds`; when adding objects meant for
+   the story, add them to a step (or leave them unstepped = visible from
+   the start).
 6. **Layout sense.** Default object size ≈ 200×120; leave ≥ 40 units between
    objects; titles at the top; flow usually left→right or top→bottom.
 7. **Update `updatedAt`** and return the complete document (or use the API

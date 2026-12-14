@@ -11,7 +11,7 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md).
 
-## Status: Phase 0/1 MVP + Phase 2 workspace + Phase 3 start (drawing, markdown notes)
+## Status: Phase 0/1 MVP + Phase 2 workspace + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation)
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
@@ -34,6 +34,7 @@ First open loads a sample project, *How the Internet Works*, across two pages
 (a connected diagram + a pyramid of blocks) so the studio is alive immediately.
 The pyramid blocks are pre-grouped to showcase grouping; page 1 has a
 markdown note and a hand-drawn underline to showcase notes + drawing.
+Page 1 also has animations and a 4-step story — hit **▶ Present**.
 
 ### Multi-select, grouping & layers
 
@@ -85,6 +86,43 @@ markdown note and a hand-drawn underline to showcase notes + drawing.
   only http/https/mailto links become anchors. Layers show the first line
   as plain text.
 
+### Animation & presentation / story mode
+
+- **Per-object animation:** select an object → inspector **🎬 Animation**
+  section: preset (fade-in, slide-in from a side, pop, pulse, float, spin,
+  draw-on for drawings), delay/duration sliders, easing (linear, ease,
+  ease-in/out, ease-in-out, bounce), repeat (once/2/3/infinite), and a
+  **▶ Preview** button that plays it on the canvas. Model:
+  `properties.animation = {preset, delayMs, durationMs, easing, repeat,
+  direction?}` — additive, format stays **version 1**; import sanitizes it
+  (bad presets dropped, values clamped). `draw-on` animates a drawing's
+  stroke via dash offset and degrades to fade-in on other types.
+- **Runtime:** dependency-light by design — a small rAF sampler with named
+  easings in `src/core/animation.ts` instead of GSAP. The model is the
+  contract, so GSAP/a timeline engine can replace the runtime later without
+  changing saved projects. (Roadmap Phase 5 says "integrate GSAP"; this
+  slice deliberately validates animation properties + story mode first,
+  per the roadmap's small-core guideline.)
+- **Story steps:** right panel **🎬 Story steps** — select objects, then
+  **＋ Step from selection** to create a step that reveals them. Rename
+  steps, add speaker notes, reorder ↑/↓, delete, and ▶-preview a step in
+  the editor (camera frames the reveal, later objects dim, entrances play).
+  Model: `page.steps = [{id, title, objectIds, camera?, note?}]`; objects
+  in no step are visible from the start. Deleting objects prunes them from
+  steps; import drops dangling ids.
+- **Presentation:** toolbar **▶ Present** opens a read-only fullscreen-ish
+  overlay (real fullscreen when available, graceful fallback). The camera
+  tweens smoothly between steps (auto-framing revealed objects, or the
+  step's stored camera), entering objects animate in staggered by delay,
+  not-yet-revealed objects are hidden, and connections appear once both
+  endpoints are revealed. Controls: ←/→/Space/PageUp/PageDown, Home/End,
+  click to advance, progress bar, step counter/title, speaker note, Esc
+  exits. After a page's last step, Next flows into the next page (pages
+  without steps present as one implicit step). Exiting restores the editor
+  camera and selection exactly as they were. Hidden (👁) objects stay
+  hidden while presenting.
+- Undo/redo covers animation edits and step add/delete/reorder/rename/note.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -96,7 +134,8 @@ markdown note and a hand-drawn underline to showcase notes + drawing.
 | Ctrl/Cmd+G · Ctrl+Shift+G | Group · ungroup |
 | Double-click group · Esc | Enter group · exit / clear |
 | Ctrl/Cmd+D | Duplicate selection |
-| P · Esc | Toggle draw mode · exit draw/connect/group |
+| P · Esc | Toggle draw mode · exit draw/connect/group/step-preview |
+| ▶ Present: ←/→/Space · Home/End · Esc | Prev/next step · first/last · exit presentation |
 | Delete / Backspace | Delete selection (locked objects are kept) |
 | Space+drag / drag background · scroll | Pan · zoom |
 
@@ -108,12 +147,15 @@ src/
     types.ts     Object model: Project / Page / StudioObject / Connection
     project.ts   Create, sample, serialize, validate-lite, import/export
     drawing.ts   Stroke thinning / length / smooth SVG path
+    animation.ts Easing, animation sampling, story reveal, camera fit/tween
     markdown.ts  Safe Markdown renderer for notes (escape-first)
     store.ts     State + undo/redo history + localStorage autosave
   components/
     Sidebar.tsx    Project name, pages, object palette
     Inspector.tsx  Single-object properties / multi-selection bulk actions
     LayersPanel.tsx Layers: reorder, visibility, lock, groups
+    StepsPanel.tsx  Story steps: add/rename/note/reorder/preview
+    Presentation.tsx Read-only story mode: reveal, camera tween, controls
     ObjectView.tsx DOM renderer for one object (isolated rendering layer)
   App.tsx        Workspace: pan/zoom canvas, drag/resize, connections, toolbar
 backend/
@@ -187,6 +229,10 @@ Projects are versioned JSON documents. Stable ids, no embedded binaries
 }
 ```
 
+Pages may also carry `steps` (story beats: `{id, title, objectIds, camera?, note?}`),
+and objects may carry `properties.animation` (`{preset, delayMs, durationMs,
+easing, repeat, direction?}`). Both are additive/optional.
+
 Object types: `text`, `shape` (`rect`/`circle`), `note` (Markdown source in
 `properties.text`), `image`, `container`, `drawing` (`properties.points`
 relative to the bounding box, plus `stroke`/`strokeWidth`). Objects may also carry `groupId` (grouping), `visible`, and
@@ -200,7 +246,10 @@ contains groups merges them into one), containers are still visual only
 (children are modeled, not yet interactive), layer drag-reorder uses HTML5
 drag events (↑/↓ buttons are the precise alternative), drawing is one stroke
 per object (no eraser/multi-stroke objects yet), and Markdown is a safe
-subset (no raw HTML, images, tables, or nested lists).
+subset (no raw HTML, images, tables, or nested lists), animation is
+preset-based (no keyframe timeline editor or event triggers yet — Phase 5
+continuation), and presentation auto-frames revealed objects unless a step
+stores an explicit camera.
 
 ## Roadmap summary
 
@@ -209,7 +258,7 @@ subset (no raw HTML, images, tables, or nested lists).
 2. Workspace engine — grouping ✓, layers panel ✓, multi-select ✓; nested pages/workspaces and performance next.
 3. Basic objects & content — drawing ✓, markdown notes ✓; asset management next.
 4. Connections & advanced structures — flowcharts, composite structures, custom nodes.
-5. Animation & interactive explanation — GSAP timeline, story mode.
+5. Animation & interactive explanation — presets + story/presentation mode ✓ (rAF runtime; GSAP/keyframe timeline later).
 6. Code Studio — sandboxed JavaScript per object/project.
 7. Plugin system — manifest, permissions, isolated runtime.
 8. Agent integration — permissions, OpenAPI, MCP evaluation.
@@ -217,7 +266,8 @@ subset (no raw HTML, images, tables, or nested lists).
 
 ## Intentionally deferred
 
-Konva/React Flow renderers, Tailwind, GSAP animation, CodeMirror, plugins,
+Konva/React Flow renderers, Tailwind, GSAP (runtime is a small rAF sampler
+behind the same animation model), CodeMirror, plugins,
 authentication, cloud/multi-user/PostgreSQL, real-time sync, 3D, and a plugin
 marketplace. Each waits until the core it depends on is stable — per the
 roadmap's guideline: *build a small, stable core first; add capabilities one

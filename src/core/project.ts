@@ -10,6 +10,7 @@ import {
   type StudioObject,
   type Vec2,
 } from './types';
+import { normalizeAnimation, normalizeSteps } from './animation';
 
 export function uid(prefix = 'obj'): string {
   const rand =
@@ -101,7 +102,7 @@ export function createDrawingObject(
 }
 
 export function createPage(name: string): Page {
-  return { id: uid('page'), name, objects: [], connections: [], groups: [] };
+  return { id: uid('page'), name, objects: [], connections: [], groups: [], steps: [] };
 }
 
 export function createProject(name = 'Untitled Explanation'): Project {
@@ -163,6 +164,10 @@ export function parseProject(raw: unknown): Project {
         const w = Number(properties.strokeWidth);
         properties.strokeWidth = Number.isFinite(w) ? Math.min(40, Math.max(0.5, w)) : 3;
       }
+      // Sanitize animation (additive optional); drop it when unusable.
+      const animation = normalizeAnimation(properties.animation);
+      if (animation) properties.animation = animation;
+      else delete properties.animation;
       return {
         ...o,
         position: { x: Number(o.position?.x ?? 0), y: Number(o.position?.y ?? 0) },
@@ -212,6 +217,7 @@ export function parseProject(raw: unknown): Project {
       objects,
       connections,
       groups: liveGroups,
+      steps: normalizeSteps((page as Page).steps, ids),
     };
   });
   const activePageId = pages.some((pg) => pg.id === p.activePageId) ? p.activePageId! : pages[0].id;
@@ -238,21 +244,21 @@ export function sampleProject(): Project {
   page1.name = 'The Journey of a Click';
 
   const title = createObject('text', { x: 60, y: 30 }, {
-    properties: { text: 'How the Internet Works 🌐', fontSize: 38, color: '#f4f4f8' },
+    properties: { text: 'How the Internet Works 🌐', fontSize: 38, color: '#f4f4f8', animation: { preset: 'fade-in', delayMs: 0, durationMs: 700, easing: 'ease-out', repeat: 1 } },
     size: { width: 560, height: 60 },
   });
   const browser = createObject('shape', { x: 60, y: 170 }, {
-    properties: { text: '🧭 Your Browser', shape: 'rect', fill: '#4f6df5', color: '#fff', fontSize: 19 },
+    properties: { text: '🧭 Your Browser', shape: 'rect', fill: '#4f6df5', color: '#fff', fontSize: 19, animation: { preset: 'slide-in', delayMs: 150, durationMs: 700, easing: 'ease-out', repeat: 1, direction: 'left' } },
   });
   const dns = createObject('shape', { x: 360, y: 170 }, {
-    properties: { text: '📖 DNS\n(the phone book)', shape: 'rect', fill: '#7c5cff', color: '#fff', fontSize: 17 },
+    properties: { text: '📖 DNS\n(the phone book)', shape: 'rect', fill: '#7c5cff', color: '#fff', fontSize: 17, animation: { preset: 'pop', delayMs: 100, durationMs: 800, easing: 'bounce', repeat: 1 } },
     size: { width: 210, height: 120 },
   });
   const server = createObject('shape', { x: 680, y: 170 }, {
-    properties: { text: '🖥️ Web Server', shape: 'rect', fill: '#0ea47a', color: '#fff', fontSize: 19 },
+    properties: { text: '🖥️ Web Server', shape: 'rect', fill: '#0ea47a', color: '#fff', fontSize: 19, animation: { preset: 'slide-in', delayMs: 0, durationMs: 700, easing: 'ease-out', repeat: 1, direction: 'right' } },
   });
   const packets = createObject('shape', { x: 360, y: 400 }, {
-    properties: { text: '📦 Packets', shape: 'circle', fill: '#f59e0b', color: '#231600', fontSize: 18 },
+    properties: { text: '📦 Packets', shape: 'circle', fill: '#f59e0b', color: '#231600', fontSize: 18, animation: { preset: 'float', delayMs: 0, durationMs: 2600, easing: 'ease-in-out', repeat: 'infinite' } },
     size: { width: 170, height: 170 },
   });
   const note = createObject('note', { x: 680, y: 400 }, {
@@ -273,6 +279,7 @@ export function sampleProject(): Project {
       fill: '#f7d774',
       color: '#3a2f10',
       fontSize: 15,
+      animation: { preset: 'fade-in', delayMs: 350, durationMs: 800, easing: 'ease-out', repeat: 1 },
     },
   });
   // A hand-drawn underline swoosh under the title, showcasing freehand strokes.
@@ -282,6 +289,9 @@ export function sampleProject(): Project {
     swooshPoints.push({ x: 66 + t * 470, y: 104 + Math.sin(t * Math.PI * 2.2) * 7 });
   }
   const swoosh = createDrawingObject(swooshPoints, '#ffb020', 4);
+  swoosh.properties.animation = {
+    preset: 'draw-on', delayMs: 250, durationMs: 1100, easing: 'ease-in-out', repeat: 1,
+  };
   page1.objects = [title, swoosh, browser, dns, server, packets, note];
   const link = (from: StudioObject, to: StudioObject, label: string): Connection => ({
     id: uid('conn'),
@@ -295,6 +305,33 @@ export function sampleProject(): Project {
     link(browser, packets, 'request split up'),
     link(packets, server, 'reassembled'),
     link(server, browser, 'the page comes back'),
+  ];
+  // Story steps: Present mode reveals the diagram beat by beat.
+  page1.steps = [
+    {
+      id: uid('step'),
+      title: 'A click begins',
+      objectIds: [title.id, swoosh.id, browser.id],
+      note: 'You type an address and hit Enter. Your browser has to find the computer that hosts the page.',
+    },
+    {
+      id: uid('step'),
+      title: 'Ask DNS, the phone book',
+      objectIds: [dns.id],
+      note: 'DNS translates the human name (example.com) into an IP address machines can route to.',
+    },
+    {
+      id: uid('step'),
+      title: 'The request travels as packets',
+      objectIds: [packets.id],
+      note: 'The request is split into small packets that can take different routes across the network.',
+    },
+    {
+      id: uid('step'),
+      title: 'The server answers',
+      objectIds: [server.id, note.id],
+      note: 'The web server reassembles the packets, builds the page, and sends it back the same way.',
+    },
   ];
 
   const page2 = createPage('Pyramid of Blocks');

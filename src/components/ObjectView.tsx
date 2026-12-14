@@ -15,13 +15,19 @@ interface Props {
   onDoubleClick?: (object: StudioObject) => void;
   /** Toggle a Markdown task checkbox in a note (source line index). */
   onToggleTask?: (object: StudioObject, lineIndex: number) => void;
+  /** Live animation transform/opacity (editor preview / presentation). */
+  animationStyle?: React.CSSProperties;
+  /** 0..1 stroke reveal for draw-on animations (drawing objects). */
+  drawProgress?: number;
+  /** Extra opacity multiplier (e.g. dimmed in step preview). */
+  dimmed?: boolean;
 }
 
 /**
  * DOM renderer for one object. Rendering is isolated behind this component so
  * a Konva/canvas renderer can replace it later without touching the model.
  */
-export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask }: Props) {
+export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed }: Props) {
   const p = object.properties;
   const style: React.CSSProperties = {
     left: object.position.x,
@@ -30,6 +36,9 @@ export function ObjectView({ object, selected, connectSource, showResize, locked
     height: object.size.height,
     fontSize: p.fontSize ?? 16,
     color: p.color ?? '#f4f4f8',
+    transformOrigin: 'center center',
+    ...animationStyle,
+    ...(dimmed ? { opacity: 0.16 } : {}),
   };
 
   let body: React.ReactNode = null;
@@ -85,6 +94,13 @@ export function ObjectView({ object, selected, connectSource, showResize, locked
           strokeWidth={p.strokeWidth ?? 3}
           strokeLinecap="round"
           strokeLinejoin="round"
+          {...(drawProgress !== undefined
+            ? {
+                pathLength: 100,
+                strokeDasharray: 100,
+                strokeDashoffset: 100 * (1 - Math.min(1, Math.max(0, drawProgress))),
+              }
+            : {})}
         />
       </svg>
     );

@@ -12,6 +12,45 @@ export const PROJECT_FORMAT_VERSION = 1;
 export type ObjectType = 'text' | 'shape' | 'note' | 'image' | 'container' | 'drawing';
 export type ShapeKind = 'rect' | 'circle';
 
+/** Entrance/ambient animation presets (Phase 5). See core/animation.ts. */
+export type AnimationPreset =
+  | 'fade-in'
+  | 'slide-in'
+  | 'pop'
+  | 'pulse'
+  | 'float'
+  | 'spin'
+  | 'draw-on';
+
+export type EasingName =
+  | 'linear'
+  | 'ease'
+  | 'ease-in'
+  | 'ease-out'
+  | 'ease-in-out'
+  | 'bounce';
+
+export type AnimationDirection = 'left' | 'right' | 'up' | 'down';
+
+/**
+ * Per-object animation. Additive optional field: v1 files without it load
+ * as unanimated. `draw-on` only affects drawing objects (stroke dash);
+ * other types degrade to fade-in. Ambient presets (pulse/float/spin) are
+ * typically paired with repeat: 'infinite'.
+ */
+export interface ObjectAnimation {
+  preset: AnimationPreset;
+  /** Milliseconds to wait after the object is revealed before starting. */
+  delayMs: number;
+  /** Milliseconds per iteration. */
+  durationMs: number;
+  easing: EasingName;
+  /** Iteration count, or 'infinite' for ambient motion. */
+  repeat: number | 'infinite';
+  /** Slide-in origin side. Only meaningful for preset 'slide-in'. */
+  direction?: AnimationDirection;
+}
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -45,6 +84,8 @@ export interface ObjectProperties {
   shape?: ShapeKind;
   /** For type === 'image'. A URL or relative asset path — never a binary. */
   src?: string;
+  /** Entrance/ambient animation played when revealed in presentation. */
+  animation?: ObjectAnimation;
   [key: string]: unknown;
 }
 
@@ -87,6 +128,26 @@ export interface Connection {
   label?: string;
 }
 
+/**
+ * One beat of a page's story. During presentation, a step reveals its
+ * objects (with their animations); objects in no step are visible from the
+ * start. Additive optional page field: pages without steps present as a
+ * single implicit step showing everything.
+ */
+export interface PresentationStep {
+  id: string;
+  title: string;
+  /** Objects revealed when this step arrives. */
+  objectIds: string[];
+  /**
+   * Optional stored camera: x/y are screen-space translate in px, zoom is
+   * the scale. When absent, presentation auto-frames the revealed objects.
+   */
+  camera?: { x: number; y: number; zoom: number };
+  /** Speaker note shown subtly during presentation. */
+  note?: string;
+}
+
 export interface Page {
   id: string;
   name: string;
@@ -94,6 +155,8 @@ export interface Page {
   connections: Connection[];
   /** Groups on this page. Members reference a group via StudioObject.groupId. */
   groups: Group[];
+  /** Story steps for presentation mode. May be absent in older v1 files. */
+  steps?: PresentationStep[];
 }
 
 export interface Project {

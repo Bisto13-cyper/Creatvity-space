@@ -1,4 +1,12 @@
-import type { Connection, Page, StudioObject } from '../core/types';
+import type {
+  AnimationDirection,
+  AnimationPreset,
+  Connection,
+  EasingName,
+  Page,
+  StudioObject,
+} from '../core/types';
+import { ANIMATION_PRESETS, EASING_NAMES, defaultAnimation } from '../core/animation';
 import { markdownPreview } from '../core/markdown';
 
 interface Props {
@@ -19,6 +27,8 @@ interface Props {
   onDistributeHorizontal: () => void;
   onToggleVisible: (id: string) => void;
   onToggleLocked: (id: string) => void;
+  /** Play this object's animation on the canvas (editor preview). */
+  onPreviewAnimation: (object: StudioObject) => void;
 }
 
 function labelFor(page: Page, id: string): string {
@@ -277,6 +287,102 @@ export function Inspector(p: Props) {
         <button className="btn" onClick={() => p.onReorder(o.id, -1)} title="Send backward">↓ Layer</button>
         <button className="btn danger" onClick={() => p.onDelete([o.id])}>Delete</button>
       </div>
+
+      <div className="section-head"><span>🎬 Animation</span></div>
+      <label className="field-label">Preset</label>
+      <select
+        className="text-input"
+        value={o.properties.animation?.preset ?? ''}
+        onChange={(e) => {
+          const v = e.target.value;
+          setProp(
+            { animation: v === '' ? undefined : defaultAnimation(v as AnimationPreset) },
+            `anim-preset-${o.id}`,
+          );
+        }}
+      >
+        <option value="">None</option>
+        {ANIMATION_PRESETS.map((preset) => (
+          <option key={preset.value} value={preset.value}>
+            {preset.label}
+            {preset.value === 'draw-on' && o.type !== 'drawing' ? ' (fades on non-drawings)' : ''}
+          </option>
+        ))}
+      </select>
+      {o.properties.animation && (
+        <>
+          <div className="grid-2">
+            <div>
+              <label className="field-label">Delay · {o.properties.animation.delayMs}ms</label>
+              <input
+                type="range" className="anim-range" min={0} max={3000} step={50}
+                value={o.properties.animation.delayMs}
+                onChange={(e) => setProp({ animation: { ...o.properties.animation!, delayMs: Number(e.target.value) } }, `anim-delay-${o.id}`)}
+              />
+            </div>
+            <div>
+              <label className="field-label">Duration · {o.properties.animation.durationMs}ms</label>
+              <input
+                type="range" className="anim-range" min={100} max={5000} step={50}
+                value={o.properties.animation.durationMs}
+                onChange={(e) => setProp({ animation: { ...o.properties.animation!, durationMs: Number(e.target.value) } }, `anim-dur-${o.id}`)}
+              />
+            </div>
+            <div>
+              <label className="field-label">Easing</label>
+              <select
+                className="text-input"
+                value={o.properties.animation.easing}
+                onChange={(e) => setProp({ animation: { ...o.properties.animation!, easing: e.target.value as EasingName } }, `anim-ease-${o.id}`)}
+              >
+                {EASING_NAMES.map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="field-label">Repeat</label>
+              <select
+                className="text-input"
+                value={String(o.properties.animation.repeat)}
+                onChange={(e) =>
+                  setProp(
+                    { animation: { ...o.properties.animation!, repeat: e.target.value === 'infinite' ? 'infinite' : Number(e.target.value) } },
+                    `anim-repeat-${o.id}`,
+                  )
+                }
+              >
+                <option value="1">Once</option>
+                <option value="2">2 times</option>
+                <option value="3">3 times</option>
+                <option value="infinite">Infinite (ambient)</option>
+              </select>
+            </div>
+            {o.properties.animation.preset === 'slide-in' && (
+              <div>
+                <label className="field-label">Slides in from</label>
+                <select
+                  className="text-input"
+                  value={o.properties.animation.direction ?? 'left'}
+                  onChange={(e) => setProp({ animation: { ...o.properties.animation!, direction: e.target.value as AnimationDirection } }, `anim-dir-${o.id}`)}
+                >
+                  <option value="left">Left</option>
+                  <option value="right">Right</option>
+                  <option value="up">Top</option>
+                  <option value="down">Bottom</option>
+                </select>
+              </div>
+            )}
+          </div>
+          <button className="btn wide" onClick={() => p.onPreviewAnimation(o)}>
+            ▶ Preview animation
+          </button>
+          <p className="muted small">
+            Plays when the object is revealed in presentation mode
+            (▶ Present in the toolbar), staggered by its delay.
+          </p>
+        </>
+      )}
 
       </fieldset>
       <div className="section-head"><span>Connections</span></div>

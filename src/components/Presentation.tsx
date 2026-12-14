@@ -1,0 +1,291 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Project, StudioObject } from '../core/types';
+import {
+  boundsOf,
+  buildPresentation,
+  fitCamera,
+  interpolateCamera,
+  sampleAnimation,
+  sampleToStyle,
+  type Camera,
+} from '../core/animation';
+import { ObjectView } from './ObjectView';
+
+interface Props {
+  project: Project;
+  /** Page to start on (its first step). */
+  initialPageId: string;
+  onExit: () => void;
+}
+
+const CAMERA_MS = 750;
+const noop = () => {};
+
+/**
+ * Read-only story/presentation mode. Steps reveal objects with their
+ * animations; the camera tweens between steps; pages flow into each other.
+ * Editor state lives in App and is untouched, so exiting restores it exactly.
+ */
+export function Presentation({ project, initialPageId, onExit }: Props) {
+  const frames = useMemo(() => buildPresentation(project), [project]);
+  const startIndex = Math.max(
+    0,
+    frames.findIndex((f) => f.pageId === initialPageId),
+  );
+  const [frameIndex, setFrameIndex] = useState(startIndex);
+  const frame = frames[Math.min(frameIndex, frames.length - 1)];
+  const page = project.pages.find((p) => p.id === frame.pageId) ?? project.pages[0];
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stageSize, setStageSize] = useState({ width: 1280, height: 800 });
+  const [camera, setCamera] = useState<Camera>({ x: 40, y: 30, scale: 1 });
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
+  const cameraTween = useRef<{ from: Camera; to: Camera; startedAt: number } | null>(null);
+  /** When each object entered (for its animation clock). */
+  const enteredAt = useRef(new Map<string, number>());
+  const [nowMs, setNowMs] = useState(() => performance.now());
+  const enteredFullscreen = useRef(false);
+
+  const groupById = useMemo(() => new Map(page.groups.map((g) => [g.id, g])), [page.groups]);
+  const isVisible = useCallback(
+    (o: StudioObject) =>
+      o.visible !== false && (!o.groupId || groupById.get(o.groupId)?.visible !== false),
+    [groupById],
+  );
+
+  const targetCamera = useCallback((): Camera => {
+    if (frame.camera) {
+      return { x: frame.camera.x, y: frame.camera.y, scale: frame.camera.zoom };
+    }
+    // Frame everything revealed so far: the story grows in context.
+    const revealed = page.objects.filter((o) => frame.revealedIds.has(o.id) && isVisible(o));
+    return fitCamera(boundsOf(revealed), stageSize, 84, 1.3);
+  }, [frame, page.objects, isVisible, stageSize]);
+
+  /* Measure stage + fullscreen (graceful fallback when unavailable). */
+  useEffect(() => {
+    const measure = () => {
+      const rect = stageRef.current?.getBoundingClientRect();
+      if (rect && rect.width > 0) setStageSize({ width: rect.width, height: rect.height });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    const root = rootRef.current;
+    if (root && document.fullscreenEnabled && !document.fullscreenElement) {
+      root
+        .requestFullscreen()
+        .then(() => {
+          enteredFullscreen.current = true;
+          measure();
+        })
+        .catch(() => {
+          /* fallback: fixed overlay still covers the viewport */
+        });
+    }
+    const onFullscreenChange = () => {
+      measure();
+      // User pressed Esc / exited fullscreen: leave presentation too.
+      if (enteredFullscreen.current && !document.fullscreenElement) onExit();
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      window.removeEventListener('resize', measure);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* On frame change: stamp entering objects, tween the camera. */
+  const firstFrame = useRef(true);
+  const lastFrameIndex = useRef(-1);
+  useEffect(() => {
+    const now = performance.now();
+    // Only stamp entrances on an actual frame change; a resize/fullscreen
+    // reframe must not restart animations already playing.
+    if (lastFrameIndex.current !== frameIndex) {
+      lastFrameIndex.current = frameIndex;
+      for (const id of frame.enteringIds) enteredAt.current.set(id, now);
+    }
+    const to = targetCamera();
+    if (firstFrame.current) {
+      firstFrame.current = false;
+      setCamera(to);
+      cameraTween.current = null;
+    } else {
+      cameraTween.current = { from: cameraRef.current, to, startedAt: now };
+    }
+    // targetCamera identity changes with stageSize; only reframe on frame
+    // change or resize-settle, not every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frameIndex, stageSize.width, stageSize.height]);
+
+  /* Single rAF clock drives camera tween + object animations. */
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const now = performance.now();
+      const tween = cameraTween.current;
+      if (tween) {
+        const t = (now - tween.startedAt) / CAMERA_MS;
+        if (t >= 1) {
+          setCamera(tween.to);
+          cameraTween.current = null;
+        } else {
+          setCamera(interpolateCamera(tween.from, tween.to, t));
+        }
+      }
+      setNowMs(now);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const go = useCallback(
+    (index: number) => {
+      setFrameIndex(Math.min(frames.length - 1, Math.max(0, index)));
+    },
+    [frames.length],
+  );
+  const next = useCallback(() => go(frameIndex + 1), [go, frameIndex]);
+  const prev = useCallback(() => go(frameIndex - 1), [go, frameIndex]);
+
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onExit();
+      else if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
+        e.preventDefault();
+        next();
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        prev();
+      } else if (e.key === 'Home') go(0);
+      else if (e.key === 'End') go(frames.length - 1);
+    };
+    window.addEventListener('keydown', down);
+    return () => window.removeEventListener('keydown', down);
+  }, [next, prev, go, frames.length, onExit]);
+
+  const center = (o: StudioObject) => ({
+    x: o.position.x + o.size.width / 2,
+    y: o.position.y + o.size.height / 2,
+  });
+
+  return (
+    <div ref={rootRef} className="presentation" role="dialog" aria-label="Presentation mode">
+      <div
+        ref={stageRef}
+        className="presentation-stage"
+        onClick={next}
+        title="Click or press → for the next step"
+      >
+        <div
+          className="world presentation-world"
+          style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})` }}
+        >
+          <svg className="connections" width="1" height="1">
+            <defs>
+              <marker id="present-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#9db4ff" />
+              </marker>
+            </defs>
+            {page.connections.map((c) => {
+              const from = page.objects.find((o) => o.id === c.fromId);
+              const to = page.objects.find((o) => o.id === c.toId);
+              if (
+                !from ||
+                !to ||
+                !isVisible(from) ||
+                !isVisible(to) ||
+                !frame.revealedIds.has(from.id) ||
+                !frame.revealedIds.has(to.id)
+              ) {
+                return null;
+              }
+              const a = center(from);
+              const b = center(to);
+              const mx = (a.x + b.x) / 2;
+              const my = (a.y + b.y) / 2 - 40;
+              return (
+                <g key={c.id} className="connection">
+                  <path
+                    d={`M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`}
+                    fill="none"
+                    stroke="#9db4ff"
+                    strokeWidth={2.5}
+                    markerEnd="url(#present-arrow)"
+                  />
+                  {c.label && (
+                    <text x={mx} y={my - 8} textAnchor="middle" className="connection-label">
+                      {c.label}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+          {page.objects
+            .filter((o) => isVisible(o) && frame.revealedIds.has(o.id))
+            .map((obj) => {
+              const anim = obj.properties.animation;
+              const started = enteredAt.current.get(obj.id);
+              const sample =
+                anim && started !== undefined
+                  ? sampleAnimation(anim, nowMs - started, obj.type)
+                  : undefined;
+              return (
+                <ObjectView
+                  key={obj.id}
+                  object={obj}
+                  selected={false}
+                  showResize={false}
+                  connectSource={false}
+                  onPointerDown={noop}
+                  onResizePointerDown={noop}
+                  animationStyle={sample ? sampleToStyle(sample) : undefined}
+                  drawProgress={sample?.drawProgress}
+                />
+              );
+            })}
+        </div>
+      </div>
+
+      <div className="presentation-progress" aria-hidden>
+        <div
+          className="presentation-progress-fill"
+          style={{ width: `${((frameIndex + 1) / frames.length) * 100}%` }}
+        />
+      </div>
+
+      <div className="presentation-bar" onClick={(e) => e.stopPropagation()}>
+        <div className="presentation-title">
+          <span className="muted small">{frame.pageName}</span>
+          <strong>{frame.title}</strong>
+          {frame.note && <span className="presentation-note">{frame.note}</span>}
+        </div>
+        <div className="presentation-controls">
+          <button className="btn" disabled={frameIndex === 0} onClick={prev} title="Previous step (←)">
+            ← Prev
+          </button>
+          <span className="zoom-label">
+            {frameIndex + 1} / {frames.length}
+          </span>
+          <button
+            className="btn"
+            disabled={frameIndex >= frames.length - 1}
+            onClick={next}
+            title="Next step (→ or Space)"
+          >
+            Next →
+          </button>
+          <button className="btn danger" onClick={onExit} title="Exit presentation (Esc)">
+            ✕ Exit
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
