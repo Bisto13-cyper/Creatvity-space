@@ -129,6 +129,8 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
   /** Assets manager: closed, inserting a new image, or replacing one. */
+  /** Bumped on asset upload/delete so canvas images refetch (see ObjectView). */
+  const [imageEpoch, setImageEpoch] = useState(0);
   const [assetsMode, setAssetsMode] = useState<
     | { kind: 'insert' }
     | { kind: 'replace'; objectId: string }
@@ -2210,6 +2212,7 @@ export default function App() {
         codeAnimateSignal={codeAnimateSignal}
         codeToast={codeToast}
         enabledPluginIds={plugins.enabledIds}
+        imageEpoch={imageEpoch}
       />
     );
   }
@@ -2683,6 +2686,7 @@ export default function App() {
                     obj.type !== 'plugin' ||
                     plugins.enabledIds.has(obj.properties.pluginId ?? '')
                   }
+                  imageEpoch={imageEpoch}
                 />
               );
             })}
@@ -2903,6 +2907,7 @@ export default function App() {
       {assetsMode && (
         <AssetsModal
           mode={assetsMode.kind}
+          onAssetsChanged={() => setImageEpoch((n) => n + 1)}
           currentProjectRefs={projectAssetReferenceCounts(project)}
           onClose={() => setAssetsMode(null)}
           onPick={(asset) => {

@@ -32,6 +32,10 @@ interface Props {
   pluginActive?: boolean;
   /** Extra click handler (presentation code-trigger objects). */
   onClick?: (e: MouseEvent, object: StudioObject) => void;
+  /** Bumped when assets are uploaded/deleted so asset images refetch
+   *  (bypassing the immutable HTTP cache) and placeholders appear/clear
+   *  immediately instead of on reload. */
+  imageEpoch?: number;
 }
 
 /**
@@ -41,7 +45,7 @@ interface Props {
  * objects re-rendering each one per frame is the DOM renderer's main cost
  * (see docs/KONVA-EVALUATION.md). Callers must pass stable callbacks.
  */
-export const ObjectView = memo(function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, portalLabel, pluginActive }: Props) {
+export const ObjectView = memo(function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, portalLabel, pluginActive, imageEpoch = 0 }: Props) {
   const p = object.properties;
   // Broken-image state, keyed by src so replacing the image retries.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -73,7 +77,7 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
           🖼️ No image yet — drop one here, paste, or pick from 🖼 Assets
         </div>
       );
-    } else if (failedSrc === src) {
+    } else if (failedSrc === `${src}@${imageEpoch}`) {
       // Backend offline / asset deleted / URL dead: graceful placeholder
       // that still says what belongs here (alt text + asset id).
       body = (
@@ -89,10 +93,13 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
     } else {
       body = (
         <img
-          src={resolveImageSrc(src, API_BASE_URL)}
+          src={
+            resolveImageSrc(src, API_BASE_URL) +
+            (assetId && imageEpoch > 0 ? `?v=${imageEpoch}` : '')
+          }
           alt={alt}
           draggable={false}
-          onError={() => setFailedSrc(src)}
+          onError={() => setFailedSrc(`${src}@${imageEpoch}`)}
         />
       );
     }

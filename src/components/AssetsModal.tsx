@@ -18,6 +18,9 @@ interface Props {
   /** Reference counts in the currently open project (may be unsynced, so
    *  shown alongside the backend's library-wide counts). */
   currentProjectRefs: Map<string, number>;
+  /** Called after an upload/delete so canvas images refetch immediately
+   *  (deleted assets become placeholders; re-uploaded ones render again). */
+  onAssetsChanged?: () => void;
 }
 
 /**
@@ -25,7 +28,7 @@ interface Props {
  * from projects as asset:<id>. Upload, insert into the page, copy the
  * reference for scripts/agents, or delete (with reference warnings).
  */
-export function AssetsModal({ onClose, onPick, onPickUrl, mode, currentProjectRefs }: Props) {
+export function AssetsModal({ onClose, onPick, onPickUrl, mode, currentProjectRefs, onAssetsChanged }: Props) {
   const [url, setUrl] = useState('');
   const [assets, setAssets] = useState<AssetMetadata[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -86,6 +89,7 @@ export function AssetsModal({ onClose, onPick, onPickUrl, mode, currentProjectRe
       }
     }
     setBusy(false);
+    if (uploaded > 0) onAssetsChanged?.();
     await refresh();
     const parts: string[] = [];
     if (uploaded > 0) {
@@ -119,6 +123,7 @@ export function AssetsModal({ onClose, onPick, onPickUrl, mode, currentProjectRe
     setBusy(true);
     try {
       await api.deleteAsset(asset.id);
+      onAssetsChanged?.();
       setNotice(`Deleted “${asset.filename}”.`);
       await refresh();
     } catch (err) {

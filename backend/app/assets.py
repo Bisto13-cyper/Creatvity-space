@@ -94,7 +94,13 @@ def ensure_assets_table(conn: sqlite3.Connection) -> None:
     )
 
 
-def new_asset_id() -> str:
+def new_asset_id(sha256: str | None = None) -> str:
+    """Content-derived id when the hash is known: re-uploading the same
+    bytes after a delete recreates the same id, so existing project
+    references heal instead of staying broken. Random fallback is only
+    for id collisions with different content."""
+    if sha256:
+        return f"asset-{sha256[:16]}"
     return f"asset-{uuid.uuid4().hex[:16]}"
 
 
@@ -368,9 +374,19 @@ def upload_asset(
     if existing is not None:
         _write_asset_file(data, sha256, mime)  # heal a missing file
         return {**_row_to_metadata(existing), "deduped": True}
-    asset_id = preserve_id if is_asset_id(preserve_id) else new_asset_id()
+    asset_id = preserve_id if is_asset_id(preserve_id) else new_asset_id(sha256)
     if conn.execute("SELECT 1 FROM assets WHERE id = ?", (asset_id,)).fetchone():
-        asset_id = new_asset_id()  # id taken by different content: remap
+        # Id taken by different content: prefer the content-derived id
+        # (heals references), else a random one; caller remaps either way.
+        derived = new_asset_id(sha256)
+        asset_id = (
+            derived
+            if derived != asset_id
+            and not conn.execute(
+                "SELECT 1 FROM assets WHERE id = ?", (derived,)
+            ).fetchone()
+            else new_asset_id()
+        )
     _write_asset_file(data, sha256, mime)
     created_at = now()
     conn.execute(

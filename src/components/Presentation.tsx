@@ -35,6 +35,8 @@ interface Props {
   codeToast?: { text: string; level: 'log' | 'warn' | 'error' } | null;
   /** Installed+enabled plugin ids, for labeling inactive plugin cards. */
   enabledPluginIds?: ReadonlySet<string>;
+  /** Asset upload/delete epoch for image refetch (see ObjectView). */
+  imageEpoch?: number;
 }
 
 const CAMERA_MS = 750;
@@ -54,6 +56,7 @@ export function Presentation({
   codeAnimateSignal,
   codeToast,
   enabledPluginIds,
+  imageEpoch = 0,
 }: Props) {
   const frames = useMemo(() => buildPresentation(project), [project]);
   const startIndex = Math.max(
@@ -359,6 +362,7 @@ export function Presentation({
                   }
                   animationStyle={sample ? sampleToStyle(sample, obj.properties.rotation ?? 0) : undefined}
                   drawProgress={sample?.drawProgress}
+                  imageEpoch={imageEpoch}
                 />
               );
             })}

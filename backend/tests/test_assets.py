@@ -317,3 +317,13 @@ def test_restore_asset_caps(client: TestClient) -> None:
     not_array = {"kind": "ves-library-backup", "version": 1,
                  "projects": [], "assets": "nope"}
     assert client.post("/restore", json=not_array).status_code == 400
+
+
+def test_reupload_after_delete_recreates_same_id(client: TestClient) -> None:
+    """Content-derived ids: delete + re-upload heals project references."""
+    png = make_png(rgb=(1, 2, 3))
+    first = upload(client, png, "heal.png", "image/png").json()
+    assert client.delete(f"/assets/{first['id']}").status_code == 204
+    second = upload(client, png, "heal.png", "image/png").json()
+    assert second["id"] == first["id"]
+    assert second["deduped"] is False
