@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ObjectAnimation, Project, StudioObject } from '../core/types';
+import type { ObjectAnimation, ObjectKeyframes, Project, StudioObject } from '../core/types';
 import {
   boundsOf,
   buildPresentation,
   fitCamera,
+  hasObjectMotion,
   interpolateCamera,
-  sampleAnimation,
+  sampleMotionOverride,
+  sampleObjectMotion,
   sampleToStyle,
   type Camera,
 } from '../core/animation';
@@ -14,7 +16,7 @@ import { connectionMounted, culledObjectIds } from '../core/culling';
 
 export interface CodeAnimateSignal {
   id: string;
-  animation: ObjectAnimation;
+  animation: ObjectAnimation | ObjectKeyframes;
   nonce: number;
 }
 
@@ -73,7 +75,7 @@ export function Presentation({
   const enteredAt = useRef(new Map<string, number>());
   /** Script-requested one-off animations (studio.animate), by object id. */
   const [codeAnimations, setCodeAnimations] = useState(
-    () => new Map<string, { animation: ObjectAnimation; startedAt: number }>(),
+    () => new Map<string, { animation: ObjectAnimation | ObjectKeyframes; startedAt: number }>(),
   );
   const onStepRevealedRef = useRef(onStepRevealed);
   onStepRevealedRef.current = onStepRevealed;
@@ -239,9 +241,10 @@ export function Presentation({
   const revealedVisible = page.objects.filter(
     (o) => isVisible(o) && frame.revealedIds.has(o.id),
   );
-  const enteringAnimated = frame.enteringIds.filter(
-    (id) => objectsById.get(id)?.properties.animation,
-  );
+  const enteringAnimated = frame.enteringIds.filter((id) => {
+    const obj = objectsById.get(id);
+    return obj ? hasObjectMotion(obj.properties) : false;
+  });
   const mountedIds = culledObjectIds(revealedVisible, camera, stageSize, {
     keepIds: new Set([...enteringAnimated, ...codeAnimations.keys()]),
   });
@@ -304,12 +307,16 @@ export function Presentation({
             .filter((o) => mountedIds === null || mountedIds.has(o.id))
             .map((obj) => {
               const override = codeAnimations.get(obj.id);
-              const anim = override?.animation ?? obj.properties.animation;
               const started = override?.startedAt ?? enteredAt.current.get(obj.id);
+              // Script override wins; otherwise keyframes over preset.
+              // Keyframed objects animate on reveal and ambient loops
+              // keep running across steps (enteredAt persists).
               const sample =
-                anim && started !== undefined
-                  ? sampleAnimation(anim, nowMs - started, obj.type)
-                  : undefined;
+                started === undefined
+                  ? undefined
+                  : override
+                    ? sampleMotionOverride(override.animation, nowMs - started, obj.type)
+                    : sampleObjectMotion(obj.properties, nowMs - started, obj.type);
               const clickCode =
                 obj.properties.codeTrigger === 'click' &&
                 typeof obj.properties.code === 'string' &&
@@ -350,7 +357,7 @@ export function Presentation({
                           }
                         : undefined
                   }
-                  animationStyle={sample ? sampleToStyle(sample) : undefined}
+                  animationStyle={sample ? sampleToStyle(sample, obj.properties.rotation ?? 0) : undefined}
                   drawProgress={sample?.drawProgress}
                 />
               );

@@ -198,6 +198,7 @@ await studio.pages.list()
 await studio.pages.rename(pageId, name)
 await studio.selection()         // selected object ids
 await studio.animate(id, 'pulse', {durationMs: 800})
+// …or keyframes: animate(id, {durationMs: 900, tracks: {y: [{t: 0, value: 0}, {t: 1, value: -40}]}})
 await studio.sleep(300)
 Top-level await works. Max 100 changes + 2s per run;
 changes commit as one undo step, only on success.`}</pre>

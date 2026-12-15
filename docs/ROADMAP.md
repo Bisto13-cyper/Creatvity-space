@@ -426,16 +426,25 @@ Tasks:
 
 Tasks:
 
-- Integrate GSAP.
-- Define animation properties.
-- Build a Timeline.
-- Support Keyframes.
-- Add Transitions.
-- Support event-driven animations.
-- Implement playback controls.
-- Create an initial Story / Presentation Mode.
+- Integrate GSAP. *(Deliberately not: a small rAF sampler behind the same
+  model — see README. GSAP can still slot in later.)*
+- Define animation properties. ✓ (presets + keyframes)
+- Build a Timeline. ✓ (🎬 Timeline drawer: ruler, scrub, transport)
+- Support Keyframes. ✓ (opacity/x/y/scale/rotation tracks, per-segment
+  easing, preset→keyframe conversion)
+- Add Transitions. *(Camera tweening between steps ✓; object transitions
+  are keyframes.)*
+- Support event-driven animations. ✓ (click / present-step script triggers)
+- Implement playback controls. ✓ (editor preview, timeline transport,
+  presentation controls)
+- Create an initial Story / Presentation Mode. ✓
 
 **Deliverable:** Users can create explanations with motion and interaction.
+
+**Status:** Implemented (2026-12-15). Presets + keyframe timeline editor +
+story/presentation mode on a dependency-light rAF runtime; keyframes
+override presets, static `rotation` composes underneath. See README
+“Animation & presentation / story mode”.
 
 ## Phase 6 — Code Studio
 

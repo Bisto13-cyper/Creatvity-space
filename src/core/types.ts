@@ -51,6 +51,47 @@ export interface ObjectAnimation {
   direction?: AnimationDirection;
 }
 
+/** Animatable property tracks in the keyframe timeline editor. */
+export type KeyframeTrackName = 'opacity' | 'x' | 'y' | 'scale' | 'rotation';
+
+export interface Keyframe {
+  /**
+   * Normalized time within one iteration, 0..1 (not ms): changing
+   * durationMs stretches the whole timeline without moving keyframes.
+   */
+  t: number;
+  /**
+   * Track value. Semantics per track: opacity 0..1; x/y are offsets in
+   * world units from the object's resting position; scale is a multiplier
+   * (1 = resting size); rotation is degrees *added* to the object's static
+   * `rotation` property.
+   */
+  value: number;
+  /**
+   * Easing of the segment that STARTS at this keyframe (to the next one).
+   * The last keyframe's easing is unused. Default 'linear'.
+   */
+  easing?: EasingName;
+}
+
+/**
+ * Keyframed animation (timeline editor). Additive optional field, format
+ * stays v1. When present it takes precedence over the preset `animation`
+ * (the UI keeps the two mutually exclusive; scripts/agents may set both,
+ * keyframes win). Before a track's first keyframe and after its last, the
+ * nearest value holds; a finished finite animation holds its final pose
+ * (unlike presets, which rest at identity). See core/animation.ts.
+ */
+export interface ObjectKeyframes {
+  /** Milliseconds per iteration (50..60000). */
+  durationMs: number;
+  /** Milliseconds to wait after reveal before starting. Default 0. */
+  delayMs?: number;
+  /** Iteration count, or 'infinite' for ambient loops. Default 1. */
+  repeat?: number | 'infinite';
+  tracks: Partial<Record<KeyframeTrackName, Keyframe[]>>;
+}
+
 /**
  * When an object's script runs (Phase 6, Code Studio):
  * - manual: only from the Code Studio / inspector Run button
@@ -100,6 +141,17 @@ export interface ObjectProperties {
   alt?: string;
   /** Entrance/ambient animation played when revealed in presentation. */
   animation?: ObjectAnimation;
+  /**
+   * Keyframed animation from the timeline editor. Takes precedence over
+   * `animation` when both are present. See ObjectKeyframes.
+   */
+  keyframes?: ObjectKeyframes;
+  /**
+   * Static rotation in degrees (around the object's center), applied at
+   * rest in editor/presentation/export. Keyframe rotation track values and
+   * the spin preset add on top of it. Default 0.
+   */
+  rotation?: number;
   /**
    * JavaScript source attached to this object (Phase 6). DATA, never code
    * for the host: it only ever runs inside the sandboxed Code Studio iframe

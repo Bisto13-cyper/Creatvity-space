@@ -53,6 +53,11 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
     fontSize: p.fontSize ?? 16,
     color: p.color ?? '#f4f4f8',
     transformOrigin: 'center center',
+    // Static rotation at rest; animationStyle (when present) already
+    // includes it via sampleToStyle(sample, rotation).
+    ...(typeof p.rotation === 'number' && p.rotation !== 0
+      ? { transform: `rotate(${p.rotation}deg)` }
+      : {}),
     ...animationStyle,
     ...(dimmed ? { opacity: 0.16 } : {}),
   };

@@ -10,7 +10,7 @@ import {
   type StudioObject,
   type Vec2,
 } from './types';
-import { normalizeAnimation, normalizeSteps } from './animation';
+import { normalizeAnimation, normalizeKeyframes, normalizeSteps } from './animation';
 import { normalizePageHierarchy } from './pages';
 import { normalizePluginObjectProps } from './plugins';
 import {
@@ -306,6 +306,26 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
           warnings.push(`Object “${id}” on “${pageName}” had an invalid animation; removed it.`);
         }
       }
+      if (properties.keyframes !== undefined) {
+        const keyframes = normalizeKeyframes(properties.keyframes);
+        if (keyframes) properties.keyframes = keyframes;
+        else {
+          delete properties.keyframes;
+          warnings.push(
+            `Object “${id}” on “${pageName}” had invalid/empty keyframes; removed them.`,
+          );
+        }
+      }
+      if (properties.rotation !== undefined) {
+        const rotation = Number(properties.rotation);
+        if (Number.isFinite(rotation)) {
+          properties.rotation = Math.min(3600, Math.max(-3600, rotation));
+          if (properties.rotation === 0) delete properties.rotation;
+        } else {
+          delete properties.rotation;
+          warnings.push(`Object “${id}” on “${pageName}” had an invalid rotation; removed it.`);
+        }
+      }
       if (o.type === 'plugin') {
         // Identity only; a missing/disabled plugin never drops the card.
         normalizePluginObjectProps(properties, warnings, `plugin object “${id}”`);
@@ -526,7 +546,38 @@ export function sampleProject(): Project {
   const packets = createObject('shape', { x: 360, y: 400 }, {
     properties: {
       text: '📦 Packets', shape: 'circle', fill: '#f59e0b', color: '#231600', fontSize: 18,
-      animation: { preset: 'float', delayMs: 0, durationMs: 2600, easing: 'ease-in-out', repeat: 'infinite' },
+      // Timeline showcase: a keyframed hop (select it, open 🎬 Timeline,
+      // scrub it). Ambient loop; click code below still runs on click.
+      keyframes: {
+        durationMs: 1800,
+        repeat: 'infinite',
+        tracks: {
+          x: [
+            { t: 0, value: 0, easing: 'ease-in-out' },
+            { t: 0.5, value: 46, easing: 'ease-in-out' },
+            { t: 1, value: 0 },
+          ],
+          y: [
+            { t: 0, value: 0, easing: 'ease-out' },
+            { t: 0.25, value: -42, easing: 'ease-in' },
+            { t: 0.5, value: 0, easing: 'ease-out' },
+            { t: 0.75, value: -42, easing: 'ease-in' },
+            { t: 1, value: 0 },
+          ],
+          rotation: [
+            { t: 0, value: -7, easing: 'ease-in-out' },
+            { t: 0.5, value: 7, easing: 'ease-in-out' },
+            { t: 1, value: -7 },
+          ],
+          scale: [
+            { t: 0, value: 1, easing: 'ease-out' },
+            { t: 0.25, value: 1.06, easing: 'ease-in' },
+            { t: 0.5, value: 0.96, easing: 'ease-out' },
+            { t: 0.75, value: 1.06, easing: 'ease-in' },
+            { t: 1, value: 1 },
+          ],
+        },
+      },
       // Code Studio showcase: click Packets while presenting.
       code: SAMPLE_OBJECT_CODE,
       codeTrigger: 'click',

@@ -84,7 +84,7 @@ export const STUDIO_API: ApiMember = ns(
       m(
         'create',
         '(spec) → Promise<ObjectSnapshot>',
-        'Create an object. spec.type is required (text/shape/note/image/container/drawing); x/y/width/height/text/fill/color/fontSize/shape/src/stroke/strokeWidth/points/visible/locked/animation/pageId optional. Returns the new snapshot (use .id).',
+        'Create an object. spec.type is required (text/shape/note/image/container/drawing); x/y/width/height/text/fill/color/fontSize/shape/src/stroke/strokeWidth/points/visible/locked/animation/keyframes/rotation/pageId optional. Returns the new snapshot (use .id).',
         {
           example: "const box = await studio.objects.create({ type: 'shape', text: 'Hi', x: 120, y: 120 });",
           snippet: "create({\n  type: '${1:shape}',\n  text: '${2:Text}',\n  x: ${3:120}, y: ${4:120},\n})",
@@ -93,7 +93,7 @@ export const STUDIO_API: ApiMember = ns(
       m(
         'update',
         '(id, patch) → Promise<ObjectSnapshot>',
-        'Patch an object (same fields as create minus type/pageId). id, type, code and codeTrigger are read-only; animation: null removes the animation.',
+        'Patch an object (same fields as create minus type/pageId). id, type, code and codeTrigger are read-only; animation: null / keyframes: null remove them.',
         { example: "await studio.objects.update(box.id, { fill: '#0ea47a' });", snippet: 'update(${1:id}, {\n  ${}\n})' },
       ),
       m('remove', '(id) → Promise<{removed}>', 'Delete an object; its connections, story-step entries and singleton groups are pruned.', {
@@ -121,10 +121,10 @@ export const STUDIO_API: ApiMember = ns(
     }),
     m(
       'animate',
-      '(id, preset, opts?) → Promise<void>',
-      "Play a one-off animation: 'fade-in' | 'slide-in' | 'pop' | 'pulse' | 'float' | 'spin' | 'draw-on'. opts: {delayMs, durationMs, easing, repeat, direction}; repeat 'infinite' is capped to 3.",
+      '(id, preset | keyframes, opts?) → Promise<void>',
+      "Play a one-off animation: a preset name ('fade-in' | 'slide-in' | 'pop' | 'pulse' | 'float' | 'spin' | 'draw-on') or a keyframes object {durationMs, tracks: {opacity|x|y|scale|rotation: [{t: 0..1, value, easing?}]}}. opts: {delayMs, durationMs, easing, repeat, direction}; repeat 'infinite' is capped to 3.",
       {
-        example: "await studio.animate(box.id, 'pulse', { durationMs: 800, repeat: 2 });",
+        example: "await studio.animate(box.id, { durationMs: 900, tracks: { y: [{ t: 0, value: 0 }, { t: 0.5, value: -40 }, { t: 1, value: 0 }] } });",
         snippet: "animate(${1:id}, '${2:pulse}'${3})",
       },
     ),
@@ -307,14 +307,21 @@ export const CREATE_PROPS: PropDoc[] = [
     'Entrance/ambient animation: a preset name or {preset, delayMs, durationMs, easing, repeat, direction}.',
     "animation: '${1:fade-in}'",
   ),
+  p(
+    'keyframes',
+    'object',
+    'Keyframed timeline animation (overrides animation): {durationMs, delayMs?, repeat?, tracks: {opacity|x|y|scale|rotation: [{t: 0..1, value, easing?}]}}. x/y are world-unit offsets, scale a multiplier, rotation degrees added to rotation.',
+    'keyframes: {\n  durationMs: ${1:1200},\n  tracks: { y: [{ t: 0, value: 0 }, { t: 0.5, value: -40 }, { t: 1, value: 0 }] },\n}',
+  ),
+  p('rotation', 'number', 'Static rotation in degrees around the center (keyframe rotation adds on top).', 'rotation: ${1:0}'),
 ];
 
 /** Properties accepted by studio.objects.update (create minus type/pageId/pluginType). */
 export const UPDATE_PROPS: PropDoc[] = CREATE_PROPS.filter(
   (propDoc) => !['type', 'pageId', 'pluginType'].includes(propDoc.name),
 ).map((propDoc) =>
-  propDoc.name === 'animation'
-    ? { ...propDoc, info: `${propDoc.info} Pass null to remove the animation.` }
+  propDoc.name === 'animation' || propDoc.name === 'keyframes'
+    ? { ...propDoc, info: `${propDoc.info} Pass null to remove it.` }
     : propDoc,
 );
 

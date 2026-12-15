@@ -123,7 +123,28 @@ Page 1 also has animations and a 4-step story — hit **▶ Present**.
   without steps present as one implicit step). Exiting restores the editor
   camera and selection exactly as they were. Hidden (👁) objects stay
   hidden while presenting.
-- Undo/redo covers animation edits and step add/delete/reorder/rename/note.
+- **Keyframe timeline:** toolbar **🎬 Timeline** (or inspector 🎬 Animation
+  → Open timeline) opens a bottom drawer for the selected object: tracks for
+  **Opacity, X/Y offset, Scale, Rotation**, a ruler with a scrubbable
+  playhead, play/pause/stop, and duration/delay/repeat controls. Click a
+  lane to add a keyframe, drag ◆ diamonds to retime, select one to edit its
+  time/value/easing-to-next, **◆ Keyframe pose** stamps every track at the
+  playhead, Space plays, ←/→ nudge. Scrubbing previews the pose live on the
+  canvas without mutating the model. Model:
+  `properties.keyframes = {durationMs, delayMs?, repeat?, tracks:
+  {opacity|x|y|scale|rotation: [{t, value, easing?}]}}` where `t` is
+  normalized 0..1 (resizing duration stretches the timeline), x/y are
+  world-unit offsets from the resting position, scale is a multiplier, and
+  rotation is degrees added to the static `rotation` property (also
+  editable in the inspector and exported in SVG/PNG). A keyframe's easing
+  shapes the segment starting at it; tracks hold their nearest value
+  outside their range, and a finished finite timeline holds its final pose.
+  Keyframes **override** the preset when both exist (the UI keeps them
+  mutually exclusive); **Convert to keyframes** turns any preset except
+  draw-on into editable keyframes. The sample 📦 Packets hops on a
+  keyframed loop — select it and scrub. Caps: 64 keyframes/track, 160
+  total; import/script/agent writes are validated and clamped.
+- Undo/redo covers animation/keyframe edits and step add/delete/reorder/rename/note.
 
 ### Backend sync & project library (local-first)
 
@@ -747,7 +768,7 @@ stores an explicit camera.
 2. Workspace engine — grouping ✓, layers panel ✓, multi-select ✓, nested pages/workspaces (page tree + portals) ✓; performance next.
 3. Basic objects & content — drawing ✓, markdown notes ✓, image upload & asset management ✓.
 4. Connections & advanced structures — flowcharts, composite structures, custom nodes.
-5. Animation & interactive explanation — presets + story/presentation mode ✓ (rAF runtime; GSAP/keyframe timeline later).
+5. Animation & interactive explanation — presets + keyframe timeline editor + story/presentation mode ✓ (rAF runtime; GSAP not needed).
 6. Code Studio — sandboxed JavaScript per object/project ✓ (studio API v1; CodeMirror 6 editor, lazy chunk).
 7. Plugin system — manifest, permissions, isolated runtime ✓.
 8. Agent integration — AGENT.md + OpenAPI + MCP server (stdio + streamable HTTP, token scopes, story/group tools, confirm-gated destructives) ✓.
@@ -758,7 +779,7 @@ stores an explicit camera.
 Konva/React Flow renderers (evaluated 2026-12-15 — DOM/SVG stays until a
 trigger in `docs/KONVA-EVALUATION.md` fires), Tailwind, GSAP (runtime is a
 small rAF sampler behind the same animation model),
-authentication, cloud/multi-user/PostgreSQL, real-time sync, 3D, and a plugin
+authentication, cloud/multi-user/PostgreSQL, real-time sync, 3D, GSAP, and a plugin
 marketplace. Each waits until the core it depends on is stable — per the
 roadmap's guideline: *build a small, stable core first; add capabilities one
 at a time.*

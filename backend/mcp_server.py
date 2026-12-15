@@ -106,6 +106,13 @@ Text ≤ 5000 chars per object. Coordinates clamp to ±100000, sizes to ≤10000
 ## Animation & scripts (data, never executed by this server)
 `animation`: a preset name (fade-in, slide-in, pop, pulse, float, spin,
 draw-on) or {preset, delayMs, durationMs, easing, repeat, direction}.
+`keyframes`: a timeline animation {durationMs, delayMs?, repeat?, tracks:
+{opacity|x|y|scale|rotation: [{t: 0..1, value, easing?}]}} — t is
+normalized, x/y are world-unit offsets from the resting position, scale a
+multiplier, rotation degrees added to the static `rotation` property.
+Keyframes override `animation` when both are present; a finished finite
+timeline holds its final pose. Author them in the app's 🎬 Timeline drawer
+or pass them here / in create_diagram object specs.
 `code` + `codeTrigger` (manual|click|present-step) attach a Code Studio
 script; it only runs in the app's sandbox when the user runs/triggers it.
 Inside, the async `studio` API offers objects.create/update/remove/list,
@@ -444,7 +451,8 @@ _OBJECT_PARAMS_DOC = (
     "width/height, fill/color CSS colors, font_size, shape rect|circle, "
     "src + alt for images (src may be an asset:<id> reference), "
     "stroke/stroke_width/points for drawings, animation "
-    "preset name or object, code + code_trigger for a Code Studio script "
+    "preset name or object, keyframes timeline object (overrides "
+    "animation), rotation static degrees, code + code_trigger for a Code Studio script "
     "(inert data), linked_page_id to make a container a portal."
 )
 
@@ -522,6 +530,8 @@ def create_object(
     visible: bool | None = None,
     locked: bool | None = None,
     animation: Any | None = None,
+    keyframes: Any | None = None,
+    rotation: float | None = None,
     code: str | None = None,
     code_trigger: str | None = None,
     linked_page_id: str | None = None,
@@ -534,6 +544,7 @@ def create_object(
             "fontSize": font_size, "shape": shape, "src": src,
             "stroke": stroke, "strokeWidth": stroke_width, "points": points,
             "visible": visible, "locked": locked, "animation": animation,
+            "keyframes": keyframes, "rotation": rotation,
             "code": code, "codeTrigger": code_trigger,
             "linkedPageId": linked_page_id,
         }
@@ -553,7 +564,7 @@ def create_object(
         "Update properties of an existing object; omitted fields stay "
         "unchanged. " + _OBJECT_PARAMS_DOC + " Type and id cannot change. "
         "Locked objects refuse updates except locked=false. Use "
-        "clear_animation / clear_code / clear_linked_page to remove those "
+        "clear_animation / clear_keyframes / clear_code / clear_linked_page to remove those "
         "properties."
     ),
 )
@@ -577,10 +588,13 @@ def update_object(
     visible: bool | None = None,
     locked: bool | None = None,
     animation: Any | None = None,
+    keyframes: Any | None = None,
+    rotation: float | None = None,
     code: str | None = None,
     code_trigger: str | None = None,
     linked_page_id: str | None = None,
     clear_animation: bool = False,
+    clear_keyframes: bool = False,
     clear_code: bool = False,
     clear_linked_page: bool = False,
 ) -> dict[str, Any]:
@@ -592,6 +606,7 @@ def update_object(
             "shape": shape, "src": src, "stroke": stroke,
             "strokeWidth": stroke_width, "points": points,
             "visible": visible, "locked": locked, "animation": animation,
+            "keyframes": keyframes, "rotation": rotation,
             "code": code, "codeTrigger": code_trigger,
             "linkedPageId": linked_page_id,
         }
@@ -600,6 +615,7 @@ def update_object(
         key
         for key, flag in (
             ("animation", clear_animation),
+            ("keyframes", clear_keyframes),
             ("code", clear_code),
             ("linkedPageId", clear_linked_page),
         )

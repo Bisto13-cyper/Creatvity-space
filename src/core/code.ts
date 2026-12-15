@@ -25,13 +25,14 @@ import type {
   AnimationPreset,
   CodeTrigger,
   ObjectAnimation,
+  ObjectKeyframes,
   ObjectType,
   Page,
   Project,
   ShapeKind,
   StudioObject,
 } from './types';
-import { defaultAnimation, normalizeAnimation } from './animation';
+import { defaultAnimation, normalizeAnimation, normalizeKeyframes } from './animation';
 import { pageDepth, pagePathLabel } from './pages';
 
 /* ---------------- limits ---------------- */
@@ -134,6 +135,10 @@ export interface ObjectSnapshot {
   pluginId?: string;
   pluginType?: string;
   animation?: ObjectAnimation;
+  /** Keyframed timeline animation (takes precedence over animation). */
+  keyframes?: ObjectKeyframes;
+  /** Static rotation in degrees, when set. */
+  rotation?: number;
 }
 
 export interface PageSnapshot {
@@ -174,6 +179,10 @@ export function snapshotObject(object: StudioObject, pageId: string): ObjectSnap
     ...(typeof p.pluginId === 'string' ? { pluginId: p.pluginId } : {}),
     ...(typeof p.pluginType === 'string' ? { pluginType: p.pluginType } : {}),
     ...(p.animation ? { animation: { ...p.animation } } : {}),
+    ...(p.keyframes
+      ? { keyframes: JSON.parse(JSON.stringify(p.keyframes)) as ObjectKeyframes }
+      : {}),
+    ...(typeof p.rotation === 'number' ? { rotation: p.rotation } : {}),
   };
 }
 
@@ -237,6 +246,9 @@ export interface ObjectPatch {
   locked?: boolean;
   /** null removes the animation. */
   animation?: ObjectAnimation | null;
+  /** null removes the keyframed animation. */
+  keyframes?: ObjectKeyframes | null;
+  rotation?: number;
 }
 
 export type CodeMutationRequest =
@@ -354,10 +366,23 @@ function validateAnimationPatch(value: unknown): ObjectAnimation | null {
   return animation;
 }
 
+function validateKeyframesPatch(value: unknown): ObjectKeyframes | null {
+  if (value === null) return null;
+  const keyframes = normalizeKeyframes(value);
+  if (!keyframes) {
+    throw new CodeApiError(
+      'Invalid "keyframes" — pass {durationMs, delayMs?, repeat?, tracks: ' +
+        '{opacity|x|y|scale|rotation: [{t: 0..1, value, easing?}]}} with at ' +
+        'least one keyframe, or null to remove.',
+    );
+  }
+  return keyframes;
+}
+
 const PATCH_KEYS = new Set([
   'text', 'x', 'y', 'width', 'height', 'position', 'size', 'fill', 'color',
   'fontSize', 'shape', 'src', 'alt', 'stroke', 'strokeWidth', 'points', 'visible',
-  'locked', 'animation',
+  'locked', 'animation', 'keyframes', 'rotation',
 ]);
 
 /** Validate + normalize an update patch (also used for create specs). */
@@ -418,14 +443,21 @@ export function validateObjectPatch(raw: unknown, current?: StudioObject): Objec
     patch.locked = raw.locked;
   }
   if (raw.animation !== undefined) patch.animation = validateAnimationPatch(raw.animation);
+  if (raw.keyframes !== undefined) patch.keyframes = validateKeyframesPatch(raw.keyframes);
+  if (raw.rotation !== undefined) {
+    patch.rotation = clamp(finiteNumber(raw.rotation, 'rotation'), -3600, 3600);
+  }
   return patch;
 }
 
 function applyPatch(object: StudioObject, patch: ObjectPatch): StudioObject {
-  const { position, size, visible, locked, animation, ...props } = patch;
+  const { position, size, visible, locked, animation, keyframes, ...props } = patch;
   const properties = { ...object.properties, ...props };
   if (animation === null) delete properties.animation;
   else if (animation !== undefined) properties.animation = animation;
+  if (keyframes === null) delete properties.keyframes;
+  else if (keyframes !== undefined) properties.keyframes = keyframes;
+  if (properties.rotation === 0) delete properties.rotation;
   return {
     ...object,
     ...(position ? { position } : {}),
@@ -648,21 +680,42 @@ export function applyCodeMutation(
   }
 }
 
-/** Validate studio.animate(id, preset, options?) against the working project. */
+/**
+ * Validate studio.animate(id, preset | keyframes, options?) against the
+ * working project. The second argument is either a preset name or a
+ * keyframes object ({durationMs, tracks, …}); options may override
+ * delayMs/durationMs/repeat (and easing/direction for presets).
+ */
 export function validateAnimateRequest(
   project: Project,
   args: unknown,
-): { id: string; pageId: string; animation: ObjectAnimation } {
+): { id: string; pageId: string; animation: ObjectAnimation | ObjectKeyframes } {
   if (!Array.isArray(args) || args.length < 2) {
-    throw new CodeApiError('studio.animate expects (id, preset, options?).');
+    throw new CodeApiError('studio.animate expects (id, preset | keyframes, options?).');
   }
   const [id, preset, options] = args as [unknown, unknown, unknown];
   if (typeof id !== 'string') throw new CodeApiError('studio.animate id must be a string.');
   const found = findObject(project, id);
   if (!found) throw new CodeApiError(`No object with id "${id}".`);
+  if (isRecord(preset)) {
+    const keyframes = normalizeKeyframes({
+      ...preset,
+      ...(isRecord(options) ? options : {}),
+    });
+    if (!keyframes) {
+      throw new CodeApiError(
+        'Invalid keyframes — pass {durationMs, tracks: {opacity|x|y|scale|rotation: ' +
+          '[{t: 0..1, value, easing?}]}} with at least one keyframe.',
+      );
+    }
+    // A script-triggered loop must not run forever in the editor.
+    if (keyframes.repeat === 'infinite') keyframes.repeat = 3;
+    return { id, pageId: found.page.id, animation: keyframes };
+  }
   if (typeof preset !== 'string' || !ANIMATION_PRESET_SET.has(preset)) {
     throw new CodeApiError(
-      `Unknown animation preset "${String(preset)}". Use: ${[...ANIMATION_PRESET_SET].join(', ')}.`,
+      `Unknown animation preset "${String(preset)}". Use: ${[...ANIMATION_PRESET_SET].join(', ')}, ` +
+        'or pass a keyframes object.',
     );
   }
   const merged = {

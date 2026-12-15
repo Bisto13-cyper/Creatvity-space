@@ -43,6 +43,17 @@ MAX_BATCH_GROUPS = 50
 
 ANIMATION_PRESETS = ("fade-in", "slide-in", "pop", "pulse", "float", "spin", "draw-on")
 EASINGS = ("linear", "ease", "ease-in", "ease-out", "ease-in-out", "bounce")
+# Keyframe timeline tracks -> (min, max) value clamps; mirror
+# KEYFRAME_TRACKS in src/core/animation.ts.
+KEYFRAME_TRACK_RANGES = {
+    "opacity": (0.0, 1.0),
+    "x": (-5_000.0, 5_000.0),
+    "y": (-5_000.0, 5_000.0),
+    "scale": (0.0, 10.0),
+    "rotation": (-3_600.0, 3_600.0),
+}
+MAX_KEYFRAMES_PER_TRACK = 64
+MAX_KEYFRAMES_TOTAL = 160
 CODE_TRIGGERS = ("manual", "click", "present-step")
 
 # Same defaults as the frontend (src/core/project.ts createObject).
@@ -97,7 +108,8 @@ _SPEC_ALIASES = {
 _SPEC_KEYS = {
     "text", "alt", "x", "y", "width", "height", "position", "size", "fill", "color",
     "fontSize", "shape", "src", "stroke", "strokeWidth", "points", "visible",
-    "locked", "animation", "code", "codeTrigger", "linkedPageId",
+    "locked", "animation", "keyframes", "rotation", "code", "codeTrigger",
+    "linkedPageId",
 }
 
 _COLOR_RE = re.compile(
@@ -243,6 +255,103 @@ def _validate_animation(value: Any) -> dict[str, Any] | None:
     return animation
 
 
+def _validate_keyframes(value: Any) -> dict[str, Any] | None:
+    """A keyframed timeline animation, or None to clear.
+
+    Mirrors normalizeKeyframes in src/core/animation.ts, but strict where
+    the frontend is forgiving on import: unknown tracks/easings and empty
+    track sets are errors with fix-it messages, so an agent learns the
+    shape instead of silently storing a no-op. ``t`` is normalized 0..1;
+    x/y are world-unit offsets, scale a multiplier, rotation degrees
+    added to the static ``rotation`` property. Keyframes override the
+    preset ``animation`` when both are present.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValidationError(
+            '"keyframes" must be an object {durationMs, delayMs?, repeat?, '
+            "tracks: {opacity|x|y|scale|rotation: [{t, value, easing?}]}} "
+            "or null to clear."
+        )
+    tracks_raw = value.get("tracks")
+    if not isinstance(tracks_raw, dict) or not tracks_raw:
+        raise ValidationError(
+            '"keyframes.tracks" must name at least one track: '
+            + ", ".join(KEYFRAME_TRACK_RANGES)
+            + "."
+        )
+    tracks: dict[str, list[dict[str, Any]]] = {}
+    total = 0
+    for name, raw_track in tracks_raw.items():
+        if name not in KEYFRAME_TRACK_RANGES:
+            raise ValidationError(
+                f'Unknown keyframe track "{name}". Valid tracks: '
+                + ", ".join(KEYFRAME_TRACK_RANGES)
+                + "."
+            )
+        if not isinstance(raw_track, list) or not raw_track:
+            raise ValidationError(
+                f'"keyframes.tracks.{name}" must be a non-empty list of '
+                "{t, value, easing?} keyframes."
+            )
+        low, high = KEYFRAME_TRACK_RANGES[name]
+        by_t: dict[float, dict[str, Any]] = {}
+        for i, entry in enumerate(raw_track):
+            if not isinstance(entry, dict):
+                raise ValidationError(
+                    f'"keyframes.tracks.{name}[{i}]" must be an object '
+                    "{t: 0..1, value, easing?}."
+                )
+            t = round(_clamp(_finite(entry.get("t"), f"keyframes.tracks.{name}[{i}].t"), 0, 1), 4)
+            kf: dict[str, Any] = {
+                "t": t,
+                "value": round(
+                    _clamp(
+                        _finite(entry.get("value"), f"keyframes.tracks.{name}[{i}].value"),
+                        low,
+                        high,
+                    ),
+                    4,
+                ),
+            }
+            easing = entry.get("easing")
+            if easing is not None:
+                if easing not in EASINGS:
+                    raise ValidationError(
+                        f'"keyframes.tracks.{name}[{i}].easing" must be one of: '
+                        + ", ".join(EASINGS)
+                        + " (it shapes the segment starting at that keyframe)."
+                    )
+                kf["easing"] = easing
+            by_t[t] = kf  # later entry wins at equal t, like the editor
+        track = [by_t[t] for t in sorted(by_t)][:MAX_KEYFRAMES_PER_TRACK]
+        if total + len(track) > MAX_KEYFRAMES_TOTAL:
+            track = track[: MAX_KEYFRAMES_TOTAL - total]
+        if track:
+            tracks[name] = track
+            total += len(track)
+    if total == 0:
+        raise ValidationError('"keyframes" needs at least one keyframe.')
+    repeat = value.get("repeat", 1)
+    if repeat != "infinite":
+        if isinstance(repeat, bool) or not isinstance(repeat, (int, float)) or repeat < 1:
+            raise ValidationError('"keyframes.repeat" must be a positive integer or "infinite".')
+        repeat = min(99, int(repeat))
+    keyframes: dict[str, Any] = {
+        "durationMs": int(
+            _clamp(_finite(value.get("durationMs", 1000), "keyframes.durationMs"), 50, 60_000)
+        ),
+        "tracks": tracks,
+    }
+    delay = int(_clamp(_finite(value.get("delayMs", 0), "keyframes.delayMs"), 0, 60_000))
+    if delay > 0:
+        keyframes["delayMs"] = delay
+    if repeat != 1:
+        keyframes["repeat"] = repeat
+    return keyframes
+
+
 def normalize_spec(raw: Any, *, context: str = "object") -> dict[str, Any]:
     """Validate spec keys and canonicalize aliases. Values checked later."""
     if not isinstance(raw, dict):
@@ -314,6 +423,11 @@ def _spec_properties(spec: dict[str, Any]) -> dict[str, Any]:
         props["points"] = _validate_points(spec["points"])
     if "animation" in spec:
         props["animation"] = _validate_animation(spec["animation"])  # None = clear
+    if "keyframes" in spec:
+        props["keyframes"] = _validate_keyframes(spec["keyframes"])  # None = clear
+    if "rotation" in spec:
+        rotation = _clamp(_finite(spec["rotation"], "rotation"), -3_600, 3_600)
+        props["rotation"] = rotation if rotation != 0 else None  # 0 = clear
     if "code" in spec:
         code = _validate_text(spec["code"], "code", MAX_CODE_LENGTH)
         props["code"] = code if code.strip() else None  # empty clears
@@ -485,7 +599,7 @@ def apply_object_patch(
 ) -> dict[str, Any]:
     """Apply a validated patch to an existing object in place.
 
-    ``clear`` names properties to remove (animation/code/linkedPageId).
+    ``clear`` names properties to remove (animation/keyframes/code/linkedPageId).
     Locked objects refuse everything except unlocking (locked=false),
     mirroring the app.
     """

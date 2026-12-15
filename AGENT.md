@@ -73,6 +73,20 @@ are in workspace units; `position` is the object's top-left corner.
       "repeat": 1,               // positive integer or "infinite" (ambient)
       "direction": "left"        // slide-in only: left|right|up|down (origin side)
     },
+    "keyframes": {             // optional; timeline animation, overrides
+      "durationMs": 1800,      //   "animation" when both are present
+      "delayMs": 0,            // optional, 0..60000
+      "repeat": "infinite",    // optional, positive int or "infinite"
+      "tracks": {              // opacity|x|y|scale|rotation
+        "y": [                 // x/y = world-unit offsets from rest,
+          { "t": 0, "value": 0, "easing": "ease-out" },   // t normalized 0..1;
+          { "t": 0.25, "value": -42, "easing": "ease-in" }, // easing shapes the
+          { "t": 1, "value": 0 }                            // segment STARTING
+        ]                                                   // at that keyframe
+      }
+    },
+    "rotation": 15,            // optional static degrees around center;
+                               // keyframe rotation adds on top
     "code": "await studio.animate(studio.self.id, 'pulse')",
                                  // optional object script (≤50k chars)
     "codeTrigger": "click",      // manual (default) | click | present-step
@@ -150,6 +164,19 @@ under the same format validation.
   `drawing` objects (stroke reveal); on other types it degrades to
   fade-in. Invalid presets are dropped on import; numeric fields are
   clamped. To remove an animation, delete the `animation` property.
+- **Keyframes** live in `properties.keyframes` (schema above), authored in
+  the app's 🎬 Timeline drawer or written directly. They **override**
+  `animation` when both exist. `t` is normalized 0..1; x/y are offsets from
+  the resting position; tracks hold their nearest value outside their
+  keyframed range; a finished finite timeline holds its final pose (unlike
+  presets). Caps: 64 keyframes per track, 160 total; values clamp per
+  track (opacity 0..1, x/y ±5000, scale 0..10, rotation ±3600). MCP:
+  `keyframes` + `rotation` params on create/update_object (and in
+  create_diagram specs), `clear_keyframes` to remove. Scripts:
+  `objects.update(id, {keyframes})` / `{keyframes: null}`, and
+  `studio.animate(id, keyframesObject)` plays one off. `rotation` is the
+  static resting rotation (editor/presentation/SVG export); keyframe
+  rotation adds to it.
 - **Steps** live in `page.steps`:
   `{ "id": "step-xxxxxxxx", "title": "…", "objectIds": ["…"],
      "camera": {"x": 0, "y": 0, "zoom": 1}, "note": "speaker note" }`
@@ -214,13 +241,14 @@ await studio.page.current()          // {id, name, parentPageId, path, depth, ob
 await studio.pages.list()
 await studio.pages.rename(pageId, name)
 await studio.selection()             // selected object ids (editor runs)
-await studio.animate(id, preset, opts?)  // one-off animation playback
+await studio.animate(id, preset | keyframes, opts?)  // one-off playback
 await studio.sleep(ms)               // capped at 2000
 ```
 
 Snapshots are `{id, pageId, type, text, position: {x, y}, size: {width,
 height}, fill?, color?, fontSize?, shape?, src?, visible, locked, groupId,
-hasCode, codeTrigger, linkedPageId?, pluginId?, pluginType?, animation?}`
+hasCode, codeTrigger, linkedPageId?, pluginId?, pluginType?, animation?,
+keyframes?, rotation?}`
 (`linkedPageId` present only on portal containers; scripts cannot
 create/change portals — the key is rejected in create/update). Page
 snapshots are `{id, name, parentPageId, path, depth, objectCount,
@@ -228,7 +256,7 @@ connectionCount, stepCount}` where `path` is the breadcrumb label
 (`"Journey / Inside DNS"`) and top-level `depth` is 1 — note they expose `hasCode`, never the code source. Create
 `spec`: `{type, pageId?, text?, x?, y?, width?, height?, fill?, color?,
 fontSize?, shape?, src?, stroke?, strokeWidth?, points?, visible?,
-animation?}`. Update `patch` accepts the same minus `type`/`pageId`.
+animation?, keyframes?, rotation?}`. Update `patch` accepts the same minus `type`/`pageId`.
 Host-side validation rejects: unknown/read-only keys (scripts **cannot**
 change `id`, `type`, `code`, or `codeTrigger`), non-finite numbers
 (coordinates clamp to ±100000, sizes to ≤10000), text over 5000 chars,

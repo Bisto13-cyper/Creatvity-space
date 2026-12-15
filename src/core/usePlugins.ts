@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ObjectAnimation, Project } from './types';
+import type { ObjectAnimation, ObjectKeyframes, Project } from './types';
 import { cloneProject, uid } from './project';
 import {
   MAX_API_CALLS_PER_RUN,
@@ -59,7 +59,7 @@ export interface PluginRuntimeState {
 interface Options {
   getProject: () => Project;
   commit: (next: Project) => void;
-  onAnimate: (id: string, pageId: string, animation: ObjectAnimation) => void;
+  onAnimate: (id: string, pageId: string, animation: ObjectAnimation | ObjectKeyframes) => void;
   onToast?: (text: string, level: 'log' | 'warn' | 'error') => void;
 }
 
@@ -284,7 +284,7 @@ export function usePlugins(options: Options) {
             case 'animate': {
               const validated = validateAnimateRequest(working, args);
               optionsRef.current.onAnimate(validated.id, validated.pageId, validated.animation);
-              return { animated: validated.id, preset: validated.animation.preset };
+              return { animated: validated.id, preset: 'preset' in validated.animation ? validated.animation.preset : 'keyframes' };
             }
             case 'storage.get': {
               const key = Array.isArray(args) ? args[0] : undefined;

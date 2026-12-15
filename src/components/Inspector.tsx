@@ -6,7 +6,7 @@ import type {
   Page,
   StudioObject,
 } from '../core/types';
-import { ANIMATION_PRESETS, EASING_NAMES, defaultAnimation } from '../core/animation';
+import { ANIMATION_PRESETS, EASING_NAMES, defaultAnimation, keyframeCount, presetToKeyframes } from '../core/animation';
 import { ancestorsOf, depthFirstPages, pageDepth, pagePathLabel } from '../core/pages';
 import type { Project } from '../core/types';
 import { IMAGE_FILE_ACCEPT, parseAssetRef } from '../core/assets';
@@ -41,6 +41,8 @@ interface Props {
   onToggleLocked: (id: string) => void;
   /** Play this object's animation on the canvas (editor preview). */
   onPreviewAnimation: (object: StudioObject) => void;
+  /** Open the keyframe timeline drawer on this object. */
+  onOpenTimeline: (object: StudioObject) => void;
   /** Open the Code Studio on this object. */
   onEditCode: (object: StudioObject) => void;
   /** Run this object's script in the sandbox now. */
@@ -348,6 +350,22 @@ export function Inspector(p: Props) {
           />
         </div>
         <div>
+          <label className="field-label">Rotation °</label>
+          <input
+            type="number"
+            className="text-input"
+            step={1}
+            value={Math.round(o.properties.rotation ?? 0)}
+            title="Static rotation around the center; keyframe rotation adds on top"
+            onChange={(e) =>
+              setProp(
+                { rotation: Math.min(3600, Math.max(-3600, Number(e.target.value) || 0)) || undefined },
+                `rotation-${o.id}`,
+              )
+            }
+          />
+        </div>
+        <div>
           <label className="field-label">Height</label>
           <input
             type="number"
@@ -367,6 +385,38 @@ export function Inspector(p: Props) {
       </div>
 
       <div className="section-head"><span>🎬 Animation</span></div>
+      {keyframeCount(o.properties.keyframes) > 0 ? (
+        <>
+          <p className="muted small">
+            ◆ Keyframed timeline: {keyframeCount(o.properties.keyframes)} keyframes ·{' '}
+            {o.properties.keyframes!.durationMs}ms
+            {(o.properties.keyframes!.delayMs ?? 0) > 0
+              ? ` · delay ${o.properties.keyframes!.delayMs}ms`
+              : ''}
+            {' · repeat '}
+            {o.properties.keyframes!.repeat ?? 1}.
+            {o.properties.animation
+              ? ` Keyframes override the ${o.properties.animation.preset} preset.`
+              : ''}
+          </p>
+          <div className="btn-row">
+            <button className="btn" onClick={() => p.onOpenTimeline(o)} title="Edit keyframes in the timeline drawer">
+              🎬 Open timeline
+            </button>
+            <button className="btn" onClick={() => p.onPreviewAnimation(o)}>
+              ▶ Preview
+            </button>
+            <button
+              className="btn danger"
+              onClick={() => setProp({ keyframes: undefined })}
+              title="Remove keyframes (a preset, if one also exists, becomes active again)"
+            >
+              Remove keyframes
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
       <label className="field-label">Preset</label>
       <select
         className="text-input"
@@ -459,6 +509,34 @@ export function Inspector(p: Props) {
             Plays when the object is revealed in presentation mode
             (▶ Present in the toolbar), staggered by its delay.
           </p>
+        </>
+      )}
+
+      <div className="btn-row">
+        <button className="btn" onClick={() => p.onOpenTimeline(o)} title="Author keyframed animation in the timeline drawer">
+          🎬 Keyframe timeline
+        </button>
+        {o.properties.animation && (
+          <button
+            className="btn"
+            disabled={!presetToKeyframes(o.properties.animation)}
+            title={
+              presetToKeyframes(o.properties.animation)
+                ? 'Convert this preset into editable keyframes (replaces the preset)'
+                : 'Draw-on has no keyframe equivalent and stays a preset'
+            }
+            onClick={() => {
+              const converted = presetToKeyframes(o.properties.animation!);
+              if (converted) {
+                setProp({ keyframes: converted, animation: undefined });
+                p.onOpenTimeline(o);
+              }
+            }}
+          >
+            Convert to keyframes
+          </button>
+        )}
+      </div>
         </>
       )}
 

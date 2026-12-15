@@ -252,7 +252,15 @@ export function pageToSvg(project: Project, page: Page, options: PageSvgOptions 
 
   const pageNameById = new Map(project.pages.map((pg) => [pg.id, pg.name]));
   const objects = visible
-    .map((o) => objectSvg(o, pageNameById, options.imageSrcOverrides))
+    .map((o) => {
+      const svg = objectSvg(o, pageNameById, options.imageSrcOverrides);
+      // Static rotation exports as-is (keyframed motion is not exported —
+      // the SVG is the resting pose).
+      const rotation = o.properties.rotation;
+      return typeof rotation === 'number' && rotation !== 0
+        ? `<g transform="rotate(${num(rotation)} ${num(o.position.x + o.size.width / 2)} ${num(o.position.y + o.size.height / 2)})">${svg}</g>`
+        : svg;
+    })
     .join('\n');
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,

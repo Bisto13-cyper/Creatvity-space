@@ -5,6 +5,7 @@ import { LayersPanel } from './components/LayersPanel';
 import { StepsPanel } from './components/StepsPanel';
 import { Presentation, type CodeAnimateSignal } from './components/Presentation';
 import { CodeStudio, type CodeTarget } from './components/CodeStudio';
+import { Timeline } from './components/Timeline';
 import { useCodeRunner, type CodeRunRequest } from './core/useCodeRunner';
 import { LibraryModal } from './components/LibraryModal';
 import { ImportModal, type ImportReport } from './components/ImportModal';
@@ -67,19 +68,24 @@ import {
 import { toggleMarkdownTask } from './core/markdown';
 import { connectionMounted, culledObjectIds } from './core/culling';
 import {
-  animationTotalMs,
   boundsOf,
   enteringAtStep,
   fitCamera,
+  hasObjectMotion,
   interpolateCamera,
+  motionOverrideTotalMs,
+  objectMotionTotalMs,
   revealedAtStep,
-  sampleAnimation,
+  sampleKeyframesPose,
+  sampleMotionOverride,
+  sampleObjectMotion,
   sampleToStyle,
 } from './core/animation';
 import type {
   CodeTrigger,
   Group,
   ObjectAnimation,
+  ObjectKeyframes,
   ObjectType,
   Page,
   Project,
@@ -164,8 +170,25 @@ export default function App() {
   const [playback, setPlayback] = useState<{
     ids: string[];
     startedAt: number;
-    overrides?: Record<string, ObjectAnimation>;
+    overrides?: Record<string, ObjectAnimation | ObjectKeyframes>;
   } | null>(null);
+  /* ---------- Keyframe timeline ---------- */
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  /** Live scrub pose from the timeline (progress 0..1); never mutates. */
+  const [timelineScrub, setTimelineScrub] = useState<{
+    objectId: string;
+    progress: number;
+  } | null>(null);
+  const handleTimelineScrub = useCallback(
+    (objectId: string | null, progress: number | null) => {
+      setTimelineScrub((cur) => {
+        if (objectId === null || progress === null) return cur === null ? cur : null;
+        if (cur?.objectId === objectId && cur.progress === progress) return cur;
+        return { objectId, progress };
+      });
+    },
+    [],
+  );
   /* ---------- Code Studio ---------- */
   const [codeStudioOpen, setCodeStudioOpen] = useState(false);
   const [codeTarget, setCodeTarget] = useState<CodeTarget>({ kind: 'project' });
@@ -237,8 +260,9 @@ export default function App() {
     const keep = new Set<string>([...selectedIds, ...highlightIds, ...draggingIds]);
     if (connectFrom) keep.add(connectFrom);
     if (playback) for (const id of playback.ids) keep.add(id);
+    if (timelineScrub) keep.add(timelineScrub.objectId);
     return culledObjectIds(page.objects, view, canvasSize, { keepIds: keep });
-  }, [page.objects, view, canvasSize, selectedIds, highlightIds, draggingIds, connectFrom, playback]);
+  }, [page.objects, view, canvasSize, selectedIds, highlightIds, draggingIds, connectFrom, playback, timelineScrub]);
 
   /**
    * Switch the active page (nested-workspace navigation): remember the
@@ -877,10 +901,16 @@ export default function App() {
 
   const previewAnimation = useCallback(
     (obj: StudioObject) => {
-      if (obj.properties.animation) startPlayback([obj.id]);
+      if (hasObjectMotion(obj.properties)) startPlayback([obj.id]);
     },
     [startPlayback],
   );
+
+  /** Open the timeline drawer (mutually exclusive with the Code Studio). */
+  const openTimeline = useCallback((_obj?: StudioObject) => {
+    setCodeStudioOpen(false);
+    setTimelineOpen(true);
+  }, []);
 
   /* ---------- Code Studio runner + triggers ---------- */
 
@@ -891,7 +921,7 @@ export default function App() {
   }, []);
 
   const handleScriptAnimate = useCallback(
-    (id: string, _pageId: string, animation: ObjectAnimation) => {
+    (id: string, _pageId: string, animation: ObjectAnimation | ObjectKeyframes) => {
       if (presentingRef.current) {
         setCodeAnimateSignal({ id, animation, nonce: Date.now() + Math.random() });
       } else {
@@ -1108,6 +1138,7 @@ export default function App() {
 
   const openCodeStudioFor = useCallback((obj: StudioObject) => {
     setCodeTarget({ kind: 'object', id: obj.id });
+    setTimelineOpen(false);
     setCodeStudioOpen(true);
   }, []);
 
@@ -1326,13 +1357,13 @@ export default function App() {
       const now = performance.now();
       setNowMs(now);
       const totals = playback.ids
-        .map(
-          (id) =>
-            playback.overrides?.[id] ??
-            page.objects.find((o) => o.id === id)?.properties.animation,
-        )
-        .filter(Boolean)
-        .map((anim) => animationTotalMs(anim!));
+        .map((id) => {
+          const override = playback.overrides?.[id];
+          if (override) return motionOverrideTotalMs(override);
+          const obj = page.objects.find((o) => o.id === id);
+          return obj ? objectMotionTotalMs(obj.properties) : null;
+        })
+        .filter((total): total is number => total !== null);
       const finiteEnd = totals.length > 0 && totals.every(Number.isFinite)
         ? Math.max(...totals)
         : Infinity;
@@ -2358,10 +2389,20 @@ export default function App() {
             </button>
             <button
               className={`btn ${codeStudioOpen ? 'is-active' : ''}`}
-              onClick={() => setCodeStudioOpen((cur) => !cur)}
+              onClick={() => { setTimelineOpen(false); setCodeStudioOpen((cur) => !cur); }}
               title="Code Studio — write sandboxed JavaScript that builds and animates this explanation"
             >
               {'</>'} Code
+            </button>
+            <button
+              className={`btn ${timelineOpen ? 'is-active' : ''}`}
+              onClick={() => {
+                if (timelineOpen) setTimelineOpen(false);
+                else openTimeline();
+              }}
+              title="Keyframe timeline — author per-object keyframed animation (opacity, position, scale, rotation)"
+            >
+              🎬 Timeline
             </button>
             <button
               className={`btn ${pluginsOpen ? 'is-active' : ''}`}
@@ -2608,10 +2649,15 @@ export default function App() {
             {page.objects
               .filter((obj) => isVisible(obj) && (mountedIds === null || mountedIds.has(obj.id)))
               .map((obj) => {
-              const anim = playback?.overrides?.[obj.id] ?? obj.properties.animation;
-              const sample =
-                playback && anim && playback.ids.includes(obj.id)
-                  ? sampleAnimation(anim, nowMs - playback.startedAt, obj.type)
+              const override = playback?.overrides?.[obj.id];
+              const scrubbing =
+                timelineScrub?.objectId === obj.id && obj.properties.keyframes;
+              const sample = scrubbing
+                ? sampleKeyframesPose(obj.properties.keyframes!, timelineScrub.progress)
+                : playback && playback.ids.includes(obj.id)
+                  ? override
+                    ? sampleMotionOverride(override, nowMs - playback.startedAt, obj.type)
+                    : sampleObjectMotion(obj.properties, nowMs - playback.startedAt, obj.type)
                   : undefined;
               return (
                 <ObjectView
@@ -2624,7 +2670,7 @@ export default function App() {
                   onPointerDown={stableObjectPointerDown}
                   onResizePointerDown={stableResizePointerDown}
                   onToggleTask={stableToggleTask}
-                  animationStyle={sample ? sampleToStyle(sample) : undefined}
+                  animationStyle={sample ? sampleToStyle(sample, obj.properties.rotation ?? 0) : undefined}
                   drawProgress={sample?.drawProgress}
                   dimmed={revealedInPreview !== null && !revealedInPreview.has(obj.id)}
                   highlighted={highlightSet.has(obj.id)}
@@ -2681,6 +2727,16 @@ export default function App() {
           </span>
           <span className="muted">{sync.statusLabel} · format v{project.version}</span>
         </footer>
+
+        {timelineOpen && (
+          <Timeline
+            object={selectedObjects.length === 1 ? selectedObjects[0] : null}
+            selectedCount={selectedObjects.length}
+            onChange={updateObject}
+            onScrub={handleTimelineScrub}
+            onClose={() => setTimelineOpen(false)}
+          />
+        )}
 
         {codeStudioOpen && (
           <CodeStudio
@@ -2796,6 +2852,7 @@ export default function App() {
           onToggleVisible={toggleObjectVisible}
           onToggleLocked={toggleObjectLocked}
           onPreviewAnimation={previewAnimation}
+          onOpenTimeline={openTimeline}
           onEditCode={openCodeStudioFor}
           onRunCode={(obj) => void runObjectCode(obj, page.id)}
           codeRunning={codeRunner.running}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ObjectAnimation, Project } from './types';
+import type { ObjectAnimation, ObjectKeyframes, Project } from './types';
 import { cloneProject, uid } from './project';
 import {
   CODE_RUN_TIMEOUT_MS,
@@ -53,7 +53,7 @@ interface RunnerOptions {
   /** Commit a whole project as one undo step (store.commit). */
   commit: (next: Project) => void;
   /** Play a one-off animation on an object (editor and/or presentation). */
-  onAnimate: (id: string, pageId: string, animation: ObjectAnimation) => void;
+  onAnimate: (id: string, pageId: string, animation: ObjectAnimation | ObjectKeyframes) => void;
   /** Surface a short message outside the console (presentation toast). */
   onToast?: (text: string, level: 'log' | 'warn' | 'error') => void;
 }
@@ -239,7 +239,7 @@ export function useCodeRunner(options: RunnerOptions) {
               case 'animate': {
                 const { id, pageId, animation } = validateAnimateRequest(working, args);
                 optionsRef.current.onAnimate(id, pageId, animation);
-                return { animated: id, preset: animation.preset };
+                return { animated: id, preset: 'preset' in animation ? animation.preset : 'keyframes' };
               }
               default:
                 throw new Error(`Unknown studio method "${method}".`);
