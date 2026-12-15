@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CollapsibleSection } from './CollapsibleSection';
 import type { ObjectType, Project } from '../core/types';
 import { buildPageTree, MAX_PAGE_DEPTH, type PageNode } from '../core/pages';
 import type { PluginObjectTypeRegistration, PluginToolRegistration } from '../core/plugins';
@@ -158,17 +159,22 @@ export function Sidebar(p: Props) {
         onChange={(e) => p.onRenameProject(e.target.value)}
       />
 
-      <div className="section-head">
-        <span>Pages</span>
-        <button className="icon-btn" title="Add top-level page" onClick={p.onAddPage}>＋</button>
-      </div>
-      <div className="page-list">{buildPageTree(p.project.pages).map(renderNode)}</div>
-      <p className="muted small page-tree-hint">
-        ＋ on a page adds a page nested inside it. Link a container to a nested
-        page in the inspector to make a ⤵ portal; double-click it to dive in.
-      </p>
+      <CollapsibleSection
+        id="sidebar.pages"
+        title="Pages"
+        badge={p.project.pages.length}
+        actions={
+          <button className="icon-btn" title="Add top-level page" onClick={p.onAddPage}>＋</button>
+        }
+      >
+        <div className="page-list">{buildPageTree(p.project.pages).map(renderNode)}</div>
+        <p className="muted small page-tree-hint">
+          ＋ on a page adds a page nested inside it. Link a container to a nested
+          page in the inspector to make a ⤵ portal; double-click it to dive in.
+        </p>
+      </CollapsibleSection>
 
-      <div className="section-head"><span>Add object</span></div>
+      <CollapsibleSection id="sidebar.palette" title="Add object">
       <div className="palette">
         {PALETTE.map((item) => (
           <button
@@ -181,13 +187,17 @@ export function Sidebar(p: Props) {
           </button>
         ))}
       </div>
+      </CollapsibleSection>
 
       {(p.pluginTools.length > 0 || p.pluginObjectTypes.length > 0) && (
-        <>
-          <div className="section-head">
-            <span>🧩 Plugin tools</span>
+        <CollapsibleSection
+          id="sidebar.plugins"
+          title="🧩 Plugin tools"
+          badge={p.pluginTools.length + p.pluginObjectTypes.length}
+          actions={
             <button className="icon-btn" title="Manage plugins" onClick={p.onOpenPlugins}>⚙</button>
-          </div>
+          }
+        >
           <div className="palette">
             {p.pluginTools.map((tool) => (
               <button
@@ -212,7 +222,7 @@ export function Sidebar(p: Props) {
               </button>
             ))}
           </div>
-        </>
+        </CollapsibleSection>
       )}
 
       <div className="sidebar-foot">

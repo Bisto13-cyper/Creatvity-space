@@ -63,6 +63,24 @@ Page 1 also has animations and a 4-step story — hit **▶ Present**.
   group row to rename it. Objects carry optional `visible`/`locked` booleans.
 - Undo/redo covers multi-move, group/ungroup, bulk delete/duplicate, layer
   reorder, visibility/lock toggles, and align/distribute.
+- **Collapsible panels:** Pages / Add object / Plugin tools (left) and
+  Layers / Story steps / Inspector (right, incl. Properties, Animation,
+  Triggers, Code, Portal, Connections inside the inspector) collapse via
+  their chevron headers (keyboard-focusable buttons, `aria-expanded`).
+  Choices persist per browser (`ves.ui.sections.v1`); untouched sections
+  follow context (Story steps open when steps exist, Triggers/Code/Portal/
+  Connections open when the object has them). Selecting a different object
+  re-opens a collapsed Inspector. Collapsing Layers preserves its scroll
+  position and virtualized windowing.
+- **Spawn placement:** palette adds, plugin object types, and image
+  insert/paste/drop land near the viewport center (or drop point) in the
+  least-overlapping nearby spot (`src/core/spawn.ts`) instead of stacking
+  exactly on each other; repeated duplicates cascade past previous copies.
+  The new object is selected, so it is never viewport-culled. Script- and
+  agent-created objects keep their specified positions.
+- **Toolbar:** buttons pack into two rows at 1440px; less-used project
+  actions (Load sample, New) live under **⋯ More**. Export / More /
+  animation-library menus close on outside click or Esc.
 
 ### Freehand drawing & markdown notes
 
@@ -675,6 +693,7 @@ HTTP regression tests pin the FastAPI behavior).
 | Code Studio: Ctrl/Cmd+Enter · Tab | Run script in sandbox · insert spaces |
 | Delete / Backspace | Delete selection (locked objects are kept) |
 | Space+drag / drag background · scroll | Pan · zoom |
+| Esc (menu open) | Close Export / More / animation-library menu |
 
 ## Architecture
 
@@ -699,6 +718,8 @@ src/
     usePlugins.ts Plugin host: registry, registration/invocation runs, gated API
     useSnapshots.ts Rotating local snapshots in localStorage
     useBackendSync.ts Local-first autosync, conflict state, library ops
+    spawn.ts     Spawn placement: least-overlap spot near center/drop point
+    culling.ts   Viewport culling geometry (large-page DOM cap)
   components/
     Sidebar.tsx    Project name, pages, object palette
     Inspector.tsx  Single-object properties / multi-selection bulk actions
@@ -711,6 +732,8 @@ src/
     LibraryModal.tsx Library: open/delete/save-copy/new, backup/restore, snapshots
     ImportModal.tsx Import validation report / restore summary
     ObjectView.tsx DOM renderer for one object (isolated rendering layer)
+    CollapsibleSection.tsx Persisted collapsible panel sections (aria-expanded)
+    useDismiss.ts  Outside-click / Esc dismissal for menus
   App.tsx        Workspace: pan/zoom canvas, drag/resize, connections, toolbar
 backend/
   app/main.py    FastAPI front door (HTTP API for the web UI)

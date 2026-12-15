@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { keyframeCount } from '../core/animation';
 import type { AnimationLibraryEntry } from '../core/animationLibrary';
+import { useDismiss } from './useDismiss';
 
 interface Props {
   library: AnimationLibraryEntry[];
@@ -26,13 +27,15 @@ export function AnimationLibraryMenu(p: Props) {
   /** Fixed panel position (escapes overflow clipping in the timeline). */
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const dismissRef = useDismiss<HTMLSpanElement>(open, () => setOpen(false));
   const fileRef = useRef<HTMLInputElement>(null);
   const userCount = p.library.filter((e) => !e.builtin).length;
 
   return (
-    <span className="anim-library">
+    <span className="anim-library" ref={dismissRef}>
       <button
         ref={buttonRef}
+        data-dismiss-toggle
         className={`btn${open ? ' is-active' : ''}`}
         onClick={() => {
           const rect = buttonRef.current?.getBoundingClientRect();

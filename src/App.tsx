@@ -27,6 +27,9 @@ import type { PluginObjectTypeRegistration, PluginToolRegistration } from './cor
 import type { SearchResult } from './core/search';
 import type { LibrarySearchMatch } from './core/api';
 import { ObjectView } from './components/ObjectView';
+import { CollapsibleSection } from './components/CollapsibleSection';
+import { useDismiss } from './components/useDismiss';
+import { findSpawnPosition, type SpawnRect } from './core/spawn';
 import { useProjectStore } from './core/store';
 import { useBackendSync } from './core/useBackendSync';
 import { useSnapshots } from './core/useSnapshots';
@@ -135,6 +138,9 @@ export default function App() {
   const snapshots = useSnapshots(project);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const exportMenuRef = useDismiss<HTMLSpanElement>(exportMenuOpen, () => setExportMenuOpen(false));
+  const moreMenuRef = useDismiss<HTMLSpanElement>(moreMenuOpen, () => setMoreMenuOpen(false));
   const [dragOver, setDragOver] = useState(false);
   const [importReport, setImportReport] = useState<ImportReport | null>(null);
   const [importBusy, setImportBusy] = useState(false);
@@ -426,19 +432,37 @@ export default function App() {
 
   /* ---------- object actions ---------- */
 
+  /** Visible world rect, for spawn placement (core/spawn.ts). */
+  const viewportWorldRect = useCallback((): SpawnRect => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const v = viewRef.current;
+    if (!rect) return { x: 0, y: 0, width: 900, height: 600 };
+    return {
+      x: -v.x / v.scale,
+      y: -v.y / v.scale,
+      width: rect.width / v.scale,
+      height: rect.height / v.scale,
+    };
+  }, []);
+
   const addObject = (type: ObjectType, shape?: 'rect' | 'circle') => {
     if (type === 'image') {
       // Upload / pick from the asset library / paste a URL there.
       setAssetsMode({ kind: 'insert' });
       return;
     }
-    const rect = canvasRef.current?.getBoundingClientRect();
-    const cx = rect ? (rect.width / 2 - view.x) / view.scale : 200;
-    const cy = rect ? (rect.height / 2 - view.y) / view.scale : 200;
-    let obj = createObject(type, { x: cx - 110, y: cy - 60 });
+    let obj = createObject(type, { x: 0, y: 0 });
     if (type === 'shape' && shape) {
       obj = { ...obj, properties: { ...obj.properties, shape, text: shape === 'circle' ? 'Idea' : 'Block' } };
     }
+    // Spawn near viewport center without stacking on existing objects;
+    // the new object is selected, which also keeps it un-culled.
+    const position = findSpawnPosition(
+      page.objects.map((o) => ({ ...o.position, ...o.size })),
+      viewportWorldRect(),
+      obj.size,
+    );
+    obj = { ...obj, position };
     updatePage({ ...page, objects: [...page.objects, obj] });
     setSelectedIds([obj.id]);
     setEnteredGroupId(null);
@@ -461,24 +485,41 @@ export default function App() {
     [],
   );
 
-  /** Append image objects to the active page in one undo step + select. */
+  /**
+   * Append image objects to the active page in one undo step + select.
+   * Each is nudged to the nearest free-ish spot around its intended
+   * center (drop point / paste center / viewport center) so repeated
+   * inserts don't stack exactly; batch members avoid each other too.
+   */
   const insertImageObjects = useCallback(
     (objects: StudioObject[]) => {
       if (objects.length === 0) return;
       const current = projectRef.current;
       const active =
         current.pages.find((pg) => pg.id === current.activePageId) ?? current.pages[0];
+      const placed: SpawnRect[] = active.objects.map((o) => ({ ...o.position, ...o.size }));
+      const viewport = viewportWorldRect();
+      const positioned = objects.map((obj) => {
+        const position = findSpawnPosition(placed, viewport, obj.size, {
+          preferredCenter: {
+            x: obj.position.x + obj.size.width / 2,
+            y: obj.position.y + obj.size.height / 2,
+          },
+        });
+        placed.push({ ...position, ...obj.size });
+        return { ...obj, position };
+      });
       store.commit({
         ...current,
         pages: current.pages.map((pg) =>
-          pg.id === active.id ? { ...pg, objects: [...pg.objects, ...objects] } : pg,
+          pg.id === active.id ? { ...pg, objects: [...pg.objects, ...positioned] } : pg,
         ),
       });
-      setSelectedIds(objects.map((o) => o.id));
+      setSelectedIds(positioned.map((o) => o.id));
       setEnteredGroupId(null);
       setDrawMode(false);
     },
-    [store],
+    [store, viewportWorldRect],
   );
 
   const canvasCenterWorld = useCallback((): Vec2 => {
@@ -688,6 +729,22 @@ export default function App() {
           idMap,
         ),
       );
+      // Repeated duplicates of the same original would land on the exact
+      // spot of the previous copy; cascade further until no copy exactly
+      // overlaps an existing object.
+      const exactStack = (c: StudioObject) =>
+        page.objects.some(
+          (o) =>
+            o.position.x === c.position.x &&
+            o.position.y === c.position.y &&
+            o.size.width === c.size.width &&
+            o.size.height === c.size.height,
+        );
+      for (let i = 0; i < 24 && copies.some(exactStack); i++) {
+        for (const c of copies) {
+          c.position = { x: c.position.x + 28, y: c.position.y + 28 };
+        }
+      }
       // Remap connections internal to the duplicated set.
       const newConnections = page.connections
         .filter((c) => idMap.has(c.fromId) && idMap.has(c.toId))
@@ -1098,12 +1155,14 @@ export default function App() {
 
   const addPluginObject = useCallback(
     (type: PluginObjectTypeRegistration) => {
-      const rect = canvasRef.current?.getBoundingClientRect();
-      const cx = rect ? (rect.width / 2 - view.x) / view.scale : 200;
-      const cy = rect ? (rect.height / 2 - view.y) / view.scale : 200;
+      const position = findSpawnPosition(
+        page.objects.map((o) => ({ ...o.position, ...o.size })),
+        viewportWorldRect(),
+        { width: type.defaults.width, height: type.defaults.height },
+      );
       const obj = createObject(
         'plugin',
-        { x: cx - type.defaults.width / 2, y: cy - type.defaults.height / 2 },
+        position,
         {
           size: { width: type.defaults.width, height: type.defaults.height },
           properties: {
@@ -1123,7 +1182,7 @@ export default function App() {
       setEnteredGroupId(null);
       setDrawMode(false);
     },
-    [page, updatePage, view],
+    [page, updatePage, viewportWorldRect],
   );
 
   const runPluginTool = useCallback(
@@ -2581,20 +2640,20 @@ export default function App() {
             <button className="btn" onClick={() => zoomBy(1 / 1.2)}>−</button>
             <span className="zoom-label">{Math.round(view.scale * 100)}%</span>
             <button className="btn" onClick={() => zoomBy(1.2)}>＋</button>
-            <button className="btn" onClick={() => setView({ x: 40, y: 30, scale: 1 })}>Reset view</button>
+            <button className="btn" onClick={() => setView({ x: 40, y: 30, scale: 1 })} title="Reset view to 100%">Reset</button>
           </div>
           <div className="toolbar-group">
-            <span className={`sync-status is-${sync.status}`} title="Local-first: your work is always saved in this browser; the library syncs when the backend is running">
-              {sync.statusLabel}
-            </span>
             <button className="btn" onClick={() => setLibraryOpen(true)} title="Open the project library (backend)">
               📚 Library
             </button>
             <button className="btn" onClick={saveNow}>{savedFlash ? '✓ Saved' : 'Save'}</button>
-            <span className="export-menu-wrap">
+            <span className="export-menu-wrap" ref={exportMenuRef}>
               <button
-                className="btn"
-                onClick={() => setExportMenuOpen((open) => !open)}
+                className={`btn ${exportMenuOpen ? 'is-active' : ''}`}
+                data-dismiss-toggle
+                aria-haspopup="menu"
+                aria-expanded={exportMenuOpen}
+                onClick={() => { setMoreMenuOpen(false); setExportMenuOpen((open) => !open); }}
                 title="Export project JSON, page SVG/PNG, or a library backup"
               >
                 ⬇ Export
@@ -2634,19 +2693,39 @@ export default function App() {
                 e.target.value = '';
               }}
             />
-            <button
-              className="btn"
-              onClick={() => {
-                snapshots.takeSnapshot('before-sample');
-                store.loadProject(sampleProject());
-                clearSelection();
-              }}
-            >
-              Load sample
-            </button>
-            <button className="btn danger" onClick={newProject}>
-              New
-            </button>
+            <span className="export-menu-wrap" ref={moreMenuRef}>
+              <button
+                className={`btn ${moreMenuOpen ? 'is-active' : ''}`}
+                data-dismiss-toggle
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                onClick={() => { setExportMenuOpen(false); setMoreMenuOpen((open) => !open); }}
+                title="More project actions"
+              >
+                ⋯ More
+              </button>
+              {moreMenuOpen && (
+                <span className="export-menu" role="menu">
+                  <button
+                    className="export-menu-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      snapshots.takeSnapshot('before-sample');
+                      store.loadProject(sampleProject());
+                      clearSelection();
+                    }}
+                  >
+                    Load sample project
+                  </button>
+                  <button
+                    className="export-menu-item is-danger"
+                    onClick={() => { setMoreMenuOpen(false); newProject(); }}
+                  >
+                    New project…
+                  </button>
+                </span>
+              )}
+            </span>
           </div>
         </header>
 
@@ -2925,6 +3004,13 @@ export default function App() {
       </main>
 
       <div className="right-panel">
+        <CollapsibleSection
+          id="right.layers"
+          title="Layers"
+          badge={`${page.objects.length} · top = front`}
+          className="panel-section"
+          keepMounted
+        >
         <LayersPanel
           page={page}
           selectedIds={selectedIds}
@@ -2937,6 +3023,14 @@ export default function App() {
           onReorderLayer={stableReorderLayer}
           onNudgeLayer={stableNudgeLayer}
         />
+        </CollapsibleSection>
+        <CollapsibleSection
+          id="right.steps"
+          title="🎬 Story steps"
+          badge={(page.steps ?? []).length}
+          className="panel-section"
+          defaultOpen={(page.steps ?? []).length > 0}
+        >
         <StepsPanel
           page={page}
           selectedCount={selectedIds.length}
@@ -2948,6 +3042,14 @@ export default function App() {
           onMoveStep={moveStep}
           onPreviewStep={previewStep}
         />
+        </CollapsibleSection>
+        <CollapsibleSection
+          id="right.inspector"
+          title="Inspector"
+          badge={selectedIds.length > 0 ? `${selectedIds.length} selected` : undefined}
+          className="panel-section"
+          openSignal={selectedIds.join(',')}
+        >
         <Inspector
           objects={selectedObjects}
           page={page}
@@ -3030,6 +3132,7 @@ export default function App() {
           onReplaceImageUpload={(obj, file) => void replaceImageByUpload(obj, file)}
           onPickAssetForImage={(obj) => setAssetsMode({ kind: 'replace', objectId: obj.id })}
         />
+        </CollapsibleSection>
       </div>
 
       {searchOpen && (

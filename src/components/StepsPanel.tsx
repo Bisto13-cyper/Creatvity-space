@@ -22,10 +22,6 @@ export function StepsPanel(p: Props) {
   const steps = p.page.steps ?? [];
   return (
     <section className="steps-panel">
-      <div className="section-head">
-        <span>🎬 Story steps</span>
-        <span className="muted small">{steps.length}</span>
-      </div>
       <button
         className="btn wide"
         disabled={p.selectedCount === 0}

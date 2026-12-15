@@ -944,3 +944,73 @@ label.btn { display: inline-flex; align-items: center; cursor: pointer; }
 .anim-library-foot {
   display: flex; gap: 6px; border-top: 1px solid var(--border); padding-top: 8px;
 }
+
+/* ---------- collapsible sections + toolbar compaction (UX polish) ---------- */
+.collapsible { display: flex; flex-direction: column; min-width: 0; }
+.collapsible-head {
+  display: flex; align-items: center; gap: 6px; margin-top: 10px;
+}
+.collapsible-toggle {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px;
+  background: transparent; border: none; padding: 3px 2px; cursor: pointer;
+  font-size: 11px; text-transform: uppercase; letter-spacing: .08em;
+  color: var(--muted); text-align: left; border-radius: 6px;
+}
+.collapsible-toggle:hover { color: var(--text); }
+.collapsible-toggle:focus-visible, .btn:focus-visible, .icon-btn:focus-visible,
+.palette-btn:focus-visible, .export-menu-item:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+.collapsible-chevron {
+  display: inline-block; font-size: 10px; line-height: 1;
+  transition: transform .16s ease;
+}
+.collapsible.is-closed .collapsible-chevron { transform: rotate(-90deg); }
+.collapsible-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.collapsible-badge {
+  text-transform: none; letter-spacing: 0; font-size: 11px;
+  background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 999px; padding: 1px 8px; white-space: nowrap;
+}
+.collapsible-actions { display: inline-flex; gap: 2px; flex: 0 0 auto; }
+.collapsible-body { display: grid; grid-template-rows: 1fr; }
+.collapsible-body[hidden] { display: none; }
+.collapsible-body-inner {
+  min-height: 0; min-width: 0;
+  display: flex; flex-direction: column; gap: 10px; padding-top: 8px;
+}
+/* Right-panel sections: header row + bordered block; inner panels keep
+   their own padding but lose the old top padding (header provides it). */
+.panel-section { border-bottom: 1px solid var(--border); }
+.panel-section > .collapsible-head { margin-top: 0; padding: 10px 14px 2px; }
+.panel-section .collapsible-body-inner { padding-top: 2px; gap: 0; }
+.panel-section .layers-panel, .panel-section .steps-panel {
+  border-bottom: none; padding-top: 6px;
+}
+.panel-section .inspector { padding-top: 6px; }
+.inspector-object-head {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  font-weight: 650; text-transform: capitalize;
+}
+.inspector-object-id { word-break: break-all; text-align: right; text-transform: none; }
+.sidebar .collapsible-head { margin-top: 8px; }
+.sidebar .collapsible-body-inner { padding-top: 6px; }
+
+/* Toolbar: buttons pack across groups (display:contents) so 1440px fits
+   two rows instead of three; tighter padding; groups keep DOM semantics. */
+.toolbar { gap: 5px 6px; padding: 8px 10px; align-items: center; }
+.toolbar-group { display: contents; }
+.toolbar .btn { padding: 6px 9px; font-size: 12.5px; white-space: nowrap; }
+.toolbar .zoom-label { min-width: 42px; font-size: 12.5px; }
+.export-menu-item.is-danger:hover { color: var(--danger); }
+@media (max-width: 760px) {
+  .toolbar .btn { padding: 5px 7px; font-size: 12px; }
+}
+
+/* Statusbar: one line, shortcut hint ellipsizes instead of wrapping tall. */
+.statusbar { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+.statusbar > span { flex: 0 0 auto; }
+.statusbar .muted {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.statusbar > span:last-child { flex: 0 0 auto; }

@@ -78,7 +78,12 @@ export const LayersPanel = memo(function LayersPanel(p: Props) {
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const [scrollTop, setScrollTop] = useState(0);
+  const [scrollTop, setScrollTopState] = useState(0);
+  const scrollTopRef = useRef(0);
+  const setScrollTop = (value: number) => {
+    scrollTopRef.current = value;
+    setScrollTopState(value);
+  };
   const [listHeight, setListHeight] = useState(0);
   /** Pointer Y during an HTML5 drag, for edge auto-scroll. */
   const dragPointerY = useRef<number | null>(null);
@@ -135,7 +140,14 @@ export const LayersPanel = memo(function LayersPanel(p: Props) {
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
-    const measure = () => setListHeight(el.clientHeight);
+    const measure = () => {
+      setListHeight(el.clientHeight);
+      // Collapsing the section CSS-hides (keepMounted) this list, which
+      // can reset the DOM scroll offset; restore the windowed position.
+      if (el.clientHeight > 0 && Math.abs(el.scrollTop - scrollTopRef.current) > 1) {
+        el.scrollTop = scrollTopRef.current;
+      }
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
@@ -412,15 +424,16 @@ export const LayersPanel = memo(function LayersPanel(p: Props) {
 
   return (
     <section className="layers-panel">
-      <div className="section-head">
-        <span>Layers</span>
-        <span className="muted small">top = front · drag to reorder</span>
-      </div>
       <div
         ref={listRef}
         className="layer-list"
         onScroll={(e) => {
+          // Ignore the scroll-to-0 fired when the section collapses
+          // (keepMounted CSS-hide); scrollTopRef must keep the position
+          // to restore on expand.
+          if (e.currentTarget.clientHeight === 0) return;
           if (virtualized) setScrollTop(e.currentTarget.scrollTop);
+          else scrollTopRef.current = e.currentTarget.scrollTop;
         }}
         onDragOver={(e) => {
           if (!dragKeyRef.current) return;

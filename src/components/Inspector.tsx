@@ -31,6 +31,7 @@ import {
 } from '../core/animationLibrary';
 import type { AnimationClipboardApi } from '../core/useAnimationLibrary';
 import { AnimationLibraryMenu } from './AnimationLibraryMenu';
+import { CollapsibleSection } from './CollapsibleSection';
 
 interface Props {
   /** Currently selected objects (0, 1, or many). */
@@ -107,7 +108,7 @@ export function Inspector(p: Props) {
     const allSameGroup = groupIds.size === 1 && p.objects.every((x) => x.groupId);
     return (
       <aside className="inspector">
-        <div className="section-head"><span>{p.objects.length} objects selected</span></div>
+        <CollapsibleSection id="inspector.selection" title={`${p.objects.length} objects selected`}>
         <p className="muted small">
           {p.objects.map((x) => labelFor(p.page, x.id)).join(' · ')}
         </p>
@@ -123,7 +124,8 @@ export function Inspector(p: Props) {
           <button className="btn" onClick={() => p.onDuplicate(ids)}>Duplicate all</button>
           <button className="btn danger" onClick={() => p.onDelete(ids)}>Delete all</button>
         </div>
-        <div className="section-head"><span>Align</span></div>
+        </CollapsibleSection>
+        <CollapsibleSection id="inspector.align" title="Align">
         <div className="btn-row">
           <button className="btn" onClick={() => p.onAlign('left')}>Align left</button>
           <button className="btn" onClick={() => p.onAlign('top')}>Align top</button>
@@ -136,7 +138,8 @@ export function Inspector(p: Props) {
             Distribute ↔
           </button>
         </div>
-        <div className="section-head"><span>🎬 Animation</span></div>
+        </CollapsibleSection>
+        <CollapsibleSection id="inspector.animation" title="🎬 Animation">
         <div className="btn-row">
           <button
             className="btn"
@@ -165,13 +168,13 @@ export function Inspector(p: Props) {
           Drag any selected object to move them together. Shift/Ctrl/Cmd+click
           toggles selection; Shift+drag on empty canvas marquees.
         </p>
+        </CollapsibleSection>
       </aside>
     );
   }
   if (!o) {
     return (
       <aside className="inspector">
-        <div className="section-head"><span>Inspector</span></div>
         <p className="muted">
           Select an object to edit its properties, duplicate it, change its layer,
           or connect it to another object.
@@ -195,9 +198,9 @@ export function Inspector(p: Props) {
 
   return (
     <aside className="inspector">
-      <div className="section-head">
+      <div className="inspector-object-head">
         <span>{o.type}{o.groupId ? ' · grouped' : ''}{o.locked ? ' · 🔒 locked' : ''}</span>
-        <span className="muted small">{o.id}</span>
+        <span className="muted small inspector-object-id">{o.id}</span>
       </div>
       <div className="btn-row">
         <button className="btn" onClick={() => p.onToggleVisible(o.id)}>
@@ -210,8 +213,8 @@ export function Inspector(p: Props) {
           <button className="btn" onClick={p.onUngroup} title="Ungroup (Ctrl+Shift+G)">Ungroup</button>
         )}
       </div>
+      <CollapsibleSection id="inspector.properties" title="Properties">
       <fieldset className="inspector-fields" disabled={o.locked === true}>
-
       {o.type !== 'image' && o.type !== 'drawing' && (
         <>
           <label className="field-label">{o.type === 'note' ? 'Markdown' : 'Text'}</label>
@@ -441,7 +444,14 @@ export function Inspector(p: Props) {
         <button className="btn danger" onClick={() => p.onDelete([o.id])}>Delete</button>
       </div>
 
-      <div className="section-head"><span>🎬 Animation</span></div>
+      </fieldset>
+      </CollapsibleSection>
+      <CollapsibleSection
+        id="inspector.animation"
+        title="🎬 Animation"
+        badge={keyframeCount(o.properties.keyframes) > 0 ? `◆ ${keyframeCount(o.properties.keyframes)}` : o.properties.animation?.preset}
+      >
+      <fieldset className="inspector-fields" disabled={o.locked === true}>
       {keyframeCount(o.properties.keyframes) > 0 ? (
         <>
           <p className="muted small">
@@ -667,12 +677,15 @@ export function Inspector(p: Props) {
         </div>
       )}
 
-      <div className="section-head">
-        <span>⚡ Triggers</span>
-        {triggersOf(o).length > 0 && (
-          <span className="code-badge">{triggersOf(o).length} animation trigger{triggersOf(o).length === 1 ? '' : 's'}</span>
-        )}
-      </div>
+      </fieldset>
+      </CollapsibleSection>
+      <CollapsibleSection
+        id="inspector.triggers"
+        title="⚡ Triggers"
+        badge={triggersOf(o).length > 0 ? `${triggersOf(o).length} trigger${triggersOf(o).length === 1 ? '' : 's'}` : undefined}
+        defaultOpen={triggersOf(o).length > 0}
+      >
+      <fieldset className="inspector-fields" disabled={o.locked === true}>
       <p className="muted small">
         Play an animation on this object or another when an event fires in
         presentation mode. Click precedence: code script &gt; portal &gt;
@@ -848,15 +861,16 @@ export function Inspector(p: Props) {
       >
         ＋ Add trigger
       </button>
-
       </fieldset>
+      </CollapsibleSection>
 
-      <div className="section-head">
-        <span>{'</>'} Code</span>
-        {typeof o.properties.code === 'string' && o.properties.code.trim() && (
-          <span className="code-badge">Has code · {o.properties.codeTrigger ?? 'manual'}</span>
-        )}
-      </div>
+
+      <CollapsibleSection
+        id="inspector.code"
+        title="</> Code"
+        badge={typeof o.properties.code === 'string' && o.properties.code.trim() ? `Has code · ${o.properties.codeTrigger ?? 'manual'}` : undefined}
+        defaultOpen={typeof o.properties.code === 'string' && o.properties.code.trim().length > 0}
+      >
       <div className="btn-row">
         <button className="btn" onClick={() => p.onEditCode(o)} title="Open this object's script in the Code Studio">
           {typeof o.properties.code === 'string' && o.properties.code.trim()
@@ -880,10 +894,16 @@ export function Inspector(p: Props) {
         validated <code>studio</code> API. Trigger (manual / click / step reveal)
         is set in the Code Studio.
       </p>
+      </CollapsibleSection>
 
       {o.type === 'container' && (
         <>
-          <div className="section-head"><span>⤵ Portal — nested page</span></div>
+          <CollapsibleSection
+            id="inspector.portal"
+            title="⤵ Portal — nested page"
+            badge={o.properties.linkedPageId ? 'linked' : undefined}
+            defaultOpen={Boolean(o.properties.linkedPageId)}
+          >
           {(() => {
             const linkedId = o.properties.linkedPageId;
             const linked = linkedId
@@ -937,10 +957,16 @@ export function Inspector(p: Props) {
               </>
             );
           })()}
+          </CollapsibleSection>
         </>
       )}
 
-      <div className="section-head"><span>Connections</span></div>
+      <CollapsibleSection
+        id="inspector.connections"
+        title="Connections"
+        badge={myConnections.length > 0 ? myConnections.length : undefined}
+        defaultOpen={myConnections.length > 0}
+      >
       <button
         className={`btn wide ${p.connecting ? 'is-active' : ''}`}
         onClick={() => p.onStartConnect(o.id)}
@@ -964,6 +990,7 @@ export function Inspector(p: Props) {
           </button>
         </div>
       ))}
+      </CollapsibleSection>
     </aside>
   );
 }
