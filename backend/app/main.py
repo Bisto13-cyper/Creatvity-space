@@ -180,14 +180,36 @@ def delete_project(project_id: str) -> None:
         conn.commit()
 
 
+
+def _page_paths(pages: list[Any]) -> dict[str, str]:
+    """Breadcrumb path per page id for nested pages (cycle/dangling-safe)."""
+    by_id = {pg.get("id"): pg for pg in pages if isinstance(pg, dict) and pg.get("id")}
+    paths: dict[str, str] = {}
+    for page in pages:
+        if not isinstance(page, dict) or not page.get("id"):
+            continue
+        names: list[str] = []
+        seen: set[str] = set()
+        cur: dict[str, Any] | None = page
+        while cur is not None and cur.get("id") not in seen:
+            seen.add(cur.get("id"))
+            names.append(str(cur.get("name") or ""))
+            parent_id = cur.get("parentPageId")
+            cur = by_id.get(parent_id) if isinstance(parent_id, str) else None
+        paths[page["id"]] = " / ".join(reversed(names))
+    return paths
+
 @app.get("/projects/{project_id}/pages")
 def list_pages(project_id: str) -> list[dict[str, Any]]:
     with db() as conn:
         project = row_to_project(get_row(conn, project_id))
+    paths = _page_paths(project.get("pages", []))
     return [
         {
             "id": page.get("id"),
             "name": page.get("name"),
+            "parentPageId": page.get("parentPageId"),
+            "path": paths.get(page.get("id"), page.get("name")),
             "objectCount": len(page.get("objects", [])),
             "connectionCount": len(page.get("connections", [])),
         }
@@ -200,10 +222,18 @@ def list_objects(project_id: str) -> list[dict[str, Any]]:
     """Flattened objects across pages — the agent-friendly read view."""
     with db() as conn:
         project = row_to_project(get_row(conn, project_id))
+    paths = _page_paths(project.get("pages", []))
     flattened: list[dict[str, Any]] = []
     for page in project.get("pages", []):
         for obj in page.get("objects", []):
-            flattened.append({**obj, "pageId": page.get("id"), "pageName": page.get("name")})
+            flattened.append(
+                {
+                    **obj,
+                    "pageId": page.get("id"),
+                    "pageName": page.get("name"),
+                    "pagePath": paths.get(page.get("id"), page.get("name")),
+                }
+            )
     return flattened
 
 
@@ -412,6 +442,7 @@ def _matches(terms: list[str], *texts: str) -> bool:
 def _project_search_matches(project: dict[str, Any], terms: list[str]) -> list[dict[str, Any]]:
     """Extract searchable text (objects, pages, steps, connections, groups)."""
     matches: list[dict[str, Any]] = []
+    paths = _page_paths(project.get("pages", []))
 
     def add(kind: str, page: dict[str, Any], text: str, object_id: str | None = None) -> None:
         if len(matches) < SEARCH_MAX_MATCHES_PER_PROJECT:
@@ -419,6 +450,7 @@ def _project_search_matches(project: dict[str, Any], terms: list[str]) -> list[d
                 {
                     "pageId": page.get("id"),
                     "pageName": page.get("name"),
+                    "pagePath": paths.get(page.get("id"), page.get("name")),
                     "objectId": object_id,
                     "kind": kind,
                     "snippet": _snippet(text, terms),
@@ -440,7 +472,7 @@ def _project_search_matches(project: dict[str, Any], terms: list[str]) -> list[d
             add("page", page, page_name)
         for obj in objects:
             text = obj_text(obj)
-            if _matches(terms, text, str(obj.get("type") or ""), page_name):
+            if _matches(terms, text, str(obj.get("type") or ""), page_name, paths.get(page.get("id"), "")):
                 add("object", page, text or str(obj.get("type") or ""), obj.get("id"))
         for group in page.get("groups", []) or []:
             if isinstance(group, dict) and _matches(terms, str(group.get("name") or "")):

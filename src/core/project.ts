@@ -11,6 +11,7 @@ import {
   type Vec2,
 } from './types';
 import { normalizeAnimation, normalizeSteps } from './animation';
+import { normalizePageHierarchy } from './pages';
 import {
   SAMPLE_OBJECT_CODE,
   SAMPLE_PROJECT_CODE,
@@ -107,8 +108,16 @@ export function createDrawingObject(
   });
 }
 
-export function createPage(name: string): Page {
-  return { id: uid('page'), name, objects: [], connections: [], groups: [], steps: [] };
+export function createPage(name: string, parentPageId?: string | null): Page {
+  return {
+    id: uid('page'),
+    name,
+    ...(parentPageId ? { parentPageId } : {}),
+    objects: [],
+    connections: [],
+    groups: [],
+    steps: [],
+  };
 }
 
 export function createProject(name = 'Untitled Explanation'): Project {
@@ -422,6 +431,7 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
     pages.push({
       id: pageId,
       name: pageName,
+      parentPageId: (page as Partial<Page>).parentPageId,
       objects,
       connections,
       groups: liveGroups,
@@ -432,6 +442,9 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
   if (pages.length === 0) {
     return { errors: ['Project has no valid pages.'], warnings };
   }
+  // Nested workspaces: repair dangling/cyclic/over-deep parents and
+  // looping or dangling portal links (reported in warnings).
+  normalizePageHierarchy(pages, warnings);
   let activePageId = pages[0].id;
   if (typeof p.activePageId === 'string' && pages.some((pg) => pg.id === p.activePageId)) {
     activePageId = p.activePageId;
@@ -532,7 +545,17 @@ export function sampleProject(): Project {
   swoosh.properties.animation = {
     preset: 'draw-on', delayMs: 250, durationMs: 1100, easing: 'ease-in-out', repeat: 1,
   };
-  page1.objects = [title, swoosh, browser, dns, server, packets, note];
+  // Portal doorway into the nested "Inside DNS" page (created below).
+  const dnsPortal = createObject('container', { x: 360, y: 312 }, {
+    size: { width: 210, height: 62 },
+    properties: {
+      text: '⤵ Dive inside DNS',
+      fill: 'rgba(124, 92, 255, 0.16)',
+      color: '#c9bcff',
+      fontSize: 15,
+    },
+  });
+  page1.objects = [title, swoosh, browser, dns, dnsPortal, server, packets, note];
   const link = (from: StudioObject, to: StudioObject, label: string): Connection => ({
     id: uid('conn'),
     fromId: from.id,
@@ -557,7 +580,7 @@ export function sampleProject(): Project {
     {
       id: uid('step'),
       title: 'Ask DNS, the phone book',
-      objectIds: [dns.id],
+      objectIds: [dns.id, dnsPortal.id],
       note: 'DNS translates the human name (example.com) into an IP address machines can route to.',
     },
     {
@@ -605,6 +628,56 @@ export function sampleProject(): Project {
       size: { width: 240, height: 170 },
     }),
   ];
+  // Nested workspace showcase: a child page of page 1, entered through the
+  // DNS portal container. Presentation flows depth-first, so after page 1's
+  // story it dives in here before moving on to the pyramid page.
+  const dnsPage = createPage('Inside DNS', page1.id);
+  dnsPortal.properties.linkedPageId = dnsPage.id;
+  const dnsTitle = createObject('text', { x: 60, y: 30 }, {
+    properties: { text: 'Inside DNS 📖', fontSize: 34, color: '#f4f4f8', animation: { preset: 'fade-in', delayMs: 0, durationMs: 700, easing: 'ease-out', repeat: 1 } },
+    size: { width: 480, height: 56 },
+  });
+  const resolver = createObject('shape', { x: 60, y: 160 }, {
+    properties: { text: '🔎 Resolver\n(asks on your behalf)', shape: 'rect', fill: '#4f6df5', color: '#fff', fontSize: 16, animation: { preset: 'slide-in', delayMs: 100, durationMs: 700, easing: 'ease-out', repeat: 1, direction: 'left' } },
+    size: { width: 230, height: 120 },
+  });
+  const cache = createObject('shape', { x: 380, y: 160 }, {
+    properties: { text: '⚡ Cache\n(remembered answers)', shape: 'rect', fill: '#f59e0b', color: '#231600', fontSize: 16, animation: { preset: 'pop', delayMs: 100, durationMs: 800, easing: 'bounce', repeat: 1 } },
+    size: { width: 230, height: 120 },
+  });
+  const root = createObject('shape', { x: 700, y: 160 }, {
+    properties: { text: '🌳 Root servers\n(know where .com lives)', shape: 'rect', fill: '#0ea47a', color: '#fff', fontSize: 16, animation: { preset: 'slide-in', delayMs: 0, durationMs: 700, easing: 'ease-out', repeat: 1, direction: 'right' } },
+    size: { width: 250, height: 120 },
+  });
+  const dnsNote = createObject('note', { x: 380, y: 360 }, {
+    size: { width: 300, height: 170 },
+    properties: {
+      text: '## You are inside a nested page\n\nThis page lives **inside** “The Journey of a Click”. Use the breadcrumbs above the canvas to climb back out.',
+      fill: '#f7d774',
+      color: '#3a2f10',
+      fontSize: 15,
+    },
+  });
+  dnsPage.objects = [dnsTitle, resolver, cache, root, dnsNote];
+  dnsPage.connections = [
+    link(resolver, cache, 'seen it before?'),
+    link(cache, root, 'not cached — ask up the tree'),
+  ];
+  dnsPage.steps = [
+    {
+      id: uid('step'),
+      title: 'Inside the phone book',
+      objectIds: [dnsTitle.id, resolver.id, cache.id],
+      note: 'The resolver first checks its cache — most answers are remembered, so most lookups are instant.',
+    },
+    {
+      id: uid('step'),
+      title: 'Asking the root',
+      objectIds: [root.id, dnsNote.id],
+      note: 'On a cache miss the resolver walks the tree: root, then .com, then the domain\'s own servers.',
+    },
+  ];
+  project.pages.push(dnsPage);
   project.pages.push(page2);
   // Code Studio showcase: a project script that builds with the studio API.
   project.code = SAMPLE_PROJECT_CODE;

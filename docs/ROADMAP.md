@@ -363,6 +363,13 @@ Tasks:
 
 **Deliverable:** A functional workspace where users can create and organize content.
 
+**Status:** Implemented — infinite canvas, pan/zoom, objects, grouping +
+layers, containers, **nested pages/workspaces** (page tree via
+`parentPageId`, portal containers, breadcrumbs + Back history, per-page
+session cameras, depth-first presentation), persistence (local-first +
+backend library), undo/redo. Remaining: performance work for larger object
+collections, drag-to-reparent in the page tree.
+
 ## Phase 3 — Basic Objects & Content Tools
 
 **Goal:** Provide the essential tools for creating visual explanations.

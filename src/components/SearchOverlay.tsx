@@ -153,7 +153,7 @@ export function SearchOverlay(p: Props) {
     projectResults.forEach((r, index) => {
       let section = sections.find((s) => s.pageId === r.pageId);
       if (!section) {
-        section = { pageId: r.pageId, pageName: r.pageName, items: [] };
+        section = { pageId: r.pageId, pageName: r.pagePath, items: [] };
         sections.push(section);
       }
       section.items.push({ r, index });
@@ -286,7 +286,7 @@ export function SearchOverlay(p: Props) {
                       </span>
                       <span className="search-result-main">
                         <span className="search-result-title">
-                          {item.match.pageName ?? result.projectName}
+                          {item.match.pagePath ?? item.match.pageName ?? result.projectName}
                         </span>
                         <span className="search-result-snippet">
                           <Segments text={item.match.snippet} terms={terms} />

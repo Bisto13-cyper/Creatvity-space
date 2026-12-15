@@ -29,9 +29,9 @@ The SQLite database is created automatically at `backend/studio.db`
 | GET | `/projects/{id}` | Fetch the full project document |
 | PUT | `/projects/{id}` | Replace the project document |
 | DELETE | `/projects/{id}` | Delete a project |
-| GET | `/search?q=…` | Search projects by name/content (AND terms; ≤20 projects × 5 matches; empty `q` → 400) |
-| GET | `/projects/{id}/pages` | Page summaries (counts, not full content) |
-| GET | `/projects/{id}/objects` | All objects flattened across pages (agent read view) |
+| GET | `/search?q=…` | Search projects by name/content incl. nested page paths (matches carry `pagePath`; AND terms; ≤20 projects × 5 matches; empty `q` → 400) |
+| GET | `/projects/{id}/pages` | Page summaries: `parentPageId` + breadcrumb `path` for nested pages, counts (not full content) |
+| GET | `/projects/{id}/objects` | All objects flattened across pages, each with `pageId`/`pageName`/`pagePath` (agent read view) |
 | POST | `/projects/{id}/objects` | Add one object to a page: `{"page_id": "...", "object": {...}}` |
 | GET | `/projects/{id}/export` | Download one project JSON (`Content-Disposition` filename) |
 | GET | `/backup` | Whole-library backup bundle (`ves-library-backup` v1 JSON) |

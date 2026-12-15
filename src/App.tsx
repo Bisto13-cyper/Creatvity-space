@@ -39,6 +39,17 @@ import {
   uid,
 } from './core/project';
 import { strokeLength, strokePath, thinPoints } from './core/drawing';
+import {
+  MAX_PAGE_DEPTH,
+  childPages,
+  deletePageReparenting,
+  movePage,
+  movePageError,
+  pageDepth,
+  pagePath,
+  pagePathLabel,
+  portalLinkError,
+} from './core/pages';
 import { toggleMarkdownTask } from './core/markdown';
 import {
   animationTotalMs,
@@ -105,6 +116,12 @@ export default function App() {
   const [enteredGroupId, setEnteredGroupId] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [view, setView] = useState<Viewport>({ x: 40, y: 30, scale: 1 });
+  /** Nested-workspace navigation: visited-page stack (Back) and per-page
+   *  cameras. UI state only — deliberately not stored in the project file. */
+  const [pageHistory, setPageHistory] = useState<string[]>([]);
+  const pageCameras = useRef(new Map<string, Viewport>());
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const [drawMode, setDrawMode] = useState(false);
   const [penColor, setPenColor] = useState(PEN_COLORS[0]);
@@ -147,6 +164,56 @@ export default function App() {
     () => page.objects.filter((o) => selectedIds.includes(o.id)),
     [page.objects, selectedIds],
   );
+
+  /**
+   * Switch the active page (nested-workspace navigation): remember the
+   * current page's camera, restore the target's, push Back history.
+   * Navigation is not a document edit, so it uses replace (no undo step).
+   */
+  const navigateToPage = useCallback(
+    (pageId: string, opts: { pushHistory?: boolean; baseProject?: Project } = {}) => {
+      const base = opts.baseProject ?? project;
+      if (!base.pages.some((pg) => pg.id === pageId)) return;
+      if (base.activePageId === pageId && !opts.baseProject) return;
+      pageCameras.current.set(base.activePageId, viewRef.current);
+      if (opts.pushHistory !== false && base.activePageId !== pageId) {
+        setPageHistory((h) => [...h.slice(-49), base.activePageId]);
+      }
+      store.replace({ ...base, activePageId: pageId });
+      setView(pageCameras.current.get(pageId) ?? { x: 40, y: 30, scale: 1 });
+      setSelectedIds([]);
+      setEnteredGroupId(null);
+      setConnectFrom(null);
+      setPreviewStepIndex(null);
+      setPlayback(null);
+    },
+    // clearSelection is stable; store.replace is stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, store],
+  );
+
+  const goBackPage = useCallback(() => {
+    setPageHistory((h) => {
+      const prev = h[h.length - 1];
+      if (prev && project.pages.some((pg) => pg.id === prev)) {
+        // Defer navigation out of the state updater.
+        window.setTimeout(() => navigateToPage(prev, { pushHistory: false }), 0);
+        return h.slice(0, -1);
+      }
+      return h;
+    });
+  }, [navigateToPage, project.pages]);
+
+  // A different project (library open / import / new / sample) resets
+  // navigation memory so Back/cameras never leak across projects.
+  const lastProjectId = useRef(project.id);
+  useEffect(() => {
+    if (lastProjectId.current !== project.id) {
+      lastProjectId.current = project.id;
+      setPageHistory([]);
+      pageCameras.current.clear();
+    }
+  }, [project.id]);
 
   const isVisible = useCallback(
     (o: StudioObject) => o.visible !== false && (!o.groupId || groupById.get(o.groupId)?.visible !== false),
@@ -757,7 +824,7 @@ export default function App() {
       const targetPage = proj.pages.find((pg) => pg.id === target.pageId) ?? proj.pages[0];
       if (!targetPage) return;
       if (proj.activePageId !== targetPage.id) {
-        store.replace({ ...proj, activePageId: targetPage.id });
+        navigateToPage(targetPage.id, { baseProject: proj });
       }
       setConnectFrom(null);
       setDrawMode(false);
@@ -801,7 +868,7 @@ export default function App() {
           : null,
       );
     },
-    [store, frameObjects, pulseHighlight, startPlayback],
+    [navigateToPage, frameObjects, pulseHighlight, startPlayback],
   );
 
   const jumpToSearchResult = useCallback(
@@ -1032,6 +1099,17 @@ export default function App() {
   };
 
   const onObjectDoubleClick = (obj: StudioObject) => {
+    if (obj.type === 'container' && obj.properties.linkedPageId) {
+      // Portal doorway: dive into the nested page. Reparenting pages can
+      // make a once-valid link point at an ancestor; refuse rather than loop.
+      const err = portalLinkError(project.pages, page.id, obj.properties.linkedPageId);
+      if (err) {
+        window.alert(`This portal no longer works: ${err} Unlink or re-link it in the inspector.`);
+        return;
+      }
+      navigateToPage(obj.properties.linkedPageId);
+      return;
+    }
     if (obj.groupId && obj.groupId !== enteredGroupId) {
       setEnteredGroupId(obj.groupId);
       setSelectedIds([obj.id]);
@@ -1569,6 +1647,11 @@ export default function App() {
         return;
       }
       if (searchOpen || presenting) return; // overlay/presentation own keys (Esc closes overlay first)
+      if (e.altKey && e.key === 'ArrowLeft' && !isTyping()) {
+        e.preventDefault();
+        goBackPage();
+        return;
+      }
       if (e.code === 'Space' && !isTyping()) spaceDown.current = true;
       if (isTyping()) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -1625,7 +1708,7 @@ export default function App() {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode, previewStepIndex, playback, exitStepPreview, searchOpen, presenting]);
+  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode, previewStepIndex, playback, exitStepPreview, searchOpen, presenting, goBackPage]);
 
   const center = (o: StudioObject) => ({
     x: o.position.x + o.size.width / 2,
@@ -1660,16 +1743,61 @@ export default function App() {
       <Sidebar
         project={project}
         onRenameProject={(name) => store.commit({ ...project, name }, 'project-name')}
-        onSelectPage={(pageId) => {
-          store.replace({ ...project, activePageId: pageId });
-          clearSelection();
-          setConnectFrom(null);
-          exitStepPreview();
-        }}
+        onSelectPage={(pageId) => navigateToPage(pageId)}
         onAddPage={() => {
           const p = createPage(`Page ${project.pages.length + 1}`);
+          pageCameras.current.set(page.id, viewRef.current);
+          setPageHistory((h) => [...h.slice(-49), page.id]);
           store.commit({ ...project, pages: [...project.pages, p], activePageId: p.id });
+          setView({ x: 40, y: 30, scale: 1 });
           clearSelection();
+        }}
+        onAddNestedPage={(parentPageId) => {
+          if (pageDepth(project.pages, parentPageId) >= MAX_PAGE_DEPTH) {
+            window.alert(`Pages can nest at most ${MAX_PAGE_DEPTH} levels deep.`);
+            return;
+          }
+          const parent = project.pages.find((pg) => pg.id === parentPageId);
+          const p = createPage(
+            `Inside ${parent?.name ?? 'page'}`,
+            parentPageId,
+          );
+          pageCameras.current.set(page.id, viewRef.current);
+          setPageHistory((h) => [...h.slice(-49), page.id]);
+          store.commit({ ...project, pages: [...project.pages, p], activePageId: p.id });
+          setView({ x: 40, y: 30, scale: 1 });
+          clearSelection();
+        }}
+        onIndentPage={(pageId) => {
+          const target = project.pages.find((pg) => pg.id === pageId);
+          if (!target) return;
+          const siblings = childPages(project.pages, target.parentPageId ?? null);
+          const idx = siblings.findIndex((pg) => pg.id === pageId);
+          const newParent = idx > 0 ? siblings[idx - 1] : null;
+          if (!newParent) {
+            window.alert('No previous sibling page to nest under — add a page above it first, or use ＋ on the page it should live inside.');
+            return;
+          }
+          const err = movePageError(project.pages, pageId, newParent.id);
+          if (err) {
+            window.alert(err);
+            return;
+          }
+          store.commit({ ...project, pages: movePage(project.pages, pageId, newParent.id) });
+        }}
+        onOutdentPage={(pageId) => {
+          const target = project.pages.find((pg) => pg.id === pageId);
+          if (!target?.parentPageId) return;
+          const parent = project.pages.find((pg) => pg.id === target.parentPageId);
+          const err = movePageError(project.pages, pageId, parent?.parentPageId ?? null);
+          if (err) {
+            window.alert(err);
+            return;
+          }
+          store.commit({
+            ...project,
+            pages: movePage(project.pages, pageId, parent?.parentPageId ?? null),
+          });
         }}
         onRenamePage={(pageId, name) =>
           store.commit(
@@ -1678,12 +1806,35 @@ export default function App() {
           )
         }
         onDeletePage={(pageId) => {
-          const pages = project.pages.filter((p) => p.id !== pageId);
+          const target = project.pages.find((pg) => pg.id === pageId);
+          if (!target || project.pages.length <= 1) return;
+          const kids = childPages(project.pages, pageId);
+          const portals = project.pages.reduce(
+            (n, pg) =>
+              n + pg.objects.filter((o) => o.properties.linkedPageId === pageId).length,
+            0,
+          );
+          const notes = [
+            kids.length > 0
+              ? `Its ${kids.length} nested page(s) will move up to ${target.parentPageId ? 'the parent page' : 'the top level'} (not deleted).`
+              : '',
+            portals > 0 ? `${portals} portal(s) linking here will be unlinked.` : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+          if (!window.confirm(`Delete page “${target.name}” and its objects? ${notes}`)) return;
+          const pages = deletePageReparenting(project.pages, pageId);
+          const fallback =
+            target.parentPageId && pages.some((pg) => pg.id === target.parentPageId)
+              ? target.parentPageId
+              : pages[0].id;
           store.commit({
             ...project,
             pages,
-            activePageId: project.activePageId === pageId ? pages[0].id : project.activePageId,
+            activePageId: project.activePageId === pageId ? fallback : project.activePageId,
           });
+          setPageHistory((h) => h.filter((id) => id !== pageId));
+          pageCameras.current.delete(pageId);
           clearSelection();
         }}
         onAddObject={addObject}
@@ -1886,6 +2037,39 @@ export default function App() {
           </div>
         )}
 
+        <nav className="breadcrumbs" aria-label="Page path">
+          <button
+            className="btn breadcrumb-back"
+            disabled={pageHistory.length === 0}
+            onClick={goBackPage}
+            title="Back to the previous page (Alt+←)"
+          >
+            ← Back
+          </button>
+          <span className="breadcrumb-crumb is-project">{project.name}</span>
+          {pagePath(project.pages, page.id).map((crumb, i, arr) => (
+            <span key={crumb.id} className="breadcrumb-item">
+              <span className="breadcrumb-sep">/</span>
+              {i === arr.length - 1 ? (
+                <span className="breadcrumb-crumb is-current" aria-current="page">
+                  {crumb.name}
+                </span>
+              ) : (
+                <button
+                  className="breadcrumb-crumb is-link"
+                  onClick={() => navigateToPage(crumb.id)}
+                  title={`Go to “${crumb.name}”`}
+                >
+                  {crumb.name}
+                </button>
+              )}
+            </span>
+          ))}
+          {page.parentPageId && (
+            <span className="muted small">nested level {pageDepth(project.pages, page.id)}</span>
+          )}
+        </nav>
+
         <div
           ref={canvasRef}
           className={`canvas ${drawMode ? 'is-drawing' : ''}`}
@@ -1965,6 +2149,11 @@ export default function App() {
                   drawProgress={sample?.drawProgress}
                   dimmed={revealedInPreview !== null && !revealedInPreview.has(obj.id)}
                   highlighted={highlightIds.includes(obj.id)}
+                  portalLabel={
+                    obj.type === 'container' && obj.properties.linkedPageId
+                      ? project.pages.find((pg) => pg.id === obj.properties.linkedPageId)?.name
+                      : undefined
+                  }
                 />
               );
             })}
@@ -1995,12 +2184,12 @@ export default function App() {
         </div>
 
         <footer className="statusbar">
-          <span>{page.name}</span>
+          <span>{pagePathLabel(project.pages, page.id)}</span>
           <span>{page.objects.length} objects</span>
           <span>{page.connections.length} connections</span>
           <span>{selectedIds.length} selected</span>
           <span className="muted">
-            Ctrl+K search · P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group/note · {'</>'} Code scripts it · ▶ Present tells the story
+            Ctrl+K search · P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group/note/portal · Alt+← back · {'</>'} Code scripts it · ▶ Present tells the story
           </span>
           <span className="muted">{sync.statusLabel} · format v{project.version}</span>
         </footer>
@@ -2052,6 +2241,46 @@ export default function App() {
         <Inspector
           objects={selectedObjects}
           page={page}
+          project={project}
+          onLinkPortal={(obj, targetPageId) => {
+            if (targetPageId) {
+              const err = portalLinkError(project.pages, page.id, targetPageId);
+              if (err) {
+                window.alert(err);
+                return;
+              }
+            }
+            updateObject({
+              ...obj,
+              properties: { ...obj.properties, linkedPageId: targetPageId ?? undefined },
+            });
+          }}
+          onCreateNestedPortal={(obj) => {
+            if (pageDepth(project.pages, page.id) >= MAX_PAGE_DEPTH) {
+              window.alert(`Pages can nest at most ${MAX_PAGE_DEPTH} levels deep.`);
+              return;
+            }
+            const nested = createPage(`Inside ${page.name}`, page.id);
+            const linkedObj: StudioObject = {
+              ...obj,
+              properties: { ...obj.properties, linkedPageId: nested.id },
+            };
+            store.commit({
+              ...project,
+              pages: [
+                ...project.pages.map((pg) =>
+                  pg.id === page.id
+                    ? { ...pg, objects: pg.objects.map((o) => (o.id === obj.id ? linkedObj : o)) }
+                    : pg,
+                ),
+                nested,
+              ],
+            });
+            setSearchNote(
+              `⤵ Created nested page “${nested.name}” and linked this container to it. Double-click the container to dive in.`,
+            );
+          }}
+          onOpenPage={(pageId) => navigateToPage(pageId)}
           connecting={connectFrom !== null}
           onChange={updateObject}
           onDelete={deleteObjects}

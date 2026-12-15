@@ -103,6 +103,14 @@ export interface ObjectProperties {
   code?: string;
   /** When `code` runs. Default 'manual'. */
   codeTrigger?: CodeTrigger;
+  /**
+   * For type === 'container': portal doorway into a nested page.
+   * Double-clicking the container (editor) or clicking it (presentation)
+   * navigates to that page. Must not point at the object's own page or an
+   * ancestor page (navigation loops) — enforced on import and in the UI.
+   * See core/pages.ts.
+   */
+  linkedPageId?: string;
   [key: string]: unknown;
 }
 
@@ -168,6 +176,12 @@ export interface PresentationStep {
 export interface Page {
   id: string;
   name: string;
+  /**
+   * Nested workspaces: id of the parent page, or absent/null for a
+   * top-level page. Pages form a tree (max depth 8, no cycles — see
+   * core/pages.ts). Additive optional field: older v1 files are flat.
+   */
+  parentPageId?: string | null;
   objects: StudioObject[];
   connections: Connection[];
   /** Groups on this page. Members reference a group via StudioObject.groupId. */

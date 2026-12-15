@@ -226,7 +226,7 @@ export function Presentation({
         ref={stageRef}
         className="presentation-stage"
         onClick={next}
-        title="Click or press → for the next step (clicking a </> code object runs its script instead)"
+        title="Click or press → for the next step (clicking a </> code object runs its script; clicking a ⤵ portal dives into its nested page)"
       >
         <div
           className="world presentation-world"
@@ -287,6 +287,10 @@ export function Presentation({
                 obj.properties.codeTrigger === 'click' &&
                 typeof obj.properties.code === 'string' &&
                 obj.properties.code.trim().length > 0;
+              const portalTarget =
+                obj.type === 'container' && obj.properties.linkedPageId
+                  ? project.pages.find((pg) => pg.id === obj.properties.linkedPageId)
+                  : undefined;
               return (
                 <ObjectView
                   key={obj.id}
@@ -296,15 +300,24 @@ export function Presentation({
                   connectSource={false}
                   onPointerDown={noop}
                   onResizePointerDown={noop}
+                  portalLabel={portalTarget?.name}
                   onClick={
                     clickCode
                       ? (e) => {
                           // Clicking a code object runs its script instead
                           // of advancing the story (documented behavior).
+                          // Code takes precedence over portal navigation.
                           e.stopPropagation();
                           onRunClickCode?.(obj, frame.pageId);
                         }
-                      : undefined
+                      : portalTarget
+                        ? (e) => {
+                            // Portal: dive into the nested page's first frame.
+                            e.stopPropagation();
+                            const idx = frames.findIndex((f) => f.pageId === portalTarget.id);
+                            if (idx >= 0) go(idx);
+                          }
+                        : undefined
                   }
                   animationStyle={sample ? sampleToStyle(sample) : undefined}
                   drawProgress={sample?.drawProgress}
@@ -333,7 +346,7 @@ export function Presentation({
 
       <div className="presentation-bar" onClick={(e) => e.stopPropagation()}>
         <div className="presentation-title">
-          <span className="muted small">{frame.pageName}</span>
+          <span className="muted small">{frame.pagePath}</span>
           <strong>{frame.title}</strong>
           {frame.note && <span className="presentation-note">{frame.note}</span>}
         </div>

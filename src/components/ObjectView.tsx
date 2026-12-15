@@ -23,6 +23,8 @@ interface Props {
   dimmed?: boolean;
   /** Brief pulse after a search jump. */
   highlighted?: boolean;
+  /** Name of the nested page this container portals into, if linked. */
+  portalLabel?: string;
   /** Extra click handler (presentation code-trigger objects). */
   onClick?: (e: MouseEvent, object: StudioObject) => void;
 }
@@ -31,7 +33,7 @@ interface Props {
  * DOM renderer for one object. Rendering is isolated behind this component so
  * a Konva/canvas renderer can replace it later without touching the model.
  */
-export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick }: Props) {
+export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, portalLabel }: Props) {
   const p = object.properties;
   const style: React.CSSProperties = {
     left: object.position.x,
@@ -110,8 +112,13 @@ export function ObjectView({ object, selected, connectSource, showResize, locked
     );
   } else if (object.type === 'container') {
     body = (
-      <div className="obj-container" style={{ background: p.fill }}>
+      <div className={`obj-container ${portalLabel ? 'is-portal' : ''}`} style={{ background: p.fill }}>
         <div className="obj-container-title">{p.text}</div>
+        {portalLabel && (
+          <div className="obj-portal-label" title={`Portal into “${portalLabel}” — double-click to dive in`}>
+            ⤵ {portalLabel}
+          </div>
+        )}
       </div>
     );
   } else {

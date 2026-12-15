@@ -32,6 +32,7 @@ import type {
   StudioObject,
 } from './types';
 import { defaultAnimation, normalizeAnimation } from './animation';
+import { pageDepth, pagePathLabel } from './pages';
 
 /* ---------------- limits ---------------- */
 
@@ -126,12 +127,20 @@ export interface ObjectSnapshot {
   groupId: string | null;
   hasCode: boolean;
   codeTrigger: CodeTrigger;
+  /** Portal target page id (containers only), when linked. */
+  linkedPageId?: string;
   animation?: ObjectAnimation;
 }
 
 export interface PageSnapshot {
   id: string;
   name: string;
+  /** Parent page id for nested pages, null at the top level. */
+  parentPageId: string | null;
+  /** Breadcrumb path, e.g. "Journey / Inside DNS" (needs project context). */
+  path: string;
+  /** Nesting depth: top level = 1. */
+  depth: number;
   objectCount: number;
   connectionCount: number;
   stepCount: number;
@@ -156,14 +165,18 @@ export function snapshotObject(object: StudioObject, pageId: string): ObjectSnap
     groupId: object.groupId ?? null,
     hasCode: typeof p.code === 'string' && p.code.trim().length > 0,
     codeTrigger: p.codeTrigger ?? 'manual',
+    ...(typeof p.linkedPageId === 'string' ? { linkedPageId: p.linkedPageId } : {}),
     ...(p.animation ? { animation: { ...p.animation } } : {}),
   };
 }
 
-export function snapshotPage(page: Page): PageSnapshot {
+export function snapshotPage(page: Page, project?: Project): PageSnapshot {
   return {
     id: page.id,
     name: page.name,
+    parentPageId: page.parentPageId ?? null,
+    path: project ? pagePathLabel(project.pages, page.id) : page.name,
+    depth: project ? pageDepth(project.pages, page.id) : page.parentPageId ? 2 : 1,
     objectCount: page.objects.length,
     connectionCount: page.connections.length,
     stepCount: (page.steps ?? []).length,
@@ -561,7 +574,7 @@ export function applyCodeMutation(
       const applied = applyCodeMutationOp(project, op);
       if (!applied.applied) throw new CodeApiError(applied.reason ?? 'Rename failed.');
       const page = applied.project.pages.find((p) => p.id === pageId)!;
-      return { project: applied.project, op, result: snapshotPage(page) };
+      return { project: applied.project, op, result: snapshotPage(page, applied.project) };
     }
   }
 }

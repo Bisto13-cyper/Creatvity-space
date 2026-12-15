@@ -7,12 +7,22 @@ import type {
   StudioObject,
 } from '../core/types';
 import { ANIMATION_PRESETS, EASING_NAMES, defaultAnimation } from '../core/animation';
+import { ancestorsOf, depthFirstPages, pageDepth, pagePathLabel } from '../core/pages';
+import type { Project } from '../core/types';
 import { markdownPreview } from '../core/markdown';
 
 interface Props {
   /** Currently selected objects (0, 1, or many). */
   objects: StudioObject[];
   page: Page;
+  /** Whole project, for the portal link selector (nested pages). */
+  project: Project;
+  /** Link/unlink a container portal to a page (null = unlink). */
+  onLinkPortal: (object: StudioObject, targetPageId: string | null) => void;
+  /** Create a nested page inside the current page and link this container. */
+  onCreateNestedPortal: (object: StudioObject) => void;
+  /** Navigate into a page (portal Open button). */
+  onOpenPage: (pageId: string) => void;
   connecting: boolean;
   onChange: (object: StudioObject, coalesceKey?: string) => void;
   onDelete: (ids: string[]) => void;
@@ -420,6 +430,65 @@ export function Inspector(p: Props) {
         validated <code>studio</code> API. Trigger (manual / click / step reveal)
         is set in the Code Studio.
       </p>
+
+      {o.type === 'container' && (
+        <>
+          <div className="section-head"><span>⤵ Portal — nested page</span></div>
+          {(() => {
+            const linkedId = o.properties.linkedPageId;
+            const linked = linkedId
+              ? p.project.pages.find((pg) => pg.id === linkedId)
+              : undefined;
+            const ancestorIds = new Set(ancestorsOf(p.project.pages, p.page.id).map((a) => a.id));
+            const options = depthFirstPages(p.project.pages).filter(
+              (pg) => pg.id !== p.page.id && !ancestorIds.has(pg.id),
+            );
+            return (
+              <>
+                <label className="field-label">Link to page</label>
+                <select
+                  className="text-input"
+                  value={linked?.id ?? ''}
+                  onChange={(e) => p.onLinkPortal(o, e.target.value || null)}
+                >
+                  <option value="">Not linked</option>
+                  {options.map((pg) => (
+                    <option key={pg.id} value={pg.id}>
+                      {'  '.repeat(Math.max(0, pageDepth(p.project.pages, pg.id) - 1))}
+                      {pagePathLabel(p.project.pages, pg.id)}
+                    </option>
+                  ))}
+                </select>
+                <div className="btn-row">
+                  <button
+                    className="btn"
+                    onClick={() => p.onCreateNestedPortal(o)}
+                    title="Create a new page nested inside this page and link this container to it"
+                  >
+                    ＋ Create nested page inside
+                  </button>
+                  {linked && (
+                    <>
+                      <button className="btn" onClick={() => p.onOpenPage(linked.id)}>
+                        ⤵ Open “{linked.name}”
+                      </button>
+                      <button className="btn" onClick={() => p.onLinkPortal(o, null)}>
+                        Unlink
+                      </button>
+                    </>
+                  )}
+                </div>
+                <p className="muted small">
+                  A linked container is a doorway: double-click it on the canvas
+                  (or click it while presenting) to dive into the nested page.
+                  Portals cannot link to their own page or an ancestor — use the
+                  breadcrumbs to climb back out.
+                </p>
+              </>
+            );
+          })()}
+        </>
+      )}
 
       <div className="section-head"><span>Connections</span></div>
       <button

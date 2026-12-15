@@ -230,10 +230,10 @@ export function useCodeRunner(options: RunnerOptions) {
               case 'page.current': {
                 const page =
                   working.pages.find((p) => p.id === request.pageId) ?? working.pages[0];
-                return snapshotPage(page);
+                return snapshotPage(page, working);
               }
               case 'pages.list':
-                return working.pages.map(snapshotPage);
+                return working.pages.map((pg) => snapshotPage(pg, working));
               case 'selection':
                 return [...request.selectionIds];
               case 'animate': {
@@ -261,7 +261,7 @@ export function useCodeRunner(options: RunnerOptions) {
                     self: selfFound
                       ? snapshotObject(selfFound.object, selfFound.page.id)
                       : null,
-                    page: snapshotPage(page),
+                    page: snapshotPage(page, working),
                     selection: [...request.selectionIds],
                   }),
                   '*',

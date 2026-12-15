@@ -54,6 +54,8 @@ export interface ApiClientOptions {
 export interface LibrarySearchMatch {
   pageId: string | null;
   pageName: string | null;
+  /** Breadcrumb path for nested pages, when the backend provides it. */
+  pagePath?: string | null;
   objectId: string | null;
   kind: 'object' | 'page' | 'step' | 'connection' | 'group';
   snippet: string;

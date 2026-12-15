@@ -1,5 +1,6 @@
 import type { Page, Project, StudioObject } from './types';
 import { markdownPreview } from './markdown';
+import { depthFirstPages, pagePathLabel } from './pages';
 
 /**
  * In-project search: pure index building, querying, ranking, and snippet
@@ -19,6 +20,8 @@ export interface SearchEntry {
   kind: SearchKind;
   pageId: string;
   pageName: string;
+  /** Breadcrumb path for nested pages, e.g. "Journey / Inside DNS". */
+  pagePath: string;
   pageIndex: number;
   objectId?: string;
   objectType?: StudioObject['type'];
@@ -72,7 +75,8 @@ function objectBody(o: StudioObject): string {
 /** Flatten a project into searchable entries (objects, pages, steps, …). */
 export function buildSearchIndex(project: Project): SearchEntry[] {
   const entries: SearchEntry[] = [];
-  project.pages.forEach((page: Page, pageIndex: number) => {
+  depthFirstPages(project.pages).forEach((page: Page, pageIndex: number) => {
+    const path = pagePathLabel(project.pages, page.id);
     const groupById = new Map((page.groups ?? []).map((g) => [g.id, g]));
     const byId = new Map(page.objects.map((o) => [o.id, o]));
 
@@ -80,6 +84,7 @@ export function buildSearchIndex(project: Project): SearchEntry[] {
       kind: 'page',
       pageId: page.id,
       pageName: page.name,
+      pagePath: path,
       pageIndex,
       title: page.name,
       body: `page ${page.objects.length} objects`,
@@ -92,12 +97,13 @@ export function buildSearchIndex(project: Project): SearchEntry[] {
         kind: 'object',
         pageId: page.id,
         pageName: page.name,
+      pagePath: path,
         pageIndex,
         objectId: o.id,
         objectType: o.type,
         groupId: o.groupId ?? undefined,
         title: objectSearchTitle(o),
-        body: objectBody(o),
+        body: o.properties.linkedPageId ? `${objectBody(o)}\nportal ⤵ ${path}` : objectBody(o),
         icon: TYPE_ICON[o.type],
         hidden: o.visible === false || group?.visible === false,
         locked: o.locked === true || group?.locked === true,
@@ -110,6 +116,7 @@ export function buildSearchIndex(project: Project): SearchEntry[] {
         kind: 'group',
         pageId: page.id,
         pageName: page.name,
+      pagePath: path,
         pageIndex,
         groupId: g.id,
         objectIds: members.map((m) => m.id),
@@ -129,6 +136,7 @@ export function buildSearchIndex(project: Project): SearchEntry[] {
         kind: 'connection',
         pageId: page.id,
         pageName: page.name,
+      pagePath: path,
         pageIndex,
         connectionId: c.id,
         objectIds: [c.fromId, c.toId],
@@ -143,6 +151,7 @@ export function buildSearchIndex(project: Project): SearchEntry[] {
         kind: 'step',
         pageId: page.id,
         pageName: page.name,
+      pagePath: path,
         pageIndex,
         stepId: step.id,
         stepIndex,
@@ -171,7 +180,7 @@ const KIND_BONUS: Record<SearchKind, number> = {
 function scoreEntry(entry: SearchEntry, terms: string[], phrase: string): number | null {
   const title = entry.title.toLowerCase();
   const body = entry.body.toLowerCase();
-  const pageName = entry.pageName.toLowerCase();
+  const pageName = entry.pagePath.toLowerCase();
   const haystack = `${title}\n${body}\n${pageName}\n${entry.kind} ${entry.objectType ?? ''}`;
   if (!terms.every((t) => haystack.includes(t))) return null;
 

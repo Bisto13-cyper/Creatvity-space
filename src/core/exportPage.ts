@@ -108,7 +108,7 @@ function textBlock(
   return `<text font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="${num(fontSize)}" fill="${escapeXml(color)}" text-anchor="${anchor}"${options.bold ? ' font-weight="650"' : ''}>${tspans}</text>`;
 }
 
-function objectSvg(obj: StudioObject): string {
+function objectSvg(obj: StudioObject, pageNameById?: Map<string, string>): string {
   const { x, y } = obj.position;
   const { width: w, height: h } = obj.size;
   const p = obj.properties;
@@ -128,11 +128,18 @@ function objectSvg(obj: StudioObject): string {
         `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="10" fill="${escapeXml(String(p.fill ?? '#f7d774'))}"/>` +
         textBlock(markdownToPlainText(text), x, y, w, h, fontSize, color)
       );
-    case 'container':
+    case 'container': {
+      const linkedName =
+        typeof p.linkedPageId === 'string' ? pageNameById?.get(p.linkedPageId) : undefined;
+      const portal = linkedName
+        ? textBlock(`⤵ ${linkedName}`, x, y + h - 34, w, 34, 13, '#c9bcff', { bold: true })
+        : '';
       return (
         `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="16" fill="${escapeXml(String(p.fill ?? 'rgba(124, 92, 255, 0.08)'))}" stroke="#7c5cff" stroke-dasharray="6 5"/>` +
-        textBlock(text, x, y, w, Math.min(h, fontSize * 2.4), fontSize, color, { bold: true })
+        textBlock(text, x, y, w, Math.min(h, fontSize * 2.4), fontSize, color, { bold: true }) +
+        portal
       );
+    }
     case 'image': {
       const src = typeof p.src === 'string' ? p.src : '';
       if (!src) {
@@ -208,7 +215,8 @@ export function pageToSvg(project: Project, page: Page, options: PageSvgOptions 
     })
     .join('\n');
 
-  const objects = visible.map(objectSvg).join('\n');
+  const pageNameById = new Map(project.pages.map((pg) => [pg.id, pg.name]));
+  const objects = visible.map((o) => objectSvg(o, pageNameById)).join('\n');
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="http://www.w3.org/2000/svg" width="${num(viewW)}" height="${num(viewH)}" viewBox="${num(viewX)} ${num(viewY)} ${num(viewW)} ${num(viewH)}">`,

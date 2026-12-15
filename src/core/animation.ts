@@ -23,6 +23,7 @@ import type {
   Project,
   StudioObject,
 } from './types';
+import { depthFirstPages, pagePathLabel } from './pages';
 
 /* ---------------- easing ---------------- */
 
@@ -320,6 +321,8 @@ export interface PresentationFrame {
   pageId: string;
   pageIndex: number;
   pageName: string;
+  /** Breadcrumb path for nested pages. */
+  pagePath: string;
   /** Index into page.steps, or null for a page's implicit single step. */
   stepIndex: number | null;
   title: string;
@@ -332,13 +335,17 @@ export interface PresentationFrame {
 /** Flatten a project into presentation frames, page by page, step by step. */
 export function buildPresentation(project: Project): PresentationFrame[] {
   const frames: PresentationFrame[] = [];
-  project.pages.forEach((page, pageIndex) => {
+  // Depth-first tree order: a page's story, then its nested pages, then
+  // its next sibling — presenting dives in where the portals point.
+  depthFirstPages(project.pages).forEach((page, pageIndex) => {
+    const pagePath = pagePathLabel(project.pages, page.id);
     const steps = page.steps ?? [];
     if (steps.length === 0) {
       frames.push({
         pageId: page.id,
         pageIndex,
         pageName: page.name,
+        pagePath,
         stepIndex: null,
         title: page.name,
         revealedIds: new Set(page.objects.map((o) => o.id)),
@@ -351,6 +358,7 @@ export function buildPresentation(project: Project): PresentationFrame[] {
         pageId: page.id,
         pageIndex,
         pageName: page.name,
+        pagePath,
         stepIndex,
         title: step.title,
         note: step.note,

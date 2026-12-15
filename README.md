@@ -11,7 +11,7 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md).
 
-## Status: Phase 0/1 MVP + Phase 2 workspace + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots)
+## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots)
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
@@ -30,8 +30,10 @@ FastAPI + SQLite backend with agent-friendly endpoints, wired to the frontend as
 | 7 | Save locally, reopen without data loss | localStorage autosave + **Save**; Export/Import project JSON; autosync to the backend SQLite library when it is running |
 | 8 | Undo / redo | Toolbar + Ctrl/Cmd+Z, Ctrl+Shift+Z / Ctrl+Y (history in `src/core/store.ts`) |
 
-First open loads a sample project, *How the Internet Works*, across two pages
-(a connected diagram + a pyramid of blocks) so the studio is alive immediately.
+First open loads a sample project, *How the Internet Works*, across three pages
+(a connected diagram + a pyramid of blocks, plus a nested *Inside DNS* page
+behind a portal container — double-click **⤵ Dive inside DNS** to dive in)
+so the studio is alive immediately.
 The pyramid blocks are pre-grouped to showcase grouping; page 1 has a
 markdown note and a hand-drawn underline to showcase notes + drawing.
 Page 1 also has animations and a 4-step story — hit **▶ Present**.
@@ -169,6 +171,40 @@ The frontend and backend are wired together, local-first:
   matched project/object, respecting the unsynced-changes confirmation.
   Offline, that scope explains itself; project search keeps working.
 
+### Nested workspaces & portals
+
+Pages form a **tree**: any page can contain nested pages, up to 8 levels deep.
+
+- **Sidebar page tree** — nested pages indent under their parent with
+  collapse/expand chevrons. Hover a page for its actions: **＋** add a nested
+  page inside it, **⇥** nest it under the previous sibling, **⇤** move it one
+  level out, **×** delete. Deleting a page never deletes its subtree: nested
+  pages move up to the deleted page's parent, portals linking to it are
+  unlinked, and the confirm dialog says so first.
+- **Portals** — a container can be a doorway into another page. Select a
+  container and use the inspector's **⤵ Portal** section: *Link to page*
+  (any page except the container's own page or one of its ancestors, so
+  dive-in navigation can never loop), **＋ Create nested page inside**
+  (creates a child page of the current page and links the container to it in
+  one undoable step), **Open**, or **Unlink**. A linked container shows a
+  **⤵ page name** pill; **double-click it to dive in** (in presentation mode,
+  a single click jumps to that page's first step — a click-trigger script on
+  the same object takes precedence). SVG/PNG page export includes the
+  ⤵ label too.
+- **Breadcrumbs + Back** — the bar above the canvas shows
+  Project / Parent / … / Current; click any crumb to jump. **← Back** (or
+  **Alt+←**) returns through visited pages, and **each page remembers its own
+  camera** (pan/zoom) for the session. Navigation memory is UI state only —
+  it is deliberately not stored in the project file.
+- Everywhere else respects the tree: search results show the page path
+  (*Journey / Inside DNS*) and jump across nesting; presentation flows in
+  depth-first tree order (a page's nested pages present right after it);
+  Code Studio's `pages.list()` / `page.current()` include `parentPageId`,
+  `path`, and `depth`; backend `/pages`, `/objects`, and `/search` include
+  page paths. Page create/delete/reparent and portal link/unlink are all
+  undoable. Import validation repairs dangling/cyclic/over-deep hierarchies
+  and invalid portal links, reporting each fix.
+
 ### Import, export, backup & snapshots (Phase 9)
 
 - **Import** (toolbar, or **drag-and-drop** a `.json` file anywhere on the
@@ -282,6 +318,7 @@ in `CodeStudio.tsx` so CodeMirror 6 can slot in later.
 | Ctrl/Cmd+A | Select all visible |
 | Ctrl/Cmd+G · Ctrl+Shift+G | Group · ungroup |
 | Double-click group · Esc | Enter group · exit / clear |
+| Double-click portal container · Alt+← | Dive into linked page · back to previous page |
 | Ctrl/Cmd+D | Duplicate selection |
 | P · Esc | Toggle draw mode · exit draw/connect/group/step-preview |
 | ▶ Present: ←/→/Space · Home/End · Esc | Prev/next step · first/last · exit (clicking a `</>` object runs its script instead of advancing) |
@@ -408,8 +445,11 @@ and `connections` so later phases extend rather than break the format. See
 `AGENT.md` for the full schema and safe-modification rules.
 
 Known limitations of this slice: no nested groups (grouping a selection that
-contains groups merges them into one), containers are still visual only
-(children are modeled, not yet interactive), layer drag-reorder uses HTML5
+contains groups merges them into one), containers are visual frames or portal
+doorways (objects are not parented into them; `children` remains modeled, not
+yet interactive), reparenting pages uses ⇥/⇤ buttons rather than drag-and-drop,
+per-page cameras/back history are session-only, and portals cannot link to
+the container's own page or an ancestor page (by design, to prevent loops), layer drag-reorder uses HTML5
 drag events (↑/↓ buttons are the precise alternative), drawing is one stroke
 per object (no eraser/multi-stroke objects yet), and Markdown is a safe
 subset (no raw HTML, images, tables, or nested lists), animation is
@@ -421,7 +461,7 @@ stores an explicit camera.
 
 0. **Prototype** — validate concepts/rendering (this MVP's SVG/DOM hybrid).
 1. **Foundation & Project Core** — object model, format, state, history, FastAPI/SQLite. ← *this codebase*
-2. Workspace engine — grouping ✓, layers panel ✓, multi-select ✓; nested pages/workspaces and performance next.
+2. Workspace engine — grouping ✓, layers panel ✓, multi-select ✓, nested pages/workspaces (page tree + portals) ✓; performance next.
 3. Basic objects & content — drawing ✓, markdown notes ✓; asset management next.
 4. Connections & advanced structures — flowcharts, composite structures, custom nodes.
 5. Animation & interactive explanation — presets + story/presentation mode ✓ (rAF runtime; GSAP/keyframe timeline later).
