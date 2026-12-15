@@ -24,6 +24,14 @@ import {
   sampleTrackValue,
 } from '../core/animation';
 import {
+  flipKeyframesHorizontal,
+  flipKeyframesVertical,
+  reverseKeyframes,
+  type AnimationLibraryEntry,
+} from '../core/animationLibrary';
+import type { AnimationClipboardApi } from '../core/useAnimationLibrary';
+import { AnimationLibraryMenu } from './AnimationLibraryMenu';
+import {
   GRAPH_PAD,
   MAX_TIMELINE_ROWS,
   TIMELINE_EXPAND_LIMIT,
@@ -63,6 +71,14 @@ interface Props {
    * playhead (ms from reveal). Null clears back to resting poses.
    */
   onScrub: (objectIds: string[] | null, elapsedMs: number | null) => void;
+  /** Animation clipboard + named library (App-level shared state). */
+  animLib: AnimationClipboardApi;
+  onPasteAnimation: (targets: StudioObject[], staggerStepMs: number) => void;
+  onApplyLibraryAnimation: (
+    entry: AnimationLibraryEntry,
+    targets: StudioObject[],
+    staggerStepMs: number,
+  ) => void;
   onClose: () => void;
 }
 
@@ -107,6 +123,9 @@ export function Timeline({
   onChange,
   onChangeMany,
   onScrub,
+  animLib,
+  onPasteAnimation,
+  onApplyLibraryAnimation,
   onClose,
 }: Props) {
   const [pinnedIds, setPinnedIds] = useState<string[]>([]);
@@ -122,6 +141,7 @@ export function Timeline({
   const [graphMode, setGraphMode] = useState(false);
   const [graphTrack, setGraphTrack] = useState<KeyframeTrackName>('y');
   const [staggerStep, setStaggerStep] = useState(150);
+  const [pasteStagger, setPasteStagger] = useState(150);
   const [graphWidth, setGraphWidth] = useState(720);
   /** Value range frozen during a graph point drag (auto-range would
    *  otherwise expand under the cursor and dampen the drag). */
@@ -655,6 +675,11 @@ export function Timeline({
   const playheadPct = lengthMs > 0 ? (playheadMs / lengthMs) * 100 : 0;
   const converted = activePreset ? presetToKeyframes(activePreset) : null;
   const addable = objects.filter((o) => !rows.some((r) => r.id === o.id));
+  /** Paste/apply targets: the canvas selection, else the active row. */
+  const pasteTargets = (() => {
+    const selected = objects.filter((o) => selectedIds.includes(o.id));
+    return selected.length > 0 ? selected : active ? [active] : [];
+  })();
 
   const graphPlayheadT = active
     ? (() => {
@@ -882,6 +907,91 @@ export function Timeline({
                 Align starts
               </button>
             </span>
+            <span className="timeline-clipboard" title="Copy/paste keyframed animations between objects, projects, and tabs">
+              <button
+                className="btn"
+                disabled={keyframeCount(activeKf) === 0 && !activePreset}
+                onClick={() => void animLib.copyAnimation(active)}
+                title="Copy this object's animation (Ctrl/Cmd+Shift+C). Presets convert to keyframes. Also written to the system clipboard as JSON."
+              >
+                ⧉ Copy animation
+              </button>
+              <button
+                className="btn"
+                disabled={pasteTargets.length === 0}
+                onClick={() => onPasteAnimation(pasteTargets, pasteTargets.length > 1 ? pasteStagger : 0)}
+                title={
+                  animLib.clipboard
+                    ? `Paste ${animLib.clipboard.track ? `${animLib.clipboard.track} track (merges)` : 'animation (replaces)'}${animLib.clipboard.sourceLabel ? ` from “${animLib.clipboard.sourceLabel}”` : ''} onto ${pasteTargets.length} selected object(s) (Ctrl/Cmd+Shift+V)`
+                    : 'Paste an animation copied here or in another tab/project (Ctrl/Cmd+Shift+V)'
+                }
+              >
+                ⎘ Paste{pasteTargets.length > 1 ? ` ×${pasteTargets.length}` : ''}
+              </button>
+              <label className="timeline-control" title="Extra delay per object when pasting/applying to several objects">
+                Paste stagger ms
+                <input
+                  type="number"
+                  className="text-input timeline-stagger-input"
+                  min={0}
+                  max={10000}
+                  step={25}
+                  value={pasteStagger}
+                  onChange={(e) => setPasteStagger(Math.max(0, Number(e.target.value) || 0))}
+                />
+              </label>
+              <button
+                className="btn"
+                disabled={keyframeCount(activeKf) === 0}
+                onClick={() => {
+                  if (!activeKf) return;
+                  const name = window.prompt(
+                    'Save animation to library as',
+                    `${objectLabel(active)} animation`,
+                  );
+                  if (name) animLib.saveToLibrary(name, activeKf);
+                }}
+                title="Save this object's keyframes as a named library animation"
+              >
+                💾 Save to library
+              </button>
+              <AnimationLibraryMenu
+                library={animLib.library}
+                applyDisabled={pasteTargets.length === 0}
+                applyHint={`Apply replaces the animation of ${pasteTargets.length} selected object(s)${pasteTargets.length > 1 ? `, staggered +${pasteStagger}ms each` : ''}.`}
+                onApply={(entry) =>
+                  onApplyLibraryAnimation(entry, pasteTargets, pasteTargets.length > 1 ? pasteStagger : 0)
+                }
+                onRename={animLib.renameLibraryEntry}
+                onDelete={animLib.deleteLibraryEntry}
+                onExport={animLib.exportLibrary}
+                onImport={(file) => void animLib.importLibraryFile(file)}
+              />
+              <button
+                className="btn"
+                disabled={!activeKf || activeLocked}
+                onClick={() => activeKf && commitKeyframes(active, flipKeyframesHorizontal(activeKf))}
+                title="Mirror horizontally: negate X offsets and rotation"
+              >
+                ⇋ Flip X
+              </button>
+              <button
+                className="btn"
+                disabled={!activeKf || activeLocked}
+                onClick={() => activeKf && commitKeyframes(active, flipKeyframesVertical(activeKf))}
+                title="Mirror vertically: negate Y offsets and rotation"
+              >
+                ⇵ Flip Y
+              </button>
+              <button
+                className="btn"
+                disabled={!activeKf || activeLocked}
+                onClick={() => activeKf && commitKeyframes(active, reverseKeyframes(activeKf))}
+                title="Reverse time: play the animation backwards (easings invert)"
+              >
+                ◀ Reverse
+              </button>
+            </span>
             {activePreset && activeKf && (
               <span className="muted small">Keyframes override the {activePreset.preset} preset.</span>
             )}
@@ -1085,6 +1195,15 @@ export function Timeline({
                                 }}
                               >
                                 {meta.label}
+                              </button>
+                              <button
+                                className="icon-btn"
+                                title={`Copy the ${meta.label} track (paste merges it into the target, keeping its other tracks and timing)`}
+                                disabled={(kf?.tracks[meta.name]?.length ?? 0) === 0}
+                                aria-label={`Copy ${meta.label} track of ${objectLabel(object)}`}
+                                onClick={() => void animLib.copyAnimation(object, meta.name)}
+                              >
+                                ⧉
                               </button>
                               <button
                                 className="icon-btn"

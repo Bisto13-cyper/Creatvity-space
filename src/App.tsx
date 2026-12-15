@@ -30,6 +30,12 @@ import { ObjectView } from './components/ObjectView';
 import { useProjectStore } from './core/store';
 import { useBackendSync } from './core/useBackendSync';
 import { useSnapshots } from './core/useSnapshots';
+import { useAnimationLibrary } from './core/useAnimationLibrary';
+import {
+  applyLibraryEntry,
+  pasteOntoObjects,
+  type AnimationLibraryEntry,
+} from './core/animationLibrary';
 import {
   backupFilename,
   isLibraryBackup,
@@ -983,6 +989,73 @@ export default function App() {
     if (codeToastTimer.current) window.clearTimeout(codeToastTimer.current);
     codeToastTimer.current = window.setTimeout(() => setCodeToast(null), 4200);
   }, []);
+
+  /* ---------- animation clipboard + library ---------- */
+
+  const animLib = useAnimationLibrary(showCodeToast);
+
+  /**
+   * Paste the copied animation onto objects (default: the selection).
+   * System-clipboard ves-keyframes payloads win over the internal one;
+   * locked objects are skipped. One undo step for the whole paste.
+   */
+  const pasteAnimation = useCallback(
+    async (targets?: StudioObject[], staggerStepMs = 0) => {
+      const payload = await animLib.resolvePastePayload();
+      if (!payload) {
+        showCodeToast(
+          'Nothing to paste — copy an animation first (Ctrl/Cmd+Shift+C on an animated object).',
+          'warn',
+        );
+        return;
+      }
+      const pool = targets ?? page.objects.filter((o) => selectedIds.includes(o.id));
+      const unlocked = pool.filter((o) => !isLocked(o));
+      if (unlocked.length === 0) {
+        showCodeToast(
+          pool.length === 0
+            ? 'Select an object to paste the animation onto.'
+            : 'Selected object(s) are locked — unlock to paste.',
+          'warn',
+        );
+        return;
+      }
+      updateObjectsMany(
+        pasteOntoObjects(unlocked, payload, { staggerStepMs }),
+        'paste-animation',
+      );
+      showCodeToast(
+        `Pasted ${payload.track ? `${payload.track} track` : 'animation'}` +
+          `${payload.sourceLabel ? ` from “${payload.sourceLabel}”` : ''} onto ` +
+          `${unlocked.length} object${unlocked.length === 1 ? '' : 's'}` +
+          `${staggerStepMs > 0 && unlocked.length > 1 ? `, staggered +${staggerStepMs}ms each` : ''}.`,
+        'log',
+      );
+    },
+    [animLib, page, selectedIds, isLocked, updateObjectsMany, showCodeToast],
+  );
+
+  const applyLibraryAnimation = useCallback(
+    (entry: AnimationLibraryEntry, targets?: StudioObject[], staggerStepMs = 0) => {
+      const pool = targets ?? page.objects.filter((o) => selectedIds.includes(o.id));
+      const unlocked = pool.filter((o) => !isLocked(o));
+      if (unlocked.length === 0) {
+        showCodeToast(
+          pool.length === 0
+            ? 'Select an object to apply the animation to.'
+            : 'Selected object(s) are locked — unlock to apply.',
+          'warn',
+        );
+        return;
+      }
+      updateObjectsMany(applyLibraryEntry(unlocked, entry, staggerStepMs), 'apply-library-animation');
+      showCodeToast(
+        `Applied “${entry.name}” to ${unlocked.length} object${unlocked.length === 1 ? '' : 's'}.`,
+        'log',
+      );
+    },
+    [page, selectedIds, isLocked, updateObjectsMany, showCodeToast],
+  );
 
   const handleScriptAnimate = useCallback(
     (id: string, _pageId: string, animation: ObjectAnimation | ObjectKeyframes) => {
@@ -2204,7 +2277,19 @@ export default function App() {
       if (isTyping()) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
-      if (mod && key === 'z') {
+      if (mod && e.shiftKey && key === 'c') {
+        // Copy animation (keyframes; presets convert) from the selection.
+        e.preventDefault();
+        const source = page.objects.find(
+          (o) => selectedIds.includes(o.id) && (o.properties.keyframes || o.properties.animation),
+        );
+        if (source) void animLib.copyAnimation(source);
+        else showCodeToast('Select an animated object to copy its animation.', 'warn');
+      } else if (mod && e.shiftKey && key === 'v') {
+        // Paste animation onto the selection (system clipboard wins).
+        e.preventDefault();
+        void pasteAnimation();
+      } else if (mod && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) store.redo();
         else store.undo();
@@ -2256,7 +2341,7 @@ export default function App() {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode, previewStepIndex, playback, exitStepPreview, searchOpen, presenting, goBackPage]);
+  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode, previewStepIndex, playback, exitStepPreview, searchOpen, presenting, goBackPage, animLib, pasteAnimation, showCodeToast]);
 
   const center = (o: StudioObject) => ({
     x: o.position.x + o.size.width / 2,
@@ -2791,10 +2876,16 @@ export default function App() {
           <span>{page.connections.length} connections</span>
           <span>{selectedIds.length} selected</span>
           <span className="muted">
-            Ctrl+K search · P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group/note/portal · Alt+← back · {'</>'} Code scripts it · 🧩 Plugins extend it · ▶ Present tells the story
+            Ctrl+K search · P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · Ctrl+Shift+C/V copy/paste animation · double-click group/note/portal · Alt+← back · {'</>'} Code scripts it · 🧩 Plugins extend it · ▶ Present tells the story
           </span>
           <span className="muted">{sync.statusLabel} · format v{project.version}</span>
         </footer>
+
+        {codeToast && (
+          <div className={`plugin-toast is-${codeToast.level}`} role="status">
+            {codeToast.text}
+          </div>
+        )}
 
         {timelineOpen && (
           <Timeline
@@ -2805,6 +2896,9 @@ export default function App() {
             onSelect={selectIds}
             onChange={updateObject}
             onChangeMany={updateObjectsMany}
+            animLib={animLib}
+            onPasteAnimation={(targets, staggerStepMs) => void pasteAnimation(targets, staggerStepMs)}
+            onApplyLibraryAnimation={applyLibraryAnimation}
             onScrub={handleTimelineScrub}
             onClose={() => setTimelineOpen(false)}
           />
@@ -2926,6 +3020,10 @@ export default function App() {
           onPreviewAnimation={previewAnimation}
           onTestTrigger={testTrigger}
           onOpenTimeline={openTimeline}
+          animLib={animLib}
+          onPasteAnimation={(targets, staggerStepMs) => void pasteAnimation(targets, staggerStepMs)}
+          onApplyLibraryAnimation={applyLibraryAnimation}
+          onChangeMany={updateObjectsMany}
           onEditCode={openCodeStudioFor}
           onRunCode={(obj) => void runObjectCode(obj, page.id)}
           codeRunning={codeRunner.running}

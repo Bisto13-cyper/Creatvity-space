@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type {
   AnimationDirection,
   AnimationPreset,
@@ -22,6 +23,14 @@ import type { Project } from '../core/types';
 import { IMAGE_FILE_ACCEPT, parseAssetRef } from '../core/assets';
 import { markdownPreview } from '../core/markdown';
 import { CodeEditor } from './CodeEditor';
+import {
+  flipKeyframesHorizontal,
+  flipKeyframesVertical,
+  reverseKeyframes,
+  type AnimationLibraryEntry,
+} from '../core/animationLibrary';
+import type { AnimationClipboardApi } from '../core/useAnimationLibrary';
+import { AnimationLibraryMenu } from './AnimationLibraryMenu';
 
 interface Props {
   /** Currently selected objects (0, 1, or many). */
@@ -64,6 +73,16 @@ interface Props {
   onReplaceImageUpload: (object: StudioObject, file: File) => void;
   /** Replace this image by picking from the asset library. */
   onPickAssetForImage: (object: StudioObject) => void;
+  /** Animation clipboard + named library (App-level shared state). */
+  animLib: AnimationClipboardApi;
+  onPasteAnimation: (targets: StudioObject[], staggerStepMs: number) => void;
+  onApplyLibraryAnimation: (
+    entry: AnimationLibraryEntry,
+    targets: StudioObject[],
+    staggerStepMs: number,
+  ) => void;
+  /** Several object edits as one undo step. */
+  onChangeMany: (objects: StudioObject[], coalesceKey?: string) => void;
 }
 
 function labelFor(page: Page, id: string): string {
@@ -80,6 +99,7 @@ function labelFor(page: Page, id: string): string {
 }
 
 export function Inspector(p: Props) {
+  const [pasteStagger, setPasteStagger] = useState(150);
   const o = p.objects.length === 1 ? p.objects[0] : null;
   if (p.objects.length > 1) {
     const ids = p.objects.map((x) => x.id);
@@ -116,6 +136,31 @@ export function Inspector(p: Props) {
             Distribute ↔
           </button>
         </div>
+        <div className="section-head"><span>🎬 Animation</span></div>
+        <div className="btn-row">
+          <button
+            className="btn"
+            onClick={() => p.onPasteAnimation(p.objects, pasteStagger)}
+            title="Paste the copied animation onto all selected objects, each delayed a stagger step more than the previous (Ctrl/Cmd+Shift+V pastes without stagger)"
+          >
+            ⎘ Paste animation ×{p.objects.length}
+          </button>
+          <AnimationLibraryMenu
+            library={p.animLib.library}
+            applyHint={`Apply replaces the animation of all ${p.objects.length} selected objects, staggered +${pasteStagger}ms each.`}
+            onApply={(entry) => p.onApplyLibraryAnimation(entry, p.objects, pasteStagger)}
+            onRename={p.animLib.renameLibraryEntry}
+            onDelete={p.animLib.deleteLibraryEntry}
+            onExport={p.animLib.exportLibrary}
+            onImport={(file) => void p.animLib.importLibraryFile(file)}
+          />
+        </div>
+        <label className="field-label">Paste stagger · {pasteStagger}ms per object</label>
+        <input
+          type="range" className="anim-range" min={0} max={1000} step={25}
+          value={pasteStagger}
+          onChange={(e) => setPasteStagger(Number(e.target.value))}
+        />
         <p className="muted small">
           Drag any selected object to move them together. Shift/Ctrl/Cmd+click
           toggles selection; Shift+drag on empty canvas marquees.
@@ -552,6 +597,75 @@ export function Inspector(p: Props) {
         </>
       )}
 
+
+      <div className="btn-row">
+        <button
+          className="btn"
+          disabled={keyframeCount(o.properties.keyframes) === 0 && !o.properties.animation}
+          onClick={() => void p.animLib.copyAnimation(o)}
+          title="Copy this object's animation (Ctrl/Cmd+Shift+C). Presets convert to keyframes; also written to the system clipboard as JSON, so it pastes across projects/tabs."
+        >
+          ⧉ Copy animation
+        </button>
+        <button
+          className="btn"
+          onClick={() => p.onPasteAnimation([o], 0)}
+          title={
+            p.animLib.clipboard
+              ? `Paste ${p.animLib.clipboard.track ? `${p.animLib.clipboard.track} track (merges, keeps other tracks + timing)` : 'animation (replaces current)'}${p.animLib.clipboard.sourceLabel ? ` from “${p.animLib.clipboard.sourceLabel}”` : ''} (Ctrl/Cmd+Shift+V)`
+              : 'Paste an animation copied here or in another tab/project (Ctrl/Cmd+Shift+V). A copied single track merges instead of replacing.'
+          }
+        >
+          ⎘ Paste animation
+        </button>
+        <button
+          className="btn"
+          disabled={keyframeCount(o.properties.keyframes) === 0}
+          onClick={() => {
+            const name = window.prompt(
+              'Save animation to library as',
+              `${labelFor(p.page, o.id)} animation`,
+            );
+            if (name && o.properties.keyframes) p.animLib.saveToLibrary(name, o.properties.keyframes);
+          }}
+          title="Save this object's keyframes as a named library animation"
+        >
+          💾 Save to library
+        </button>
+        <AnimationLibraryMenu
+          library={p.animLib.library}
+          onApply={(entry) => p.onApplyLibraryAnimation(entry, [o], 0)}
+          onRename={p.animLib.renameLibraryEntry}
+          onDelete={p.animLib.deleteLibraryEntry}
+          onExport={p.animLib.exportLibrary}
+          onImport={(file) => void p.animLib.importLibraryFile(file)}
+        />
+      </div>
+      {keyframeCount(o.properties.keyframes) > 0 && (
+        <div className="btn-row">
+          <button
+            className="btn"
+            onClick={() => setProp({ keyframes: flipKeyframesHorizontal(o.properties.keyframes!) })}
+            title="Mirror horizontally: negate X offsets and rotation"
+          >
+            ⇋ Flip X
+          </button>
+          <button
+            className="btn"
+            onClick={() => setProp({ keyframes: flipKeyframesVertical(o.properties.keyframes!) })}
+            title="Mirror vertically: negate Y offsets and rotation"
+          >
+            ⇵ Flip Y
+          </button>
+          <button
+            className="btn"
+            onClick={() => setProp({ keyframes: reverseKeyframes(o.properties.keyframes!) })}
+            title="Reverse time: play the animation backwards (easings invert)"
+          >
+            ◀ Reverse
+          </button>
+        </div>
+      )}
 
       <div className="section-head">
         <span>⚡ Triggers</span>

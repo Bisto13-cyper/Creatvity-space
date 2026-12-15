@@ -913,3 +913,34 @@ label.btn { display: inline-flex; align-items: center; cursor: pointer; }
 .timeline-time { min-width: 0; }
 .timeline-control .text-input { width: 82px; }
 .timeline-active-name { max-width: 130px; }
+
+/* Animation clipboard + library */
+.timeline-clipboard {
+  display: inline-flex; align-items: flex-end; gap: 6px;
+  border-left: 1px solid var(--border); padding-left: 10px;
+}
+.anim-library { position: relative; display: inline-block; }
+.anim-library-panel {
+  position: fixed; z-index: 80; width: 320px; max-height: 428px;
+  display: flex; flex-direction: column; gap: 8px;
+  background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 12px; padding: 10px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .5);
+}
+.anim-library-head { display: flex; flex-direction: column; gap: 2px; }
+.anim-library-list {
+  display: flex; flex-direction: column; gap: 4px;
+  overflow-y: auto; min-height: 0;
+}
+.anim-library-row { display: flex; align-items: center; gap: 4px; }
+.anim-library-apply {
+  flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: transparent; border: 1px solid transparent; border-radius: 8px;
+  color: inherit; font: inherit; text-align: left; padding: 6px 8px; cursor: pointer;
+}
+.anim-library-apply:hover:not(:disabled) { background: var(--panel); border-color: var(--border); }
+.anim-library-apply:disabled { opacity: .45; cursor: not-allowed; }
+.anim-library-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.anim-library-foot {
+  display: flex; gap: 6px; border-top: 1px solid var(--border); padding-top: 8px;
+}

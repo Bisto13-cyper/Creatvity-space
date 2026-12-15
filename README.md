@@ -180,6 +180,30 @@ Page 1 also has animations and a 4-step story — hit **▶ Present**.
   advance** — an unplayable trigger (missing target / no motion to replay)
   falls through so the story never feels stuck. Sample: hover 🧭 Your
   Browser to pulse it; once DNS is revealed, click the browser to pop DNS.
+- **Copy/paste animations + animation library:** **⧉ Copy animation**
+  (timeline, inspector, or **Ctrl/Cmd+Shift+C** on an animated object;
+  presets convert to keyframes) and **⎘ Paste animation**
+  (**Ctrl/Cmd+Shift+V**) move a keyframed animation between objects —
+  paste replaces the target's animation and clears its preset. Copying a
+  single **track** (⧉ beside a timeline lane) pastes as a **merge**: only
+  that track is replaced, the target's other tracks and its
+  duration/delay/repeat are kept. Pasting onto a multi-selection applies
+  to every selected object as one undo step, with an optional **paste
+  stagger** (each successive object delayed a step more). Copy also
+  writes a `ves-keyframes` JSON payload to the **system clipboard**, so
+  animations paste across projects and tabs; paste prefers a valid
+  system-clipboard payload and ignores anything else on the clipboard
+  (payloads are always re-validated/clamped — never trusted). **💾 Save
+  to library** stores the active object's keyframes under a name in the
+  per-browser **📚 Animation library** (localStorage, 100 entries),
+  alongside built-ins (✦ Bounce in, Wiggle, Heartbeat, Float up + fade,
+  Shake); apply replaces the selection's animation (stagger applies to
+  multi-selections), entries can be renamed/deleted, and the user
+  library exports/imports as one `ves-animation-library` JSON file.
+  **⇋ Flip X / ⇵ Flip Y** mirror an animation (negating the axis offsets
+  and rotation) and **◀ Reverse** plays it backwards (t → 1−t, easings
+  invert; bounce segments keep `bounce` — no reversed-bounce easing
+  exists).
 - Undo/redo covers animation/keyframe/trigger edits and step add/delete/reorder/rename/note.
 
 ### Backend sync & project library (local-first)
