@@ -723,7 +723,7 @@ label.btn { display: inline-flex; align-items: center; cursor: pointer; }
 
 /* ---------- Keyframe timeline editor ---------- */
 .timeline {
-  flex: 0 0 352px; display: flex; flex-direction: column; min-height: 0;
+  flex: 0 0 408px; display: flex; flex-direction: column; min-height: 0;
   background: var(--panel); border-top: 1px solid var(--border); outline: none;
 }
 .timeline:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
@@ -794,8 +794,86 @@ label.btn { display: inline-flex; align-items: center; cursor: pointer; }
   border: 5px solid transparent; border-top: 6px solid var(--danger);
 }
 @media (max-width: 900px) {
-  .timeline { flex-basis: 340px; }
+  .timeline { flex-basis: 380px; }
   .timeline-labels { flex-basis: 84px; }
+}
+
+/* Multi-object timeline rows + curve editor */
+.timeline-add { width: 190px; padding: 5px 8px; }
+.timeline-loop { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.timeline-active-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline-stagger { display: inline-flex; align-items: flex-end; gap: 8px; padding-left: 10px; border-left: 1px solid var(--border); }
+.timeline-stagger-input { width: 76px !important; }
+.timeline-scroll { overflow-y: auto; min-height: 0; flex: 1; }
+.timeline-scroll .timeline-grid { align-items: flex-start; }
+.timeline-scroll .timeline-labels { flex-basis: 196px; position: sticky; left: 0; background: var(--panel); z-index: 4; }
+.timeline-scroll .timeline-ruler-label { display: flex; align-items: center; position: sticky; top: 0; background: var(--panel); z-index: 5; }
+.timeline-scroll .timeline-ruler { position: sticky; top: 0; background: #0b0c13; z-index: 5; }
+.timeline-object-label {
+  height: 30px; display: flex; align-items: center; gap: 5px;
+  padding-right: 4px; border-radius: 7px; font-size: 12.5px;
+}
+.timeline-object-label.is-active { background: var(--panel-2); }
+.timeline-object-label.is-selected .timeline-object-name { color: #fff; font-weight: 650; }
+.timeline-object-name {
+  flex: 1; min-width: 0; text-align: left; background: none; border: none;
+  padding: 2px 0; cursor: pointer; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.timeline-object-name:hover { color: var(--text); }
+.timeline-track-name {
+  background: none; border: none; padding: 0; cursor: pointer;
+  color: var(--muted); font-size: 12px; text-align: left;
+}
+.timeline-track-name:hover { color: #ffd166; }
+.timeline-scroll .timeline-track-label { padding-left: 52px; }
+.timeline-object-lane {
+  position: relative; height: 30px; cursor: ew-resize; touch-action: none;
+  border-bottom: 1px solid rgba(42, 46, 69, .55);
+  background-image: linear-gradient(to right, rgba(42, 46, 69, .35) 1px, transparent 1px);
+  background-size: 10% 100%;
+}
+.timeline-object-lane.is-active { background-color: rgba(124, 92, 255, .07); }
+.timeline-span {
+  position: absolute; top: 50%; height: 10px; transform: translateY(-50%);
+  background: rgba(124, 92, 255, .38); border: 1px solid rgba(157, 180, 255, .65);
+  border-radius: 5px; pointer-events: none;
+}
+.timeline-span-dot {
+  position: absolute; top: 50%; width: 4px; height: 4px; border-radius: 50%;
+  background: #ffb020; transform: translate(-50%, -50%);
+}
+.timeline-lane-span {
+  position: absolute; top: 0; bottom: 0;
+  background: rgba(124, 92, 255, .08); pointer-events: none;
+}
+.timeline-graph-wrap { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.timeline-graph-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.timeline-graph-tracks { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.timeline-graph-track { padding: 4px 9px; font-size: 12px; }
+.timeline-graph {
+  background: #0b0c13; border: 1px solid var(--border); border-radius: 10px;
+  overflow: hidden;
+}
+.timeline-graph-bg { fill: transparent; cursor: copy; }
+.timeline-graph-grid { stroke: rgba(42, 46, 69, .6); stroke-width: 1; }
+.timeline-graph-zero { stroke: rgba(154, 160, 184, .45); stroke-width: 1; stroke-dasharray: 4 3; }
+.timeline-graph-label { fill: #5b6178; font-size: 10px; }
+.timeline-graph-curve { stroke: #ffb020; stroke-width: 2; }
+.timeline-graph-playhead { stroke: var(--danger); stroke-width: 1.5; }
+.timeline-graph-point {
+  fill: #ffb020; stroke: #0b0c13; stroke-width: 1.5;
+  cursor: move; touch-action: none;
+}
+.timeline-graph-point:hover { fill: #ffd166; }
+.timeline-graph-point.is-selected { fill: #fff; stroke: var(--accent); stroke-width: 2.5; }
+.timeline-easing-row { display: inline-flex; align-items: center; gap: 6px; }
+.timeline-easing-preview { background: #0b0c13; border: 1px solid var(--border); border-radius: 6px; }
+.timeline-easing-preview polyline { stroke: #ffb020; stroke-width: 1.6; }
+@media (max-width: 900px) {
+  .timeline-scroll .timeline-labels { flex-basis: 150px; }
+  .timeline-scroll .timeline-track-label { padding-left: 30px; }
+  .timeline-add { width: 140px; }
 }
 
 /* Event-triggered animations (⚡ triggers) */
@@ -824,3 +902,14 @@ label.btn { display: inline-flex; align-items: center; cursor: pointer; }
   font-size: 12px; font-weight: 650;
 }
 .trigger-row .grid-2 { align-items: end; }
+
+/* Timeline compaction: one-row head/controls so lanes+graph fit the drawer */
+.timeline-head { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+.timeline-head > * { flex-shrink: 0; }
+.timeline-controls { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
+.timeline-controls > * { flex-shrink: 0; }
+
+.timeline-add { width: 150px; }
+.timeline-time { min-width: 0; }
+.timeline-control .text-input { width: 82px; }
+.timeline-active-name { max-width: 130px; }

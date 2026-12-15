@@ -429,7 +429,9 @@ Tasks:
 - Integrate GSAP. *(Deliberately not: a small rAF sampler behind the same
   model — see README. GSAP can still slot in later.)*
 - Define animation properties. ✓ (presets + keyframes)
-- Build a Timeline. ✓ (🎬 Timeline drawer: ruler, scrub, transport)
+- Build a Timeline. ✓ (🎬 multi-object Timeline drawer: shared absolute
+  playhead, grouped/collapsible rows, stagger/align choreography,
+  📈 curve/graph editor with time+value point dragging)
 - Support Keyframes. ✓ (opacity/x/y/scale/rotation tracks, per-segment
   easing, preset→keyframe conversion)
 - Add Transitions. *(Camera tweening between steps ✓; object transitions
@@ -443,7 +445,8 @@ Tasks:
 
 **Deliverable:** Users can create explanations with motion and interaction.
 
-**Status:** Implemented (2026-12-15). Presets + keyframe timeline editor +
+**Status:** Implemented (2026-12-15). Presets + multi-object keyframe
+timeline with curve editor +
 event-triggered animations + story/presentation mode on a dependency-light
 rAF runtime; keyframes override presets, static `rotation` composes
 underneath, triggered overrides release back to ambient motion. See README

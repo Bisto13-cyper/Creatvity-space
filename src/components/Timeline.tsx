@@ -1,5 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import type { EasingName, Keyframe, KeyframeTrackName, ObjectKeyframes, StudioObject } from '../core/types';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react';
+import type {
+  EasingName,
+  Keyframe,
+  KeyframeTrackName,
+  ObjectKeyframes,
+  StudioObject,
+} from '../core/types';
 import {
   EASING_NAMES,
   KEYFRAME_TRACKS,
@@ -9,89 +23,206 @@ import {
   presetToKeyframes,
   sampleTrackValue,
 } from '../core/animation';
+import {
+  GRAPH_PAD,
+  MAX_TIMELINE_ROWS,
+  TIMELINE_EXPAND_LIMIT,
+  alignStartDelays,
+  applyDelays,
+  curvePolyline,
+  easingPolyline,
+  graphRange,
+  graphTFromX,
+  graphValueFromY,
+  graphX,
+  graphY,
+  keyframeAbsMs,
+  keyframesEndMs,
+  keyframesStartMs,
+  localTFromAbsMs,
+  roundTrackValue,
+  type GraphRange,
+  staggerDelays,
+  timelineLengthMs,
+  timelineRowObjects,
+} from '../core/timeline';
 
 interface Props {
-  /** The single selected object, or null when 0/many are selected. */
-  object: StudioObject | null;
-  selectedCount: number;
+  pageId: string;
+  /** All objects on the current page. */
+  objects: StudioObject[];
+  selectedIds: string[];
+  isLocked: (object: StudioObject) => boolean;
+  /** Canvas selection (additive = shift-click toggle, group-expanded). */
+  onSelect: (ids: string[], additive: boolean) => void;
   onChange: (object: StudioObject, coalesceKey?: string) => void;
-  /** Live scrub pose for the canvas (progress 0..1), null = resting pose. */
-  onScrub: (objectId: string | null, progress: number | null) => void;
+  /** Several object edits as one undo step (stagger / align). */
+  onChangeMany: (objects: StudioObject[], coalesceKey?: string) => void;
+  /**
+   * Live scrub poses: every timeline object sampled at one shared absolute
+   * playhead (ms from reveal). Null clears back to resting poses.
+   */
+  onScrub: (objectIds: string[] | null, elapsedMs: number | null) => void;
   onClose: () => void;
 }
 
 interface SelectedKeyframe {
+  objectId: string;
   track: KeyframeTrackName;
-  /** Normalized time identifies the keyframe (indices shift on sort). */
+  /** Normalized local time identifies the keyframe (indices shift on sort). */
   t: number;
 }
 
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
+const GRAPH_HEIGHT = 164;
 
 function objectLabel(object: StudioObject): string {
   const text = (object.properties.text ?? '').split('\n')[0].slice(0, 36);
   return text || object.type;
 }
 
-/**
- * Keyframe timeline editor (bottom drawer). Edits one object's
- * properties.keyframes: click a lane to add a keyframe, drag diamonds to
- * retime, scrub/play to preview the pose live on the canvas (scrubbing
- * never mutates the model). Editing keyframes clears any preset animation
- * — the two are mutually exclusive in the UI; keyframes win if both exist.
- */
-export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: Props) {
-  const kf = object?.properties.keyframes;
-  const preset = object?.properties.animation;
-  const durationMs = kf?.durationMs ?? defaultKeyframes().durationMs;
-  const locked = object?.locked === true;
+function trackMeta(track: KeyframeTrackName) {
+  return KEYFRAME_TRACKS.find((m) => m.name === track)!;
+}
 
+/**
+ * Multi-object keyframe timeline editor (bottom drawer).
+ *
+ * Rows: every keyframed object on the page, plus the canvas selection and
+ * anything pinned via the add picker — grouped per object with collapsible
+ * track lanes (opacity/x/y/scale/rotation). One shared absolute playhead
+ * (ms from reveal) scrubs/plays all poses at once, honoring each object's
+ * delay/repeat; lane spans are offset by delay so stagger is visible.
+ * Graph mode plots the active object's selected track as a value curve
+ * with draggable points. Scrubbing never mutates the model; edits commit
+ * through the store (undoable, drags coalesced).
+ */
+export function Timeline({
+  pageId,
+  objects,
+  selectedIds,
+  isLocked,
+  onSelect,
+  onChange,
+  onChangeMany,
+  onScrub,
+  onClose,
+}: Props) {
+  const [pinnedIds, setPinnedIds] = useState<string[]>([]);
+  const [collapsedIds, setCollapsedIds] = useState<string[]>([]);
+  const [expandedIds, setExpandedIds] = useState<string[]>([]);
+  /** Stagger checkbox set; null = every keyframed row. */
+  const [checkedIds, setCheckedIds] = useState<string[] | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [playheadMs, setPlayheadMs] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [loop, setLoop] = useState(false);
   const [selected, setSelected] = useState<SelectedKeyframe | null>(null);
+  const [graphMode, setGraphMode] = useState(false);
+  const [graphTrack, setGraphTrack] = useState<KeyframeTrackName>('y');
+  const [staggerStep, setStaggerStep] = useState(150);
+  const [graphWidth, setGraphWidth] = useState(720);
+  /** Value range frozen during a graph point drag (auto-range would
+   *  otherwise expand under the cursor and dampen the drag). */
+  const [frozenRange, setFrozenRange] = useState<GraphRange | null>(null);
+
   const lanesRef = useRef<HTMLDivElement>(null);
-  const playRef = useRef<{ startedAt: number; fromMs: number; iteration: number } | null>(null);
-  const lanePress = useRef<{ track: KeyframeTrackName; startX: number; t: number } | null>(null);
+  const graphRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
+  const playRef = useRef<{ startedAt: number; fromMs: number } | null>(null);
+  const lanePress = useRef<{ objectId: string; track: KeyframeTrackName; startX: number; absMs: number } | null>(null);
+  /* Drags run on window listeners: keyframe elements are keyed by t, so a
+     retime remounts them and element pointer-capture would be lost. The
+     handlers read the live model through this ref instead of closures. */
+  const objectsRef = useRef(objects);
+  objectsRef.current = objects;
+  const lengthRef = useRef(1000);
 
-  const objectId = object?.id ?? null;
-
-  /* Switching objects resets the transport; the drawer follows selection. */
+  /* Page switch: pins/collapse/transport belong to the old page. */
   useEffect(() => {
+    setPinnedIds([]);
+    setCollapsedIds([]);
+    setExpandedIds([]);
+    setCheckedIds(null);
+    setSelected(null);
     setPlayheadMs(0);
     setPlaying(false);
-    setSelected(null);
     playRef.current = null;
-  }, [objectId]);
+  }, [pageId]);
 
-  /* Report the scrub pose; clear it when the drawer unmounts. */
-  const hasKf = keyframeCount(kf) > 0;
+  const allRows = useMemo(
+    () => timelineRowObjects(objects, selectedIds, pinnedIds),
+    [objects, selectedIds, pinnedIds],
+  );
+  const rows = allRows.slice(0, MAX_TIMELINE_ROWS);
+  const rowsTruncated = allRows.length - rows.length;
+  const kfRows = useMemo(
+    () => rows.filter((o) => keyframeCount(o.properties.keyframes) > 0),
+    [rows],
+  );
+  const active =
+    rows.find((o) => o.id === activeId) ??
+    rows.find((o) => selectedIds.includes(o.id)) ??
+    rows[0] ??
+    null;
+  const activeKf = active?.properties.keyframes;
+  const activePreset = active?.properties.animation;
+  const activeLocked = active ? isLocked(active) : false;
+  const activeDuration = activeKf?.durationMs ?? defaultKeyframes().durationMs;
+
+  const lengthMs = Math.max(
+    timelineLengthMs(rows),
+    active ? keyframesEndMs(activeKf ?? defaultKeyframes()) : 0,
+  );
+  lengthRef.current = lengthMs;
+
+  /* Canvas selection drives the active row + scrolls it into view. */
+  const firstSelectedId = selectedIds[0] ?? null;
   useEffect(() => {
-    if (objectId && hasKf) onScrub(objectId, clamp01(playheadMs / durationMs));
+    if (!firstSelectedId) return;
+    if (rows.some((o) => o.id === firstSelectedId)) {
+      setActiveId(firstSelectedId);
+      rowRefs.current
+        .get(firstSelectedId)
+        ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+    // rows identity changes on every edit; only react to selection changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstSelectedId]);
+
+  /* Report scrub poses for every keyframed row; clear on unmount. */
+  const scrubIdsKey = kfRows.map((o) => o.id).join(',');
+  useEffect(() => {
+    const ids = scrubIdsKey ? scrubIdsKey.split(',') : [];
+    if (ids.length > 0) onScrub(ids, playheadMs);
     else onScrub(null, null);
-  }, [objectId, hasKf, playheadMs, durationMs, onScrub]);
+  }, [scrubIdsKey, playheadMs, onScrub]);
   useEffect(() => () => onScrub(null, null), [onScrub]);
 
-  /* Playback clock: advances the playhead, honoring repeat (delay is a
-     presentation concern and is not played here). */
+  /* Keep the playhead inside the (possibly shrinking) timeline. */
+  useEffect(() => {
+    setPlayheadMs((cur) => Math.min(cur, lengthMs));
+  }, [lengthMs]);
+
+  /* Playback clock over the shared length; loop toggle wraps. */
   useEffect(() => {
     if (!playing) return;
     let raf = 0;
-    const repeat = kf?.repeat ?? 1;
     const tick = () => {
       const play = playRef.current;
       if (!play) return;
       const elapsed = play.fromMs + (performance.now() - play.startedAt);
-      if (elapsed >= durationMs) {
-        const nextIteration = play.iteration + 1;
-        if (repeat !== 'infinite' && nextIteration >= repeat) {
-          setPlayheadMs(durationMs);
+      if (elapsed >= lengthMs) {
+        if (loop) {
+          playRef.current = { startedAt: performance.now(), fromMs: 0 };
+          setPlayheadMs(0);
+        } else {
+          setPlayheadMs(lengthMs);
           setPlaying(false);
           playRef.current = null;
           return;
         }
-        playRef.current = { startedAt: performance.now(), fromMs: 0, iteration: nextIteration };
-        setPlayheadMs(0);
       } else {
         setPlayheadMs(elapsed);
       }
@@ -99,20 +230,20 @@ export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: 
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, durationMs, kf?.repeat]);
+  }, [playing, lengthMs, loop]);
 
   const togglePlay = useCallback(() => {
-    if (!hasKf) return;
+    if (kfRows.length === 0) return;
     if (playing) {
       setPlaying(false);
       playRef.current = null;
       return;
     }
-    const fromMs = playheadMs >= durationMs ? 0 : playheadMs;
+    const fromMs = playheadMs >= lengthMs ? 0 : playheadMs;
     if (fromMs === 0) setPlayheadMs(0);
-    playRef.current = { startedAt: performance.now(), fromMs, iteration: 0 };
+    playRef.current = { startedAt: performance.now(), fromMs };
     setPlaying(true);
-  }, [hasKf, playing, playheadMs, durationMs]);
+  }, [kfRows.length, playing, playheadMs, lengthMs]);
 
   const stop = useCallback(() => {
     setPlaying(false);
@@ -120,11 +251,41 @@ export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: 
     setPlayheadMs(0);
   }, []);
 
-  /* ---------- model edits (all commit through the store: undoable) ---------- */
+  const activate = useCallback(
+    (object: StudioObject, additive = false) => {
+      setActiveId(object.id);
+      onSelect([object.id], additive);
+    },
+    [onSelect],
+  );
+
+  const isExpanded = useCallback(
+    (object: StudioObject): boolean => {
+      if (collapsedIds.includes(object.id)) return false;
+      if (expandedIds.includes(object.id)) return true;
+      if (object.id === active?.id) return true;
+      return rows.length <= TIMELINE_EXPAND_LIMIT;
+    },
+    [collapsedIds, expandedIds, active?.id, rows.length],
+  );
+
+  const toggleExpanded = useCallback(
+    (object: StudioObject) => {
+      if (isExpanded(object)) {
+        setCollapsedIds((cur) => [...new Set([...cur, object.id])]);
+        setExpandedIds((cur) => cur.filter((id) => id !== object.id));
+      } else {
+        setExpandedIds((cur) => [...new Set([...cur, object.id])]);
+        setCollapsedIds((cur) => cur.filter((id) => id !== object.id));
+      }
+    },
+    [isExpanded],
+  );
+
+  /* ---------- model edits (commit through the store: undoable) ---------- */
 
   const commitKeyframes = useCallback(
-    (next: ObjectKeyframes | null, coalesceKey?: string) => {
-      if (!object) return;
+    (object: StudioObject, next: ObjectKeyframes | null, coalesceKey?: string) => {
       const normalized = next ? normalizeKeyframes(next) : undefined;
       onChange(
         {
@@ -140,14 +301,21 @@ export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: 
         coalesceKey ?? `keyframes-${object.id}`,
       );
     },
-    [object, onChange],
+    [onChange],
   );
 
-  const base = useCallback((): ObjectKeyframes => kf ?? defaultKeyframes(), [kf]);
+  const baseOf = (object: StudioObject): ObjectKeyframes =>
+    object.properties.keyframes ?? defaultKeyframes();
 
   const upsertKeyframe = useCallback(
-    (track: KeyframeTrackName, t: number, value: number, easing?: EasingName) => {
-      const cur = base();
+    (
+      object: StudioObject,
+      track: KeyframeTrackName,
+      t: number,
+      value: number,
+      easing?: EasingName,
+    ) => {
+      const cur = baseOf(object);
       const existing = cur.tracks[track] ?? [];
       const at = round4(clamp01(t));
       const prior = existing.find((k) => k.t === at);
@@ -156,33 +324,35 @@ export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: 
         value,
         easing: easing ?? prior?.easing ?? 'ease-in-out',
       };
-      commitKeyframes({
+      commitKeyframes(object, {
         ...cur,
         tracks: {
           ...cur.tracks,
           [track]: [...existing.filter((k) => k.t !== at), next],
         },
       });
-      setSelected({ track, t: at });
-      setPlayheadMs(at * (cur.durationMs ?? durationMs));
+      setSelected({ objectId: object.id, track, t: at });
+      setGraphTrack(track);
     },
-    [base, commitKeyframes, durationMs],
+    [commitKeyframes],
   );
 
+  /** Add a keyframe at the shared playhead (local t from absolute ms). */
   const addAtPlayhead = useCallback(
-    (track: KeyframeTrackName) => {
-      const meta = KEYFRAME_TRACKS.find((m) => m.name === track)!;
-      const t = clamp01(playheadMs / durationMs);
-      const value = sampleTrackValue(kf?.tracks[track], t, meta.defaultValue);
-      upsertKeyframe(track, t, Math.round(value * 1000) / 1000);
+    (object: StudioObject, track: KeyframeTrackName) => {
+      const cur = baseOf(object);
+      const t = localTFromAbsMs(cur, playheadMs);
+      const value = sampleTrackValue(cur.tracks[track], t, trackMeta(track).defaultValue);
+      upsertKeyframe(object, track, t, Math.round(value * 1000) / 1000);
     },
-    [playheadMs, durationMs, kf, upsertKeyframe],
+    [playheadMs, upsertKeyframe],
   );
 
-  /** ◆ Pose: keyframe every track at the playhead with its current value. */
+  /** ◆ Pose: keyframe every track of the active object at the playhead. */
   const recordPose = useCallback(() => {
-    const cur = base();
-    const t = round4(clamp01(playheadMs / durationMs));
+    if (!active) return;
+    const cur = baseOf(active);
+    const t = round4(localTFromAbsMs(cur, playheadMs));
     const tracks = { ...cur.tracks };
     for (const meta of KEYFRAME_TRACKS) {
       const value = sampleTrackValue(cur.tracks[meta.name], t, meta.defaultValue);
@@ -192,59 +362,94 @@ export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: 
         { t, value: Math.round(value * 1000) / 1000, easing: 'ease-in-out' as EasingName },
       ];
     }
-    commitKeyframes({ ...cur, tracks });
-  }, [base, playheadMs, durationMs, commitKeyframes]);
+    commitKeyframes(active, { ...cur, tracks });
+  }, [active, playheadMs, commitKeyframes]);
 
   const selectedKeyframe = useMemo(() => {
-    if (!selected || !kf) return null;
+    if (!selected) return null;
+    const object = rows.find((o) => o.id === selected.objectId);
+    const kf = object?.properties.keyframes;
+    if (!object || !kf) return null;
     const track = kf.tracks[selected.track] ?? [];
     const index = track.findIndex((k) => k.t === selected.t);
-    return index >= 0 ? { ...selected, index, keyframe: track[index] } : null;
-  }, [selected, kf]);
+    return index >= 0
+      ? { ...selected, object, kf, index, keyframe: track[index] }
+      : null;
+  }, [selected, rows]);
 
   const patchSelected = useCallback(
     (patch: Partial<Keyframe>, coalesceKey?: string) => {
-      if (!selectedKeyframe || !kf) return;
-      const { track, index } = selectedKeyframe;
+      if (!selectedKeyframe) return;
+      const { object, kf, track, index } = selectedKeyframe;
       const nextTrack = (kf.tracks[track] ?? []).map((k, i) =>
         i === index ? { ...k, ...patch } : k,
       );
       commitKeyframes(
+        object,
         { ...kf, tracks: { ...kf.tracks, [track]: nextTrack } },
         coalesceKey,
       );
-      if (patch.t !== undefined) setSelected({ track, t: round4(clamp01(patch.t)) });
+      if (patch.t !== undefined) {
+        setSelected({ objectId: object.id, track, t: round4(clamp01(patch.t)) });
+      }
     },
-    [selectedKeyframe, kf, commitKeyframes],
+    [selectedKeyframe, commitKeyframes],
   );
 
   const deleteSelected = useCallback(() => {
-    if (!selectedKeyframe || !kf) return;
-    const { track, index } = selectedKeyframe;
+    if (!selectedKeyframe) return;
+    const { object, kf, track, index } = selectedKeyframe;
     const nextTrack = (kf.tracks[track] ?? []).filter((_, i) => i !== index);
     const tracks = { ...kf.tracks };
     if (nextTrack.length > 0) tracks[track] = nextTrack;
     else delete tracks[track];
-    commitKeyframes({ ...kf, tracks });
+    commitKeyframes(object, { ...kf, tracks });
     setSelected(null);
-  }, [selectedKeyframe, kf, commitKeyframes]);
+  }, [selectedKeyframe, commitKeyframes]);
 
-  /* ---------- pointer geometry ---------- */
+  /* ---------- stagger / align ---------- */
 
-  const tFromClientX = useCallback((clientX: number): number => {
-    const rect = lanesRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 20) return 0;
-    // Lanes carry 10px horizontal padding; tracks live in the content box.
-    return clamp01((clientX - rect.left - 10) / (rect.width - 20));
-  }, []);
+  const isChecked = (object: StudioObject) =>
+    checkedIds === null || checkedIds.includes(object.id);
+  const checkedKfRows = kfRows.filter(isChecked);
+
+  const toggleChecked = (object: StudioObject) => {
+    setCheckedIds((cur) => {
+      const base = cur ?? kfRows.map((o) => o.id);
+      return base.includes(object.id)
+        ? base.filter((id) => id !== object.id)
+        : [...base, object.id];
+    });
+  };
+
+  const applyStagger = () => {
+    const changed = applyDelays(checkedKfRows, staggerDelays(checkedKfRows, staggerStep));
+    if (changed.length > 0) onChangeMany(changed, 'timeline-stagger');
+  };
+  const applyAlign = () => {
+    const changed = applyDelays(checkedKfRows, alignStartDelays(checkedKfRows));
+    if (changed.length > 0) onChangeMany(changed, 'timeline-align');
+  };
+
+  /* ---------- pointer geometry (lanes) ---------- */
+
+  const absMsFromClientX = useCallback(
+    (clientX: number): number => {
+      const rect = lanesRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 20) return 0;
+      // Lanes carry 10px horizontal padding; time lives in the content box.
+      return clamp01((clientX - rect.left - 10) / (rect.width - 20)) * lengthMs;
+    },
+    [lengthMs],
+  );
 
   const scrubTo = useCallback(
     (clientX: number) => {
       setPlaying(false);
       playRef.current = null;
-      setPlayheadMs(tFromClientX(clientX) * durationMs);
+      setPlayheadMs(absMsFromClientX(clientX));
     },
-    [tFromClientX, durationMs],
+    [absMsFromClientX],
   );
 
   const onRulerPointerDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -255,52 +460,166 @@ export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: 
     if (e.buttons & 1) scrubTo(e.clientX);
   };
 
-  const onLanePointerDown = (e: PointerEvent<HTMLDivElement>, track: KeyframeTrackName) => {
-    if (locked) return;
-    lanePress.current = { track, startX: e.clientX, t: tFromClientX(e.clientX) };
+  const onLanePointerDown = (
+    e: PointerEvent<HTMLDivElement>,
+    object: StudioObject,
+    track: KeyframeTrackName,
+  ) => {
+    if (isLocked(object)) return;
+    lanePress.current = {
+      objectId: object.id,
+      track,
+      startX: e.clientX,
+      absMs: absMsFromClientX(e.clientX),
+    };
   };
-  const onLanePointerUp = (e: PointerEvent<HTMLDivElement>, track: KeyframeTrackName) => {
+  const onLanePointerUp = (
+    e: PointerEvent<HTMLDivElement>,
+    object: StudioObject,
+    track: KeyframeTrackName,
+  ) => {
     const press = lanePress.current;
     lanePress.current = null;
-    if (!press || press.track !== track || locked) return;
+    if (!press || press.objectId !== object.id || press.track !== track) return;
+    if (isLocked(object) || Math.abs(e.clientX - press.startX) > 4) return;
     // A click (not a drag) on empty lane adds a keyframe there.
-    if (Math.abs(e.clientX - press.startX) > 4) return;
-    const meta = KEYFRAME_TRACKS.find((m) => m.name === track)!;
-    const value = sampleTrackValue(kf?.tracks[track], press.t, meta.defaultValue);
-    upsertKeyframe(track, press.t, Math.round(value * 1000) / 1000);
+    activate(object);
+    const cur = baseOf(object);
+    const t = localTFromAbsMs(cur, press.absMs);
+    const value = sampleTrackValue(cur.tracks[track], t, trackMeta(track).defaultValue);
+    upsertKeyframe(object, track, t, Math.round(value * 1000) / 1000);
+    setPlayheadMs(press.absMs);
   };
 
   const onDiamondPointerDown = (
     e: PointerEvent<HTMLButtonElement>,
+    object: StudioObject,
     track: KeyframeTrackName,
     keyframe: Keyframe,
   ) => {
     e.stopPropagation();
-    setSelected({ track, t: keyframe.t });
+    activate(object);
+    setSelected({ objectId: object.id, track, t: keyframe.t });
+    setGraphTrack(track);
     setPlaying(false);
     playRef.current = null;
-    setPlayheadMs(keyframe.t * durationMs);
-    if (!locked) (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setPlayheadMs(keyframeAbsMs(baseOf(object), keyframe.t));
+    if (isLocked(object)) return;
+    let currentT = keyframe.t;
+    const move = (ev: globalThis.PointerEvent) => {
+      const live = objectsRef.current.find((o) => o.id === object.id);
+      if (!live) return;
+      const rect = lanesRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 20) return;
+      const absMs =
+        clamp01((ev.clientX - rect.left - 10) / (rect.width - 20)) * lengthRef.current;
+      const cur = baseOf(live);
+      const t = round4(localTFromAbsMs(cur, absMs));
+      if (t === currentT) return;
+      const nextTrack = (cur.tracks[track] ?? []).map((k) =>
+        k.t === currentT ? { ...k, t } : k,
+      );
+      commitKeyframes(
+        live,
+        { ...cur, tracks: { ...cur.tracks, [track]: nextTrack } },
+        `kf-drag-${object.id}-${track}`,
+      );
+      currentT = t;
+      setSelected({ objectId: object.id, track, t });
+      setPlayheadMs(keyframeAbsMs(cur, t));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   };
-  const onDiamondPointerMove = (
-    e: PointerEvent<HTMLButtonElement>,
-    track: KeyframeTrackName,
+
+  /* ---------- graph editor geometry ---------- */
+
+  useEffect(() => {
+    if (!graphMode || !graphRef.current) return;
+    const el = graphRef.current;
+    const measure = () => setGraphWidth(Math.max(320, el.getBoundingClientRect().width));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [graphMode]);
+
+  const graphBox = { width: graphWidth, height: GRAPH_HEIGHT };
+  const graphTrackKeyframes = activeKf?.tracks[graphTrack];
+  const range = frozenRange ?? graphRange(graphTrack, graphTrackKeyframes);
+  const graphMeta = trackMeta(graphTrack);
+
+  const graphPointFromEvent = (e: PointerEvent<SVGElement>) => {
+    const rect = (e.currentTarget.ownerSVGElement ?? (e.currentTarget as SVGSVGElement))
+      .getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * graphBox.width;
+    const y = ((e.clientY - rect.top) / rect.height) * graphBox.height;
+    return {
+      t: round4(graphTFromX(x, graphBox)),
+      value: roundTrackValue(graphTrack, graphValueFromY(y, range, graphBox, graphTrack)),
+    };
+  };
+
+  const onGraphBackgroundPointerDown = (e: PointerEvent<SVGRectElement>) => {
+    if (!active || activeLocked) return;
+    const { t, value } = graphPointFromEvent(e);
+    upsertKeyframe(active, graphTrack, t, value);
+    setPlayheadMs(keyframeAbsMs(baseOf(active), t));
+  };
+
+  const onGraphPointPointerDown = (
+    e: PointerEvent<SVGCircleElement>,
     keyframe: Keyframe,
   ) => {
-    if (locked || !(e.buttons & 1)) return;
-    const t = round4(tFromClientX(e.clientX));
-    if (t === keyframe.t) return;
-    // Retime live; coalesced into one undo step per drag.
-    const cur = base();
-    const nextTrack = (cur.tracks[track] ?? []).map((k) =>
-      k.t === keyframe.t ? { ...k, t } : k,
-    );
-    commitKeyframes(
-      { ...cur, tracks: { ...cur.tracks, [track]: nextTrack } },
-      `kf-drag-${objectId}-${track}`,
-    );
-    setSelected({ track, t });
-    setPlayheadMs(t * durationMs);
+    e.stopPropagation();
+    if (!active) return;
+    const object = active;
+    const track = graphTrack;
+    setSelected({ objectId: object.id, track, t: keyframe.t });
+    setPlaying(false);
+    playRef.current = null;
+    setPlayheadMs(keyframeAbsMs(baseOf(object), keyframe.t));
+    if (activeLocked) return;
+    // Freeze the auto-range for the drag so it can't expand under the cursor.
+    const frozen = range;
+    setFrozenRange(frozen);
+    let currentT = keyframe.t;
+    let currentValue = keyframe.value;
+    const move = (ev: globalThis.PointerEvent) => {
+      const live = objectsRef.current.find((o) => o.id === object.id);
+      const svg = graphRef.current?.querySelector('svg');
+      if (!live || !svg) return;
+      const rect = svg.getBoundingClientRect();
+      const x = ((ev.clientX - rect.left) / rect.width) * graphBox.width;
+      const y = ((ev.clientY - rect.top) / rect.height) * graphBox.height;
+      const t = round4(graphTFromX(x, graphBox));
+      const value = roundTrackValue(track, graphValueFromY(y, frozen, graphBox, track));
+      if (t === currentT && value === currentValue) return;
+      const cur = baseOf(live);
+      const nextTrack = (cur.tracks[track] ?? []).map((k) =>
+        k.t === currentT ? { ...k, t, value } : k,
+      );
+      commitKeyframes(
+        live,
+        { ...cur, tracks: { ...cur.tracks, [track]: nextTrack } },
+        `kf-graph-${object.id}-${track}`,
+      );
+      currentT = t;
+      currentValue = value;
+      setSelected({ objectId: object.id, track, t });
+      setPlayheadMs(keyframeAbsMs(cur, t));
+    };
+    const up = () => {
+      setFrozenRange(null);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
@@ -314,23 +633,39 @@ export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: 
       const step = (e.shiftKey ? 100 : 10) * (e.key === 'ArrowLeft' ? -1 : 1);
       setPlaying(false);
       playRef.current = null;
-      setPlayheadMs((cur) => Math.min(durationMs, Math.max(0, cur + step)));
-    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedKeyframe && !locked) {
+      setPlayheadMs((cur) => Math.min(lengthMs, Math.max(0, cur + step)));
+    } else if (
+      (e.key === 'Delete' || e.key === 'Backspace') &&
+      selectedKeyframe &&
+      !isLocked(selectedKeyframe.object)
+    ) {
       e.preventDefault();
       deleteSelected();
     }
   };
 
   /* Ruler ticks: pick a step that yields at most ~12 labels. */
-  const tickStep = [100, 200, 250, 500, 1000, 2000, 5000, 10000].find(
-    (step) => durationMs / step <= 12,
-  ) ?? 10000;
+  const tickStep =
+    [100, 200, 250, 500, 1000, 2000, 5000, 10000].find((step) => lengthMs / step <= 12) ??
+    10000;
   const ticks: number[] = [];
-  for (let ms = 0; ms <= durationMs; ms += tickStep) ticks.push(ms);
-  if (ticks[ticks.length - 1] !== durationMs) ticks.push(durationMs);
+  for (let ms = 0; ms <= lengthMs; ms += tickStep) ticks.push(ms);
+  if (ticks[ticks.length - 1] !== lengthMs) ticks.push(lengthMs);
 
-  const playheadPct = durationMs > 0 ? (playheadMs / durationMs) * 100 : 0;
-  const converted = preset ? presetToKeyframes(preset) : null;
+  const playheadPct = lengthMs > 0 ? (playheadMs / lengthMs) * 100 : 0;
+  const converted = activePreset ? presetToKeyframes(activePreset) : null;
+  const addable = objects.filter((o) => !rows.some((r) => r.id === o.id));
+
+  const graphPlayheadT = active
+    ? (() => {
+        const cur = baseOf(active);
+        const local = playheadMs - (cur.delayMs ?? 0);
+        if (local < 0) return null;
+        const repeat = cur.repeat ?? 1;
+        if (repeat !== 'infinite' && local >= cur.durationMs * repeat) return 1;
+        return (local % cur.durationMs) / cur.durationMs;
+      })()
+    : null;
 
   return (
     <section
@@ -341,45 +676,73 @@ export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: 
     >
       <div className="timeline-head">
         <strong>🎬 Timeline</strong>
-        {object ? (
-          <span className="muted small">
-            {objectLabel(object)} · {object.type}
-            {locked ? ' · 🔒 locked (preview only)' : ''}
-          </span>
-        ) : (
-          <span className="muted small">
-            {selectedCount > 1
-              ? `${selectedCount} objects selected — the timeline edits one object at a time.`
-              : 'Select an object to keyframe it.'}
-          </span>
-        )}
+        <span className="muted small">
+          {kfRows.length} keyframed · {rows.length} rows
+          {rowsTruncated > 0 ? ` (+${rowsTruncated} more, capped)` : ''}
+        </span>
+        <select
+          className="text-input timeline-add"
+          aria-label="Add object to timeline"
+          value=""
+          disabled={addable.length === 0}
+          onChange={(e) => {
+            const object = objects.find((o) => o.id === e.target.value);
+            if (!object) return;
+            setPinnedIds((cur) => [...new Set([...cur, object.id])]);
+            setExpandedIds((cur) => [...new Set([...cur, object.id])]);
+            activate(object);
+          }}
+        >
+          <option value="">＋ Add object…</option>
+          {addable.map((o) => (
+            <option key={o.id} value={o.id}>
+              {objectLabel(o)} ({o.type})
+            </option>
+          ))}
+        </select>
         <span className="code-studio-spacer" />
-        {object && (
-          <>
-            <button
-              className="btn"
-              onClick={togglePlay}
-              disabled={!hasKf}
-              title="Play/pause (Space when the timeline is focused)"
-            >
-              {playing ? '⏸ Pause' : '▶ Play'}
-            </button>
-            <button className="btn" onClick={stop} disabled={!hasKf} title="Stop and return to 0">
-              ⏹ Stop
-            </button>
-            <span className="timeline-time" aria-label="Playhead time">
-              {(playheadMs / 1000).toFixed(2)}s / {(durationMs / 1000).toFixed(2)}s
-            </span>
-          </>
-        )}
+        <button
+          className="btn"
+          onClick={togglePlay}
+          disabled={kfRows.length === 0}
+          title="Play/pause all objects (Space when the timeline is focused)"
+        >
+          {playing ? '⏸ Pause' : '▶ Play'}
+        </button>
+        <button className="btn" onClick={stop} disabled={kfRows.length === 0} title="Stop and return to 0">
+          ⏹ Stop
+        </button>
+        <label className="timeline-loop" title="Loop the shared preview">
+          <input
+            type="checkbox"
+            checked={loop}
+            onChange={(e) => setLoop(e.target.checked)}
+          />{' '}
+          Loop
+        </label>
+        <span className="timeline-time" aria-label="Playhead time">
+          {(playheadMs / 1000).toFixed(2)}s / {(lengthMs / 1000).toFixed(2)}s
+        </span>
+        <button
+          className={`btn${graphMode ? ' is-active' : ''}`}
+          onClick={() => setGraphMode((cur) => !cur)}
+          disabled={!active}
+          title="Curve (graph) editor for the active object's selected track"
+        >
+          📈 Graph
+        </button>
         <button className="btn" onClick={onClose} title="Close timeline">
           ✕ Close
         </button>
       </div>
 
-      {object && (
-        <fieldset className="timeline-body" disabled={locked}>
+      <div className="timeline-body">
+        {active ? (
           <div className="timeline-controls">
+            <strong className="timeline-active-name" title={objectLabel(active)}>
+              {objectLabel(active)}
+              {activeLocked ? ' 🔒' : ''}
+            </strong>
             <label className="timeline-control">
               Duration ms
               <input
@@ -388,13 +751,12 @@ export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: 
                 min={100}
                 max={60000}
                 step={50}
-                value={durationMs}
-                disabled={!hasKf}
+                value={activeDuration}
+                disabled={!activeKf || activeLocked}
                 onChange={(e) => {
-                  if (!kf) return;
+                  if (!activeKf) return;
                   const next = Math.min(60000, Math.max(100, Number(e.target.value) || 1000));
-                  commitKeyframes({ ...kf, durationMs: next }, `kf-duration-${object.id}`);
-                  setPlayheadMs((cur) => Math.min(cur, next));
+                  commitKeyframes(active, { ...activeKf, durationMs: next }, `kf-duration-${active.id}`);
                 }}
               />
             </label>
@@ -406,14 +768,15 @@ export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: 
                 min={0}
                 max={60000}
                 step={50}
-                value={kf?.delayMs ?? 0}
-                disabled={!hasKf}
-                title="Wait after reveal before starting (presentation/preview; not played in the timeline)"
+                value={activeKf?.delayMs ?? 0}
+                disabled={!activeKf || activeLocked}
+                title="Wait after reveal before starting; shown as the lane's offset on the shared ruler"
                 onChange={(e) => {
-                  if (!kf) return;
+                  if (!activeKf) return;
                   commitKeyframes(
-                    { ...kf, delayMs: Math.min(60000, Math.max(0, Number(e.target.value) || 0)) },
-                    `kf-delay-${object.id}`,
+                    active,
+                    { ...activeKf, delayMs: Math.min(60000, Math.max(0, Number(e.target.value) || 0)) },
+                    `kf-delay-${active.id}`,
                   );
                 }}
               />
@@ -422,12 +785,12 @@ export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: 
               Repeat
               <select
                 className="text-input"
-                value={String(kf?.repeat ?? 1)}
-                disabled={!hasKf}
+                value={String(activeKf?.repeat ?? 1)}
+                disabled={!activeKf || activeLocked}
                 onChange={(e) => {
-                  if (!kf) return;
-                  commitKeyframes({
-                    ...kf,
+                  if (!activeKf) return;
+                  commitKeyframes(active, {
+                    ...activeKf,
                     repeat: e.target.value === 'infinite' ? 'infinite' : Number(e.target.value),
                   });
                 }}
@@ -440,169 +803,491 @@ export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: 
             </label>
             <button
               className="btn"
+              disabled={activeLocked}
               onClick={recordPose}
-              title="Add a keyframe on every track at the playhead, holding the current pose"
+              title="Add a keyframe on every track of the active object at the playhead"
             >
               ◆ Keyframe pose
             </button>
-            {preset && !hasKf && (
+            {activePreset && !activeKf && (
               <button
                 className="btn"
-                disabled={!converted}
-                onClick={() => converted && commitKeyframes(converted)}
+                disabled={!converted || activeLocked}
+                onClick={() => converted && commitKeyframes(active, converted)}
                 title={
                   converted
-                    ? `Convert the ${preset.preset} preset into editable keyframes`
+                    ? `Convert the ${activePreset.preset} preset into editable keyframes`
                     : 'Draw-on has no keyframe equivalent and stays a preset'
                 }
               >
                 Convert preset to keyframes
               </button>
             )}
-            {hasKf && (
+            {activeKf && (
               <button
                 className="btn danger"
+                disabled={activeLocked}
                 onClick={() => {
-                  commitKeyframes(null);
+                  if (
+                    !window.confirm(
+                      `Remove all keyframes from “${objectLabel(active)}”? This is one undo step.`,
+                    )
+                  ) {
+                    return;
+                  }
+                  commitKeyframes(active, null);
                   setSelected(null);
-                  stop();
                 }}
-                title="Remove all keyframes (a preset, if one also exists, becomes active again)"
+                title="Clear this object's keyframes (row stays while selected/pinned; collapse with ▾ instead to just hide lanes)"
               >
-                Remove keyframes
+                Clear keyframes
               </button>
             )}
-            {preset && hasKf && (
-              <span className="muted small">
-                Keyframes override the {preset.preset} preset.
-              </span>
+            {pinnedIds.includes(active.id) && !activeKf && (
+              <button
+                className="btn"
+                onClick={() => setPinnedIds((cur) => cur.filter((id) => id !== active.id))}
+                title="Remove this pinned row (no keyframes to clear)"
+              >
+                Unpin row
+              </button>
             )}
-            {!hasKf && !preset && (
-              <span className="muted small">
-                Click a track lane (or ＋) to add your first keyframe.
-              </span>
+            <span className="timeline-stagger" title="Choreography: offset checked objects' delays">
+              <label className="timeline-control">
+                Stagger ms
+                <input
+                  type="number"
+                  className="text-input timeline-stagger-input"
+                  min={0}
+                  max={10000}
+                  step={25}
+                  value={staggerStep}
+                  onChange={(e) => setStaggerStep(Math.max(0, Number(e.target.value) || 0))}
+                />
+              </label>
+              <button
+                className="btn"
+                disabled={checkedKfRows.length < 2}
+                onClick={applyStagger}
+                title={`Set delays of ${checkedKfRows.length} checked objects to base, +${staggerStep}ms, +${staggerStep * 2}ms… in row order`}
+              >
+                Apply stagger
+              </button>
+              <button
+                className="btn"
+                disabled={checkedKfRows.length < 2}
+                onClick={applyAlign}
+                title="Set every checked object's delay to 0"
+              >
+                Align starts
+              </button>
+            </span>
+            {activePreset && activeKf && (
+              <span className="muted small">Keyframes override the {activePreset.preset} preset.</span>
+            )}
+            {!activeKf && !activePreset && (
+              <span className="muted small">Click a track lane (or ＋) to add the first keyframe.</span>
             )}
           </div>
+        ) : (
+          <div className="timeline-controls">
+            <span className="muted small">
+              No keyframed objects on this page yet — select an object, or use ＋ Add object…
+              to start authoring.
+            </span>
+          </div>
+        )}
 
-          <div className="timeline-grid">
-            <div className="timeline-labels" aria-hidden>
-              <div className="timeline-ruler-label" />
-              {KEYFRAME_TRACKS.map((meta) => (
-                <div key={meta.name} className="timeline-track-label">
-                  <span>{meta.label}</span>
+        {graphMode && active ? (
+          <div className="timeline-graph-wrap">
+            <div className="timeline-graph-head">
+              <strong>📈 {objectLabel(active)}</strong>
+              <div className="timeline-graph-tracks" role="tablist" aria-label="Graph track">
+                {KEYFRAME_TRACKS.map((meta) => (
                   <button
-                    className="icon-btn"
-                    title={`Add ${meta.label} keyframe at the playhead`}
-                    onClick={() => addAtPlayhead(meta.name)}
+                    key={meta.name}
+                    role="tab"
+                    aria-selected={graphTrack === meta.name}
+                    className={`btn timeline-graph-track${graphTrack === meta.name ? ' is-active' : ''}`}
+                    onClick={() => setGraphTrack(meta.name)}
                   >
-                    ＋
+                    {meta.label}
+                    {(activeKf?.tracks[meta.name]?.length ?? 0) > 0
+                      ? ` · ${activeKf!.tracks[meta.name]!.length}`
+                      : ''}
                   </button>
-                </div>
-              ))}
-            </div>
-            <div className="timeline-lanes" ref={lanesRef}>
-              <div
-                className="timeline-ruler"
-                role="slider"
-                aria-label="Playhead"
-                aria-valuemin={0}
-                aria-valuemax={durationMs}
-                aria-valuenow={Math.round(playheadMs)}
-                onPointerDown={onRulerPointerDown}
-                onPointerMove={onRulerPointerMove}
-              >
-                {ticks.map((ms) => (
-                  <span
-                    key={ms}
-                    className="timeline-tick"
-                    style={{ left: `${(ms / durationMs) * 100}%` }}
-                  >
-                    {ms >= 1000 ? `${ms / 1000}s` : `${ms}`}
-                  </span>
                 ))}
               </div>
-              {KEYFRAME_TRACKS.map((meta) => (
-                <div
-                  key={meta.name}
-                  className="timeline-lane"
-                  data-track={meta.name}
-                  title={`Click to add a ${meta.label} keyframe`}
-                  onPointerDown={(e) => onLanePointerDown(e, meta.name)}
-                  onPointerUp={(e) => onLanePointerUp(e, meta.name)}
-                >
-                  {(kf?.tracks[meta.name] ?? []).map((keyframe) => (
-                    <button
-                      key={keyframe.t}
-                      className={`timeline-keyframe${
-                        selected?.track === meta.name && selected.t === keyframe.t
-                          ? ' is-selected'
-                          : ''
-                      }`}
-                      style={{ left: `${keyframe.t * 100}%` }}
-                      title={`${meta.label} ${keyframe.value}${meta.unit} at ${Math.round(keyframe.t * durationMs)}ms — drag to retime`}
-                      aria-label={`${meta.label} keyframe at ${Math.round(keyframe.t * durationMs)} milliseconds, value ${keyframe.value}`}
-                      onPointerDown={(e) => onDiamondPointerDown(e, meta.name, keyframe)}
-                      onPointerMove={(e) => onDiamondPointerMove(e, meta.name, keyframe)}
+              <span className="muted small">
+                value {range.min.toFixed(2)}…{range.max.toFixed(2)}
+                {graphMeta.unit} (clamp {graphMeta.min}…{graphMeta.max}
+                {graphMeta.unit}) · local time 0…{activeDuration}ms · click curve to add ·
+                drag points in time + value
+              </span>
+            </div>
+            <div className="timeline-graph" ref={graphRef}>
+              <svg
+                width="100%"
+                height={GRAPH_HEIGHT}
+                viewBox={`0 0 ${graphBox.width} ${graphBox.height}`}
+                role="img"
+                aria-label={`${graphMeta.label} curve for ${objectLabel(active)}`}
+              >
+                <rect
+                  x={0}
+                  y={0}
+                  width={graphBox.width}
+                  height={graphBox.height}
+                  className="timeline-graph-bg"
+                  onPointerDown={onGraphBackgroundPointerDown}
+                />
+                {/* horizontal grid: min / default / max */}
+                {[range.min, graphMeta.defaultValue, range.max].map((v, i) => (
+                  <g key={i}>
+                    <line
+                      x1={GRAPH_PAD.left}
+                      x2={graphBox.width - GRAPH_PAD.right}
+                      y1={graphY(v, range, graphBox)}
+                      y2={graphY(v, range, graphBox)}
+                      className={v === graphMeta.defaultValue ? 'timeline-graph-zero' : 'timeline-graph-grid'}
+                    />
+                    <text
+                      x={GRAPH_PAD.left - 6}
+                      y={graphY(v, range, graphBox) + 3}
+                      textAnchor="end"
+                      className="timeline-graph-label"
                     >
-                      ◆
-                    </button>
-                  ))}
-                </div>
-              ))}
-              <div
-                className="timeline-playhead"
-                style={{ left: `calc(10px + ${playheadPct / 100} * (100% - 20px))` }}
-                aria-hidden
-              />
+                      {Math.abs(v) >= 100 ? Math.round(v) : v.toFixed(2)}
+                    </text>
+                  </g>
+                ))}
+                {/* vertical grid + time labels */}
+                {[0, 0.25, 0.5, 0.75, 1].map((t) => (
+                  <g key={t}>
+                    <line
+                      x1={graphX(t, graphBox)}
+                      x2={graphX(t, graphBox)}
+                      y1={GRAPH_PAD.top}
+                      y2={graphBox.height - GRAPH_PAD.bottom}
+                      className="timeline-graph-grid"
+                    />
+                    <text
+                      x={graphX(t, graphBox)}
+                      y={graphBox.height - 6}
+                      textAnchor="middle"
+                      className="timeline-graph-label"
+                    >
+                      {Math.round(t * activeDuration)}ms
+                    </text>
+                  </g>
+                ))}
+                <polyline
+                  points={curvePolyline(graphTrack, graphTrackKeyframes, range, graphBox)}
+                  className="timeline-graph-curve"
+                  fill="none"
+                />
+                {graphPlayheadT !== null && (
+                  <line
+                    x1={graphX(graphPlayheadT, graphBox)}
+                    x2={graphX(graphPlayheadT, graphBox)}
+                    y1={GRAPH_PAD.top}
+                    y2={graphBox.height - GRAPH_PAD.bottom}
+                    className="timeline-graph-playhead"
+                  />
+                )}
+                {(graphTrackKeyframes ?? []).map((keyframe) => (
+                  <circle
+                    key={keyframe.t}
+                    cx={graphX(keyframe.t, graphBox)}
+                    cy={graphY(keyframe.value, range, graphBox)}
+                    r={6}
+                    className={`timeline-graph-point${
+                      selected?.objectId === active.id &&
+                      selected.track === graphTrack &&
+                      selected.t === keyframe.t
+                        ? ' is-selected'
+                        : ''
+                    }`}
+                    onPointerDown={(e) => onGraphPointPointerDown(e, keyframe)}
+                  >
+                    <title>
+                      {graphMeta.label} {keyframe.value}
+                      {graphMeta.unit} at {Math.round(keyframe.t * activeDuration)}ms — drag in
+                      time + value
+                    </title>
+                  </circle>
+                ))}
+              </svg>
             </div>
           </div>
+        ) : (
+          rows.length > 0 && (
+            <div className="timeline-scroll">
+              <div className="timeline-grid">
+                <div className="timeline-labels">
+                  <div className="timeline-ruler-label muted small">object / track</div>
+                  {rows.map((object) => {
+                    const kf = object.properties.keyframes;
+                    const expanded = isExpanded(object);
+                    return (
+                      <div key={object.id}>
+                        <div
+                          ref={(el) => {
+                            if (el) rowRefs.current.set(object.id, el);
+                            else rowRefs.current.delete(object.id);
+                          }}
+                          className={`timeline-object-label${
+                            object.id === active?.id ? ' is-active' : ''
+                          }${selectedIds.includes(object.id) ? ' is-selected' : ''}`}
+                        >
+                          <button
+                            className="icon-btn"
+                            aria-label={expanded ? 'Collapse tracks' : 'Expand tracks'}
+                            title={expanded ? 'Collapse track lanes' : 'Expand track lanes'}
+                            onClick={() => toggleExpanded(object)}
+                          >
+                            {expanded ? '▾' : '▸'}
+                          </button>
+                          <input
+                            type="checkbox"
+                            checked={isChecked(object)}
+                            disabled={keyframeCount(kf) === 0}
+                            title="Include in stagger / align"
+                            aria-label={`Include ${objectLabel(object)} in stagger`}
+                            onChange={() => toggleChecked(object)}
+                          />
+                          <button
+                            className="timeline-object-name"
+                            title={`${objectLabel(object)} (${object.type}) — click to select on canvas, Shift+click to add`}
+                            onClick={(e) => activate(object, e.shiftKey)}
+                          >
+                            {objectLabel(object)}
+                          </button>
+                          <span className="muted small">
+                            {keyframeCount(kf) > 0
+                              ? `◆${keyframeCount(kf)}`
+                              : object.properties.animation
+                                ? object.properties.animation.preset
+                                : '—'}
+                            {isLocked(object) ? ' 🔒' : ''}
+                          </span>
+                        </div>
+                        {expanded &&
+                          KEYFRAME_TRACKS.map((meta) => (
+                            <div key={meta.name} className="timeline-track-label">
+                              <button
+                                className="timeline-track-name"
+                                title={`Graph the ${meta.label} track`}
+                                onClick={() => {
+                                  activate(object);
+                                  setGraphTrack(meta.name);
+                                  setGraphMode(true);
+                                }}
+                              >
+                                {meta.label}
+                              </button>
+                              <button
+                                className="icon-btn"
+                                title={`Add ${meta.label} keyframe at the playhead`}
+                                disabled={isLocked(object)}
+                                onClick={() => {
+                                  activate(object);
+                                  addAtPlayhead(object, meta.name);
+                                }}
+                              >
+                                ＋
+                              </button>
+                            </div>
+                          ))}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="timeline-lanes" ref={lanesRef}>
+                  <div
+                    className="timeline-ruler"
+                    role="slider"
+                    aria-label="Playhead"
+                    aria-valuemin={0}
+                    aria-valuemax={lengthMs}
+                    aria-valuenow={Math.round(playheadMs)}
+                    onPointerDown={onRulerPointerDown}
+                    onPointerMove={onRulerPointerMove}
+                  >
+                    {ticks.map((ms) => (
+                      <span
+                        key={ms}
+                        className="timeline-tick"
+                        style={{ left: `${(ms / lengthMs) * 100}%` }}
+                      >
+                        {ms >= 1000 ? `${ms / 1000}s` : `${ms}`}
+                      </span>
+                    ))}
+                  </div>
+                  {rows.map((object) => {
+                    const kf = object.properties.keyframes;
+                    const expanded = isExpanded(object);
+                    const start = kf ? keyframesStartMs(kf) : 0;
+                    const end = kf ? keyframesEndMs(kf) : 0;
+                    return (
+                      <div key={object.id}>
+                        <div
+                          className={`timeline-object-lane${
+                            object.id === active?.id ? ' is-active' : ''
+                          }`}
+                          title={
+                            kf
+                              ? `${objectLabel(object)}: ${start}ms delay + ${kf.durationMs}ms${
+                                  kf.repeat === 'infinite'
+                                    ? ' looping'
+                                    : (kf.repeat ?? 1) > 1
+                                      ? ` × ${kf.repeat}`
+                                      : ''
+                                } — click to scrub`
+                              : `${objectLabel(object)}: no keyframes yet — expand and click a lane`
+                          }
+                          onPointerDown={(e) => {
+                            activate(object, e.shiftKey);
+                            scrubTo(e.clientX);
+                          }}
+                        >
+                          {kf && (
+                            <div
+                              className="timeline-span"
+                              style={{
+                                left: `${(start / lengthMs) * 100}%`,
+                                width: `${Math.max(0.5, ((end - start) / lengthMs) * 100)}%`,
+                              }}
+                            >
+                              {KEYFRAME_TRACKS.flatMap((meta) =>
+                                (kf.tracks[meta.name] ?? []).map((keyframe) => (
+                                  <span
+                                    key={`${meta.name}-${keyframe.t}`}
+                                    className="timeline-span-dot"
+                                    style={{
+                                      left: `${
+                                        ((keyframeAbsMs(kf, keyframe.t) - start) /
+                                          Math.max(1, end - start)) *
+                                        100
+                                      }%`,
+                                    }}
+                                  />
+                                )),
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        {expanded &&
+                          KEYFRAME_TRACKS.map((meta) => (
+                            <div
+                              key={meta.name}
+                              className="timeline-lane"
+                              data-object-id={object.id}
+                              data-track={meta.name}
+                              title={`Click to add a ${meta.label} keyframe for ${objectLabel(object)}`}
+                              onPointerDown={(e) => onLanePointerDown(e, object, meta.name)}
+                              onPointerUp={(e) => onLanePointerUp(e, object, meta.name)}
+                            >
+                              {kf && (
+                                <div
+                                  className="timeline-lane-span"
+                                  style={{
+                                    left: `${(start / lengthMs) * 100}%`,
+                                    width: `${Math.max(0.5, ((end - start) / lengthMs) * 100)}%`,
+                                  }}
+                                />
+                              )}
+                              {(kf?.tracks[meta.name] ?? []).map((keyframe) => (
+                                <button
+                                  key={keyframe.t}
+                                  className={`timeline-keyframe${
+                                    selected?.objectId === object.id &&
+                                    selected.track === meta.name &&
+                                    selected.t === keyframe.t
+                                      ? ' is-selected'
+                                      : ''
+                                  }`}
+                                  style={{
+                                    left: `${(keyframeAbsMs(kf!, keyframe.t) / lengthMs) * 100}%`,
+                                  }}
+                                  title={`${objectLabel(object)} · ${meta.label} ${keyframe.value}${meta.unit} at ${Math.round(keyframe.t * kf!.durationMs)}ms local (${Math.round(keyframeAbsMs(kf!, keyframe.t))}ms on ruler) — drag to retime`}
+                                  aria-label={`${objectLabel(object)} ${meta.label} keyframe at ${Math.round(keyframe.t * kf!.durationMs)} milliseconds, value ${keyframe.value}`}
+                                  onPointerDown={(e) =>
+                                    onDiamondPointerDown(e, object, meta.name, keyframe)
+                                  }
+                                >
+                                  ◆
+                                </button>
+                              ))}
+                            </div>
+                          ))}
+                      </div>
+                    );
+                  })}
+                  <div
+                    className="timeline-playhead"
+                    style={{ left: `calc(10px + ${playheadPct / 100} * (100% - 20px))` }}
+                    aria-hidden
+                  />
+                </div>
+              </div>
+            </div>
+          )
+        )}
 
-          <div className="timeline-keyframe-editor">
-            {selectedKeyframe ? (
-              <>
-                <strong>
-                  ◆ {KEYFRAME_TRACKS.find((m) => m.name === selectedKeyframe.track)?.label}
-                </strong>
-                <label className="timeline-control">
-                  Time ms
-                  <input
-                    type="number"
-                    className="text-input"
-                    min={0}
-                    max={durationMs}
-                    step={10}
-                    value={Math.round(selectedKeyframe.keyframe.t * durationMs)}
-                    onChange={(e) =>
-                      patchSelected(
-                        { t: clamp01((Number(e.target.value) || 0) / durationMs) },
-                        `kf-time-${object.id}`,
-                      )
-                    }
-                  />
-                </label>
-                <label className="timeline-control">
-                  Value
-                  <input
-                    type="number"
-                    className="text-input"
-                    step={KEYFRAME_TRACKS.find((m) => m.name === selectedKeyframe.track)?.step}
-                    value={selectedKeyframe.keyframe.value}
-                    onChange={(e) =>
-                      patchSelected(
-                        { value: Number(e.target.value) || 0 },
-                        `kf-value-${object.id}`,
-                      )
-                    }
-                  />
-                </label>
-                <label className="timeline-control">
-                  Easing to next
+        <div className="timeline-keyframe-editor">
+          {selectedKeyframe ? (
+            <>
+              <strong>
+                ◆ {objectLabel(selectedKeyframe.object)} ·{' '}
+                {trackMeta(selectedKeyframe.track).label}
+              </strong>
+              <label className="timeline-control">
+                Time ms (local)
+                <input
+                  type="number"
+                  className="text-input"
+                  min={0}
+                  max={selectedKeyframe.kf.durationMs}
+                  step={10}
+                  value={Math.round(selectedKeyframe.keyframe.t * selectedKeyframe.kf.durationMs)}
+                  disabled={isLocked(selectedKeyframe.object)}
+                  onChange={(e) =>
+                    patchSelected(
+                      {
+                        t: clamp01(
+                          (Number(e.target.value) || 0) / selectedKeyframe.kf.durationMs,
+                        ),
+                      },
+                      `kf-time-${selectedKeyframe.object.id}`,
+                    )
+                  }
+                />
+              </label>
+              <label className="timeline-control">
+                Value
+                <input
+                  type="number"
+                  className="text-input"
+                  step={trackMeta(selectedKeyframe.track).step}
+                  value={selectedKeyframe.keyframe.value}
+                  disabled={isLocked(selectedKeyframe.object)}
+                  onChange={(e) =>
+                    patchSelected(
+                      { value: Number(e.target.value) || 0 },
+                      `kf-value-${selectedKeyframe.object.id}`,
+                    )
+                  }
+                />
+              </label>
+              <label className="timeline-control">
+                Easing to next
+                <span className="timeline-easing-row">
                   <select
                     className="text-input"
                     value={selectedKeyframe.keyframe.easing ?? 'linear'}
-                    onChange={(e) =>
-                      patchSelected({ easing: e.target.value as EasingName })
-                    }
+                    disabled={isLocked(selectedKeyframe.object)}
+                    onChange={(e) => patchSelected({ easing: e.target.value as EasingName })}
                   >
                     {EASING_NAMES.map((name) => (
                       <option key={name} value={name}>
@@ -610,21 +1295,38 @@ export function Timeline({ object, selectedCount, onChange, onScrub, onClose }: 
                       </option>
                     ))}
                   </select>
-                </label>
-                <button className="btn danger" onClick={deleteSelected} title="Delete keyframe (Del)">
-                  Delete keyframe
-                </button>
-              </>
-            ) : (
-              <span className="muted small">
-                Click a lane to add a keyframe · drag ◆ to retime · scrub the ruler ·
-                Space plays · ←/→ nudge the playhead. X/Y are offsets from the resting
-                position; rotation adds to the static rotation.
-              </span>
-            )}
-          </div>
-        </fieldset>
-      )}
+                  <svg
+                    width={36}
+                    height={22}
+                    className="timeline-easing-preview"
+                    aria-hidden
+                  >
+                    <polyline
+                      points={easingPolyline(selectedKeyframe.keyframe.easing ?? 'linear')}
+                      fill="none"
+                    />
+                  </svg>
+                </span>
+              </label>
+              <button
+                className="btn danger"
+                disabled={isLocked(selectedKeyframe.object)}
+                onClick={deleteSelected}
+                title="Delete keyframe (Del)"
+              >
+                Delete keyframe
+              </button>
+            </>
+          ) : (
+            <span className="muted small">
+              Shared playhead previews every object (delay = lane offset) · click a lane to
+              add · drag ◆ to retime · 📈 Graph edits values as curves · check rows, then
+              stagger/align · Space plays · ←/→ nudge. X/Y are offsets from the resting
+              position; rotation adds to the static rotation.
+            </span>
+          )}
+        </div>
+      </div>
     </section>
   );
 }

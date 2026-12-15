@@ -81,7 +81,7 @@ import {
   motionOverrideTotalMs,
   objectMotionTotalMs,
   revealedAtStep,
-  sampleKeyframesPose,
+  sampleKeyframes,
   sampleMotionOverride,
   sampleObjectMotion,
   sampleToStyle,
@@ -182,17 +182,30 @@ export default function App() {
   } | null>(null);
   /* ---------- Keyframe timeline ---------- */
   const [timelineOpen, setTimelineOpen] = useState(false);
-  /** Live scrub pose from the timeline (progress 0..1); never mutates. */
+  /**
+   * Live multi-object scrub pose from the timeline: every timeline object
+   * sampled at one shared absolute playhead (ms from reveal, so each
+   * object's delay/repeat applies). Never mutates the model.
+   */
   const [timelineScrub, setTimelineScrub] = useState<{
-    objectId: string;
-    progress: number;
+    ids: string[];
+    elapsedMs: number;
   } | null>(null);
   const handleTimelineScrub = useCallback(
-    (objectId: string | null, progress: number | null) => {
+    (ids: string[] | null, elapsedMs: number | null) => {
       setTimelineScrub((cur) => {
-        if (objectId === null || progress === null) return cur === null ? cur : null;
-        if (cur?.objectId === objectId && cur.progress === progress) return cur;
-        return { objectId, progress };
+        if (ids === null || elapsedMs === null || ids.length === 0) {
+          return cur === null ? cur : null;
+        }
+        if (
+          cur &&
+          cur.elapsedMs === elapsedMs &&
+          cur.ids.length === ids.length &&
+          cur.ids.every((id, i) => id === ids[i])
+        ) {
+          return cur;
+        }
+        return { ids, elapsedMs };
       });
     },
     [],
@@ -268,7 +281,7 @@ export default function App() {
     const keep = new Set<string>([...selectedIds, ...highlightIds, ...draggingIds]);
     if (connectFrom) keep.add(connectFrom);
     if (playback) for (const id of playback.ids) keep.add(id);
-    if (timelineScrub) keep.add(timelineScrub.objectId);
+    if (timelineScrub) for (const id of timelineScrub.ids) keep.add(id);
     return culledObjectIds(page.objects, view, canvasSize, { keepIds: keep });
   }, [page.objects, view, canvasSize, selectedIds, highlightIds, draggingIds, connectFrom, playback, timelineScrub]);
 
@@ -363,6 +376,19 @@ export default function App() {
     (obj: StudioObject, coalesceKey?: string) => {
       updatePage(
         { ...page, objects: page.objects.map((o) => (o.id === obj.id ? obj : o)) },
+        coalesceKey,
+      );
+    },
+    [page, updatePage],
+  );
+
+  /** Commit several object edits as one undo step (timeline stagger/align). */
+  const updateObjectsMany = useCallback(
+    (objs: StudioObject[], coalesceKey?: string) => {
+      if (objs.length === 0) return;
+      const byId = new Map(objs.map((o) => [o.id, o]));
+      updatePage(
+        { ...page, objects: page.objects.map((o) => byId.get(o.id) ?? o) },
         coalesceKey,
       );
     },
@@ -2690,9 +2716,11 @@ export default function App() {
               .map((obj) => {
               const override = playback?.overrides?.[obj.id];
               const scrubbing =
-                timelineScrub?.objectId === obj.id && obj.properties.keyframes;
+                timelineScrub !== null &&
+                timelineScrub.ids.includes(obj.id) &&
+                obj.properties.keyframes;
               const sample = scrubbing
-                ? sampleKeyframesPose(obj.properties.keyframes!, timelineScrub.progress)
+                ? sampleKeyframes(obj.properties.keyframes!, timelineScrub.elapsedMs)
                 : playback && playback.ids.includes(obj.id)
                   ? override
                     ? sampleMotionOverride(override, nowMs - playback.startedAt, obj.type)
@@ -2770,9 +2798,13 @@ export default function App() {
 
         {timelineOpen && (
           <Timeline
-            object={selectedObjects.length === 1 ? selectedObjects[0] : null}
-            selectedCount={selectedObjects.length}
+            pageId={page.id}
+            objects={page.objects}
+            selectedIds={selectedIds}
+            isLocked={isLocked}
+            onSelect={selectIds}
             onChange={updateObject}
+            onChangeMany={updateObjectsMany}
             onScrub={handleTimelineScrub}
             onClose={() => setTimelineOpen(false)}
           />

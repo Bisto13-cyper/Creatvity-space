@@ -123,14 +123,30 @@ Page 1 also has animations and a 4-step story — hit **▶ Present**.
   without steps present as one implicit step). Exiting restores the editor
   camera and selection exactly as they were. Hidden (👁) objects stay
   hidden while presenting.
-- **Keyframe timeline:** toolbar **🎬 Timeline** (or inspector 🎬 Animation
-  → Open timeline) opens a bottom drawer for the selected object: tracks for
-  **Opacity, X/Y offset, Scale, Rotation**, a ruler with a scrubbable
-  playhead, play/pause/stop, and duration/delay/repeat controls. Click a
-  lane to add a keyframe, drag ◆ diamonds to retime, select one to edit its
-  time/value/easing-to-next, **◆ Keyframe pose** stamps every track at the
-  playhead, Space plays, ←/→ nudge. Scrubbing previews the pose live on the
-  canvas without mutating the model. Model:
+- **Keyframe timeline (multi-object + curve editor):** toolbar **🎬 Timeline**
+  (or inspector 🎬 Animation → Open timeline) opens a bottom drawer listing
+  **every keyframed object on the page** (plus the canvas selection and
+  anything pinned via **＋ Add object…**), grouped per object with
+  collapsible track lanes (**Opacity, X/Y offset, Scale, Rotation**; rows
+  auto-collapse beyond 8, capped at 60). One **shared absolute playhead**
+  (ms from reveal) scrubs/plays **all poses at once**, honoring each
+  object's delay/repeat — lane spans are offset by delay, so choreography
+  is visible; timeline length is the latest object end (infinite repeats
+  count one iteration) and preview has a **Loop** toggle. Clicking a row
+  selects it on canvas (Shift+click adds); canvas selection highlights and
+  scrolls to its row. The active row gets duration/delay/repeat controls,
+  **◆ Keyframe pose**, preset conversion, and **Clear keyframes** (confirm;
+  collapsing with ▾ just hides lanes). Check rows and use **Apply stagger**
+  (+N ms delay each, in row order, keeping the first object's base delay)
+  or **Align starts** (all delays → 0) — one undo step. Click a lane to
+  add a keyframe, drag ◆ diamonds to retime, select one to edit its
+  time/value/easing-to-next (with a mini easing-curve preview), Space
+  plays, ←/→ nudge. **📈 Graph** switches to a curve editor for the active
+  object's selected track: the true eased curve (hold segments included)
+  plotted value-vs-local-time with axis labels, click the curve to add a
+  keyframe, drag points in **both time and value** (clamped per track).
+  Scrubbing previews poses live on the canvas without mutating the model,
+  and timeline objects stay mounted under viewport culling while scrubbing. Model:
   `properties.keyframes = {durationMs, delayMs?, repeat?, tracks:
   {opacity|x|y|scale|rotation: [{t, value, easing?}]}}` where `t` is
   normalized 0..1 (resizing duration stretches the timeline), x/y are
@@ -142,7 +158,8 @@ Page 1 also has animations and a 4-step story — hit **▶ Present**.
   Keyframes **override** the preset when both exist (the UI keeps them
   mutually exclusive); **Convert to keyframes** turns any preset except
   draw-on into editable keyframes. The sample 📦 Packets hops on a
-  keyframed loop — select it and scrub. Caps: 64 keyframes/track, 160
+  keyframed loop — open the timeline, convert 🧭 Your Browser, stagger
+  the two, then scrub them together or graph Packets' Y curve. Caps: 64 keyframes/track, 160
   total; import/script/agent writes are validated and clamped.
 - **Event-triggered animations:** inspector **⚡ Triggers** section — add up
   to 8 triggers per object: an **event** (`click`, `hover`, `step-enter`,
