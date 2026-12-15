@@ -2,9 +2,11 @@
 """MCP server for Visual Explanation Studio (Phase 8 — Agent Integration).
 
 Lets an AI agent (Claude Desktop, Muse, any MCP client) work with the
-studio library over the Model Context Protocol, stdio transport:
+studio library over the Model Context Protocol, over stdio (default) or
+streamable HTTP:
 
-    python backend/mcp_server.py            # speaks MCP on stdin/stdout
+    python backend/mcp_server.py            # stdio: MCP on stdin/stdout
+    VES_MCP_TOKEN=... python backend/mcp_server.py --transport http
     VES_DB_PATH=/path/to/studio.db python backend/mcp_server.py
 
 It shares the exact SQLite library and domain logic with the FastAPI
@@ -14,9 +16,17 @@ in the UI while an agent edits it, the app shows its usual conflict banner
 rather than silently overwriting either side.
 
 Safety model:
-- **Local only.** Stdio transport, no network listener. Whoever can launch
-  this process has full library access — the same trust boundary as the
-  local backend today. Authentication is future hosted/multi-user work.
+- **Stdio is trusted-local.** Whoever can launch this process has the
+  library file anyway, so no token is checked; ``--scope read`` (or
+  ``VES_MCP_SCOPE``) can still narrow one agent to read-only.
+- **HTTP requires bearer tokens** with hierarchical scopes
+  (``read`` < ``write`` < ``admin``; deletes/restore need ``admin`` and
+  still confirm). It refuses to start unauthenticated unless explicitly
+  serving loopback only (``--allow-unauthenticated-localhost``). Tokens
+  come from ``VES_MCP_TOKENS`` / ``VES_MCP_TOKEN`` (see ``app.mcp_auth``),
+  are compared constant-time, and are never logged. Per-token rate
+  limiting and restrictive CORS are built in; terminate TLS at a reverse
+  proxy rather than exposing this port raw.
 - **Destructive tools are confirm-gated.** delete_project / delete_page /
   delete_object / delete_connection / restore_backup do nothing unless
   called with ``confirm=true``; without it they explain what would happen.
@@ -35,6 +45,7 @@ SDK). See README.md / AGENT.md for client configuration examples.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import sys
@@ -56,6 +67,7 @@ except ImportError:  # mcp SDK 1.x (FastMCP was renamed to MCPServer in 2.0)
 
 from mcp.types import ToolAnnotations  # noqa: E402
 
+from app import mcp_auth  # noqa: E402
 from app import objects as domain  # noqa: E402
 from app import store  # noqa: E402
 from app.store import StudioError  # noqa: E402
@@ -95,15 +107,28 @@ Inside, the async `studio` API offers objects.create/update/remove/list,
 pages.list/rename, animate, log. Keep scripts small; never assume DOM or
 network access.
 
+## Story steps & groups
+A page's **steps** are its presentation beats: each step reveals a set of
+objects (objects in no step show from the start). Build the story with
+`create_step` / `update_step` / `reorder_steps`, or pass `steps` to
+`create_diagram` to ship objects + connections + story in one call.
+**Groups** bundle objects that select/move/layer as one unit (no nesting:
+grouping already-grouped objects merges their groups). Use
+`create_group` / `update_group` / `ungroup`, or `groups` in
+`create_diagram`.
+
 ## Workflow
 1. `list_projects` / `search_library` to find relevant work.
 2. `get_project` for structure, `list_objects` for content and layout.
-3. Build with `create_diagram` (objects + connections, temp ids) or
-   `create_objects` — both validate everything before applying anything.
-4. Verify with `get_project` / `list_objects` and report what changed.
+3. Build with `create_diagram` (objects + connections + steps + groups,
+   temp ids) or `create_objects` — all validate before applying anything.
+4. Verify with `get_project` / `list_objects` / `list_steps` and report
+   what changed.
 Destructive tools need `confirm=true` — ask the user first. Respect locked
 objects. If the project is open in the app, the user may see a conflict
-banner; coordinate large edits with them.
+banner; coordinate large edits with them. Your token may carry a scope
+(read/write/admin): if a tool refuses for scope reasons, tell the user
+which scope it needs instead of retrying.
 """
 
 server = MCPServer(
@@ -117,7 +142,8 @@ server = MCPServer(
     instructions=(
         "You are connected to the user's Visual Explanation Studio library. "
         "Call get_studio_guide first if you have not seen the object model. "
-        "Prefer create_diagram for building connected diagrams in one call. "
+        "Prefer create_diagram for building connected diagrams (with story "
+        "steps and groups) in one call. "
         "Destructive tools require confirm=true; ask the user before using it."
     ),
 )
@@ -129,6 +155,8 @@ DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorl
 ProjectId = Annotated[str, Field(description="Project id, e.g. 'project-1a2b3c4d' (see list_projects).")]
 PageId = Annotated[str, Field(description="Page id within the project (see list_pages).")]
 ObjectId = Annotated[str, Field(description="Object id within the project (see list_objects).")]
+StepId = Annotated[str, Field(description="Story step id on the page (see list_steps).")]
+GroupId = Annotated[str, Field(description="Group id on the page (see list_groups).")]
 Confirm = Annotated[
     bool,
     Field(
@@ -201,6 +229,24 @@ def _object_spec(params: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in params.items() if v is not None}
 
 
+def _require_scope(required: str, tool: str) -> None:
+    """Enforce the caller's scope (read < write < admin).
+
+    No principal means trusted local stdio with no session scope: full
+    access. Otherwise the denial names the required scope so the agent
+    can tell the user exactly what to grant.
+    """
+    principal = mcp_auth.current_principal()
+    if principal is None or principal.has_scope(required):
+        return
+    raise ToolError(
+        f'Forbidden: "{tool}" requires the "{required}" scope, but this '
+        f'connection ("{principal.name}") has: {principal.scope_label}. '
+        "Ask the user to grant a token/session with the "
+        f'"{required}" scope; do not retry with the same credentials.'
+    )
+
+
 # --- guide ------------------------------------------------------------------
 
 
@@ -211,6 +257,7 @@ def get_studio_guide() -> dict[str, Any]:
     Call this first in a session if you have not seen the guide. The same
     text is available as the studio://guide resource.
     """
+    _require_scope("read", "get_studio_guide")
     return {"guide": GUIDE}
 
 
@@ -220,6 +267,7 @@ def get_studio_guide() -> dict[str, Any]:
 @server.tool(annotations=READ_ONLY)
 def list_projects() -> dict[str, Any]:
     """List every project in the library (newest first) with page/object counts."""
+    _require_scope("read", "list_projects")
     with store.connect() as conn:
         projects = store.list_project_summaries(conn)
     return {"projects": projects, "count": len(projects)}
@@ -234,6 +282,7 @@ def get_project(
     ] = False,
 ) -> dict[str, Any]:
     """Inspect one project: summary + page tree, or the full document with full=true."""
+    _require_scope("read", "get_project")
     return _read(project_id, lambda p: p if full else domain.project_summary(p))
 
 
@@ -246,6 +295,7 @@ def create_project(
     ] = "blank",
 ) -> dict[str, Any]:
     """Create a new project in the library and return its summary (including ids)."""
+    _require_scope("write", "create_project")
 
     def work() -> dict[str, Any]:
         project = domain.new_project(name, template)
@@ -262,6 +312,7 @@ def rename_project(
     name: Annotated[str, Field(description="New project name.")],
 ) -> dict[str, Any]:
     """Rename a project."""
+    _require_scope("write", "rename_project")
 
     def work(project: dict[str, Any]) -> dict[str, Any]:
         project["name"] = domain.validate_name(name, "project name")
@@ -273,6 +324,7 @@ def rename_project(
 @server.tool(annotations=DESTRUCTIVE)
 def delete_project(project_id: ProjectId, confirm: Confirm = False) -> dict[str, Any]:
     """Delete a whole project from the library. Requires confirm=true."""
+    _require_scope("admin", "delete_project")
     summary = _read(project_id, domain.project_summary)
     if not confirm:
         return _confirm_needed(
@@ -297,6 +349,7 @@ def delete_project(project_id: ProjectId, confirm: Confirm = False) -> dict[str,
 @server.tool(annotations=READ_ONLY)
 def list_pages(project_id: ProjectId) -> dict[str, Any]:
     """List a project's pages in depth-first (reading) order with breadcrumb paths."""
+    _require_scope("read", "list_pages")
     return _read(project_id, lambda p: {"pages": domain.page_summaries(p)})
 
 
@@ -315,6 +368,7 @@ def create_page(
     page (create_object type='container' with linked_page_id set to the new
     page id).
     """
+    _require_scope("write", "create_page")
 
     def work(project: dict[str, Any]) -> dict[str, Any]:
         page = domain.create_page(project, name, parent_page_id)
@@ -330,6 +384,7 @@ def rename_page(
     name: Annotated[str, Field(description="New page name.")],
 ) -> dict[str, Any]:
     """Rename a page."""
+    _require_scope("write", "rename_page")
 
     def work(project: dict[str, Any]) -> dict[str, Any]:
         page = domain.find_page(project, page_id)
@@ -347,6 +402,7 @@ def delete_page(project_id: ProjectId, page_id: PageId, confirm: Confirm = False
     and portals pointing at the page are unlinked. The project's only page
     cannot be deleted.
     """
+    _require_scope("admin", "delete_page")
 
     def describe(project: dict[str, Any]) -> dict[str, Any]:
         page = domain.find_page(project, page_id)
@@ -398,6 +454,7 @@ def list_objects(
     Each object carries pageId/pagePath context. Use get_object for one
     object's full stored form.
     """
+    _require_scope("read", "list_objects")
 
     def work(project: dict[str, Any]) -> dict[str, Any]:
         pages = domain.pages_of(project)
@@ -417,6 +474,7 @@ def list_objects(
 @server.tool(annotations=READ_ONLY)
 def get_object(project_id: ProjectId, object_id: ObjectId) -> dict[str, Any]:
     """One object exactly as stored (including any script source), with page context."""
+    _require_scope("read", "get_object")
 
     def work(project: dict[str, Any]) -> dict[str, Any]:
         page, obj = domain.find_object(project, object_id)
@@ -460,6 +518,7 @@ def create_object(
     code_trigger: str | None = None,
     linked_page_id: str | None = None,
 ) -> dict[str, Any]:
+    _require_scope("write", "create_object")
     spec = _object_spec(
         {
             "type": type, "text": text, "x": x, "y": y, "width": width,
@@ -516,6 +575,7 @@ def update_object(
     clear_code: bool = False,
     clear_linked_page: bool = False,
 ) -> dict[str, Any]:
+    _require_scope("write", "update_object")
     spec = _object_spec(
         {
             "text": text, "x": x, "y": y, "width": width, "height": height,
@@ -558,6 +618,7 @@ def delete_object(
 
     Requires confirm=true. Locked objects cannot be deleted.
     """
+    _require_scope("admin", "delete_object")
 
     def describe(project: dict[str, Any]) -> dict[str, Any]:
         page, obj = domain.find_object(project, object_id)
@@ -601,6 +662,7 @@ def create_objects(
     ],
 ) -> dict[str, Any]:
     """Create many objects on a page atomically (all-or-nothing)."""
+    _require_scope("write", "create_objects")
 
     def work(project: dict[str, Any]) -> dict[str, Any]:
         page = domain.find_page(project, page_id)
@@ -637,25 +699,64 @@ def create_diagram(
             )
         ),
     ] = None,
+    steps: Annotated[
+        list[dict[str, Any]] | None,
+        Field(
+            description=(
+                "Optional story steps appended in order: array of {title, "
+                "object_temp_ids?, object_ids?, note?}. Members reference "
+                "this call's temp ids and/or existing page objects. Max 50."
+            )
+        ),
+    ] = None,
+    groups: Annotated[
+        list[dict[str, Any]] | None,
+        Field(
+            description=(
+                "Optional groups: array of {name, object_temp_ids?, "
+                "object_ids?, visible?, locked?} with at least 2 members "
+                "each; groups in one call must not overlap. Max 50."
+            )
+        ),
+    ] = None,
 ) -> dict[str, Any]:
     """Build a connected diagram in one atomic call — the main building tool.
 
     Example: objects=[{temp_id:'a',type:'shape',text:'Browser',x:60,y:170},
     {temp_id:'b',type:'shape',text:'Server',x:420,y:170}],
-    connections=[{from_temp_id:'a',to_temp_id:'b',label:'request'}].
+    connections=[{from_temp_id:'a',to_temp_id:'b',label:'request'}],
+    steps=[{title:'The request',object_temp_ids:['a','b']}].
+    With steps/groups included this ships a full presentation at once.
     Everything is validated first; on any error nothing is created and the
-    message lists every problem. Returns created objects/connections and
-    the tempIdMap (your temp ids -> real ids).
+    message lists every problem. Returns created objects/connections/
+    steps/groups and the tempIdMap (your temp ids -> real ids).
     """
+    _require_scope("write", "create_diagram")
 
     def work(project: dict[str, Any]) -> dict[str, Any]:
         page = domain.find_page(project, page_id)
-        result = domain.add_diagram(project, page, objects, connections)
+        result = domain.add_diagram(
+            project, page, objects, connections,
+            raw_steps=steps, raw_groups=groups,
+        )
+        step_offset = len(domain.steps_of(page)) - len(result["steps"])
         return {
             "createdObjects": [
                 domain.object_view(project, page, o) for o in result["objects"]
             ],
             "createdConnections": result["connections"],
+            "createdSteps": [
+                domain.step_view(step, step_offset + i)
+                for i, step in enumerate(result["steps"])
+            ],
+            "createdGroups": [
+                {
+                    **domain.group_view(page, g["group"]),
+                    "mergedGroupIds": g["mergedGroupIds"],
+                    "ungroupedObjectIds": g["ungroupedObjectIds"],
+                }
+                for g in result["groups"]
+            ],
             "tempIdMap": result["tempIdMap"],
         }
 
@@ -673,6 +774,7 @@ def list_connections(
     ] = None,
 ) -> dict[str, Any]:
     """List connections with endpoint labels, for understanding a diagram."""
+    _require_scope("read", "list_connections")
 
     def work(project: dict[str, Any]) -> dict[str, Any]:
         pages = domain.pages_of(project)
@@ -715,6 +817,7 @@ def create_connection(
     label: Annotated[str | None, Field(description="Optional arrow label.")] = None,
 ) -> dict[str, Any]:
     """Connect two existing objects on the same page with a labeled arrow."""
+    _require_scope("write", "create_connection")
 
     def work(project: dict[str, Any]) -> dict[str, Any]:
         page = domain.find_page(project, page_id)
@@ -731,6 +834,7 @@ def delete_connection(
     confirm: Confirm = False,
 ) -> dict[str, Any]:
     """Remove one connection. Requires confirm=true."""
+    _require_scope("admin", "delete_connection")
     if not confirm:
         return _confirm_needed(f'deleting connection "{connection_id}"', "")
 
@@ -738,6 +842,258 @@ def delete_connection(
         page = domain.find_page(project, page_id)
         removed = domain.delete_connection(page, connection_id)
         return {"performed": True, "deletedConnection": removed}
+
+    return _mutate(project_id, work)
+
+
+# --- story steps ------------------------------------------------------------
+
+
+@server.tool(annotations=READ_ONLY)
+def list_steps(project_id: ProjectId, page_id: PageId) -> dict[str, Any]:
+    """List a page's story steps in presentation order (title, note, members)."""
+    _require_scope("read", "list_steps")
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        page = domain.find_page(project, page_id)
+        steps = [
+            domain.step_view(step, i) for i, step in enumerate(domain.steps_of(page))
+        ]
+        return {"steps": steps, "count": len(steps), "pageId": page_id}
+
+    return _read(project_id, work)
+
+
+@server.tool(annotations=WRITE)
+def create_step(
+    project_id: ProjectId,
+    page_id: PageId,
+    title: Annotated[str, Field(description="Step title, e.g. 'Ask DNS'.")],
+    object_ids: Annotated[
+        list[str],
+        Field(
+            description=(
+                "Objects revealed when this step arrives (ids on this page; "
+                "may be empty for a title beat). Objects in no step are "
+                "visible from the start of the presentation."
+            )
+        ),
+    ],
+    note: Annotated[
+        str | None, Field(description="Optional speaker note shown during presentation.")
+    ] = None,
+) -> dict[str, Any]:
+    """Append a story step to a page's presentation."""
+    _require_scope("write", "create_step")
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        page = domain.find_page(project, page_id)
+        step = domain.create_step(page, title, object_ids, note)
+        return domain.step_view(step, len(domain.steps_of(page)) - 1)
+
+    return _mutate(project_id, work)
+
+
+@server.tool(annotations=WRITE)
+def update_step(
+    project_id: ProjectId,
+    page_id: PageId,
+    step_id: StepId,
+    title: Annotated[str | None, Field(description="New step title.")] = None,
+    note: Annotated[str | None, Field(description="New speaker note.")] = None,
+    object_ids: Annotated[
+        list[str] | None,
+        Field(description="Replacement member object ids (on this page)."),
+    ] = None,
+    clear_note: Annotated[bool, Field(description="Remove the speaker note.")] = False,
+) -> dict[str, Any]:
+    """Update a story step; omitted fields stay unchanged (camera preserved)."""
+    _require_scope("write", "update_step")
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        page = domain.find_page(project, page_id)
+        step = domain.find_step(page, step_id)
+        domain.update_step(
+            page, step, title=title, note=note,
+            object_ids=object_ids, clear_note=clear_note,
+        )
+        index = domain.steps_of(page).index(step)
+        return domain.step_view(step, index)
+
+    return _mutate(project_id, work)
+
+
+@server.tool(annotations=DESTRUCTIVE)
+def delete_step(
+    project_id: ProjectId, page_id: PageId, step_id: StepId, confirm: Confirm = False
+) -> dict[str, Any]:
+    """Delete one story step (its objects stay). Requires confirm=true."""
+    _require_scope("admin", "delete_step")
+
+    def describe(project: dict[str, Any]) -> dict[str, Any]:
+        page = domain.find_page(project, page_id)
+        step = domain.find_step(page, step_id)
+        return {"title": step.get("title"), "pageName": page.get("name")}
+
+    info = _read(project_id, describe)
+    if not confirm:
+        return _confirm_needed(
+            f'deleting step "{info["title"]}" on page "{info["pageName"]}"',
+            "The objects it reveals would stay on the page.",
+        )
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        page = domain.find_page(project, page_id)
+        domain.delete_step(page, step_id)
+        return {
+            "performed": True,
+            "deletedStepId": step_id,
+            **info,
+            "remainingSteps": len(domain.steps_of(page)),
+        }
+
+    return _mutate(project_id, work)
+
+
+@server.tool(annotations=WRITE)
+def reorder_steps(
+    project_id: ProjectId,
+    page_id: PageId,
+    step_ids: Annotated[
+        list[str],
+        Field(
+            description=(
+                "Every step id on the page, exactly once, in the new "
+                "presentation order (see list_steps)."
+            )
+        ),
+    ],
+) -> dict[str, Any]:
+    """Reorder a page's story steps (exact permutation of current step ids)."""
+    _require_scope("write", "reorder_steps")
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        page = domain.find_page(project, page_id)
+        steps = domain.reorder_steps(page, step_ids)
+        return {
+            "steps": [domain.step_view(step, i) for i, step in enumerate(steps)],
+            "count": len(steps),
+            "pageId": page_id,
+        }
+
+    return _mutate(project_id, work)
+
+
+# --- groups -----------------------------------------------------------------
+
+
+@server.tool(annotations=READ_ONLY)
+def list_groups(project_id: ProjectId, page_id: PageId) -> dict[str, Any]:
+    """List a page's groups with member ids (z-order), visibility, and lock."""
+    _require_scope("read", "list_groups")
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        page = domain.find_page(project, page_id)
+        groups = [domain.group_view(page, g) for g in domain.groups_of(page)]
+        return {"groups": groups, "count": len(groups), "pageId": page_id}
+
+    return _read(project_id, work)
+
+
+@server.tool(annotations=WRITE)
+def create_group(
+    project_id: ProjectId,
+    page_id: PageId,
+    name: Annotated[str, Field(description="Group name, e.g. 'Pyramid'.")],
+    object_ids: Annotated[
+        list[str],
+        Field(
+            description=(
+                "At least 2 object ids on this page. Objects already in "
+                "groups merge those groups into the new one (left-out "
+                "members become ungrouped), like grouping in the app. "
+                "Locked objects refuse."
+            )
+        ),
+    ],
+    visible: Annotated[bool | None, Field(description="Group visibility (default true).")] = None,
+    locked: Annotated[bool | None, Field(description="Group lock (default false).")] = None,
+) -> dict[str, Any]:
+    """Group objects so they select/move/layer as one unit (no nesting)."""
+    _require_scope("write", "create_group")
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        page = domain.find_page(project, page_id)
+        result = domain.create_group(page, name, object_ids, visible, locked)
+        return {
+            **domain.group_view(page, result["group"]),
+            "mergedGroupIds": result["mergedGroupIds"],
+            "ungroupedObjectIds": result["ungroupedObjectIds"],
+            "alreadyGrouped": result["alreadyGrouped"],
+        }
+
+    return _mutate(project_id, work)
+
+
+@server.tool(annotations=WRITE)
+def rename_group(
+    project_id: ProjectId,
+    page_id: PageId,
+    group_id: GroupId,
+    name: Annotated[str, Field(description="New group name.")],
+) -> dict[str, Any]:
+    """Rename a group."""
+    _require_scope("write", "rename_group")
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        page = domain.find_page(project, page_id)
+        group = domain.update_group(page, domain.find_group(page, group_id), name=name)
+        return domain.group_view(page, group)
+
+    return _mutate(project_id, work)
+
+
+@server.tool(annotations=WRITE)
+def update_group(
+    project_id: ProjectId,
+    page_id: PageId,
+    group_id: GroupId,
+    name: Annotated[str | None, Field(description="New group name.")] = None,
+    visible: Annotated[
+        bool | None, Field(description="Hide/show the whole group (members keep own flags).")
+    ] = None,
+    locked: Annotated[
+        bool | None, Field(description="Lock/unlock the whole group (members refuse edits).")
+    ] = None,
+) -> dict[str, Any]:
+    """Update a group's name, visibility, or lock; omitted fields stay unchanged."""
+    _require_scope("write", "update_group")
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        page = domain.find_page(project, page_id)
+        group = domain.update_group(
+            page, domain.find_group(page, group_id),
+            name=name, visible=visible, locked=locked,
+        )
+        return domain.group_view(page, group)
+
+    return _mutate(project_id, work)
+
+
+@server.tool(annotations=WRITE)
+def ungroup(project_id: ProjectId, page_id: PageId, group_id: GroupId) -> dict[str, Any]:
+    """Dissolve a group. Non-destructive (objects stay), so no confirm needed."""
+    _require_scope("write", "ungroup")
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        page = domain.find_page(project, page_id)
+        result = domain.ungroup(page, group_id)
+        return {
+            "performed": True,
+            "ungroupedGroupId": group_id,
+            "name": result["group"].get("name"),
+            "memberIds": result["memberIds"],
+        }
 
     return _mutate(project_id, work)
 
@@ -757,6 +1113,7 @@ def search_library(
     Returns up to 20 projects with up to 5 matches each, including page
     paths for nested pages.
     """
+    _require_scope("read", "search_library")
 
     def work() -> dict[str, Any]:
         if len(query) > 500:
@@ -775,6 +1132,7 @@ def export_project(project_id: ProjectId) -> dict[str, Any]:
     The same document the app downloads as .ves.json; it can be dropped
     back onto the app or restored later.
     """
+    _require_scope("read", "export_project")
 
     def work(project: dict[str, Any]) -> dict[str, Any]:
         filename = f"{store.slugify(str(project.get('name') or 'project'))}.ves.json"
@@ -791,6 +1149,7 @@ def backup_library() -> dict[str, Any]:
     dropping the file onto the app. Note the bundle contains every project,
     so it can be large.
     """
+    _require_scope("read", "backup_library")
     with store.connect() as conn:
         return store.backup_bundle(conn)
 
@@ -808,6 +1167,7 @@ def restore_backup(
     Never overwrites: projects whose id already exists are created as
     copies; bad entries are skipped and reported.
     """
+    _require_scope("admin", "restore_backup")
     if not confirm:
         count = len(bundle.get("projects", [])) if isinstance(bundle, dict) else 0
         return _confirm_needed(
@@ -832,12 +1192,14 @@ def restore_backup(
 @server.resource("studio://guide", mime_type="text/markdown")
 def guide_resource() -> str:
     """Agent guide: object model, layout rules, safe workflow."""
+    _require_scope("read", "guide_resource")
     return GUIDE
 
 
 @server.resource("studio://projects", mime_type="application/json")
 def projects_resource() -> str:
     """Library listing (same data as list_projects)."""
+    _require_scope("read", "projects_resource")
     with store.connect() as conn:
         return json.dumps({"projects": store.list_project_summaries(conn)}, indent=2)
 
@@ -845,6 +1207,7 @@ def projects_resource() -> str:
 @server.resource("studio://projects/{project_id}", mime_type="application/json")
 def project_resource(project_id: str) -> str:
     """One project's full JSON document."""
+    _require_scope("read", "project_resource")
     with store.connect() as conn:
         project = store.load_project(conn, project_id)
     if project is None:
@@ -852,18 +1215,173 @@ def project_resource(project_id: str) -> str:
     return json.dumps(project, indent=2)
 
 
+def _is_loopback(host: str) -> bool:
+    if host in ("localhost",):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _http_app(records: list[mcp_auth.TokenRecord], host: str) -> Any:
+    """The SDK's streamable-HTTP ASGI app wrapped in auth/rate-limit/CORS.
+
+    Stateless mode: every request authenticates independently, so the
+    principal contextvar always matches the presented token (a stateful
+    session could otherwise outlive a token change). Body cap matches the
+    32 MiB restore-bundle limit.
+    """
+    kwargs: dict[str, Any] = {
+        "streamable_http_path": "/mcp",
+        "stateless_http": True,
+        "max_request_body_size": 34 * 1024 * 1024,
+        "host": host,
+    }
+    allowed_hosts = [
+        h.strip()
+        for h in os.environ.get("VES_MCP_ALLOWED_HOSTS", "").split(",")
+        if h.strip()
+    ]
+    if allowed_hosts:
+        try:
+            from mcp.server.transport_security import TransportSecuritySettings
+
+            kwargs["transport_security"] = TransportSecuritySettings(
+                enable_dns_rebinding_protection=True,
+                allowed_hosts=allowed_hosts,
+                allowed_origins=mcp_auth.cors_origins(),
+            )
+        except ImportError:  # very old SDK: no transport-security knob
+            pass
+    try:
+        app = server.streamable_http_app(**kwargs)
+    except TypeError:  # SDK 1.x: settings object instead of kwargs
+        settings = getattr(server, "settings", None)
+        if settings is not None:
+            settings.stateless_http = True
+            settings.host = host
+        app = server.streamable_http_app()
+    return mcp_auth.McpHttpMiddleware(
+        app,
+        records,
+        allowed_origins=mcp_auth.cors_origins(),
+        rate_limit=mcp_auth.rate_limit_per_minute(),
+    )
+
+
+def _run_http(host: str, port: int, records: list[mcp_auth.TokenRecord]) -> None:
+    import uvicorn  # bundled with the mcp SDK
+
+    app = _http_app(records, host)
+    auth_note = (
+        f"bearer auth on ({len(records)} token(s): "
+        + ", ".join(f"{r.principal.name}={r.principal.scope_label}" for r in records)
+        + ")"
+        if records
+        else "UNAUTHENTICATED (loopback only, explicitly allowed)"
+    )
+    print(
+        f"Visual Explanation Studio MCP server: http://{host}:{port}/mcp "
+        f"(health: /health) — {auth_note}",
+        file=sys.stderr,
+    )
+    if not _is_loopback(host):
+        print(
+            "WARNING: binding a non-loopback address exposes the library to "
+            "your network. Keep tokens secret and terminate TLS at a "
+            "reverse proxy; do not expose this port to the internet raw.",
+            file=sys.stderr,
+        )
+    uvicorn.run(app, host=host, port=port, log_level="info")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        description="Visual Explanation Studio MCP server (stdio transport)."
+        description=(
+            "Visual Explanation Studio MCP server. Default transport is "
+            "stdio (trusted local, no listener); --transport http serves "
+            "streamable HTTP at /mcp and requires bearer tokens."
+        )
     )
     parser.add_argument(
         "--db",
         metavar="PATH",
         help="SQLite library path (default: backend/studio.db, or $VES_DB_PATH).",
     )
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "http"),
+        default="stdio",
+        help="Transport to serve (default: stdio).",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="HTTP bind host (default: 127.0.0.1, loopback only).",
+    )
+    parser.add_argument(
+        "--port", type=int, default=8765, help="HTTP bind port (default: 8765)."
+    )
+    parser.add_argument(
+        "--scope",
+        choices=mcp_auth.SCOPES,
+        help=(
+            "Stdio session scope (read|write|admin): narrow this agent's "
+            "access. Equivalent to VES_MCP_SCOPE. Ignored for HTTP, where "
+            "each token carries its own scopes."
+        ),
+    )
+    parser.add_argument(
+        "--allow-unauthenticated-localhost",
+        action="store_true",
+        help=(
+            "Serve HTTP without tokens. Only honored with a loopback "
+            "--host; anyone/anything local then has full library access."
+        ),
+    )
     args = parser.parse_args(argv)
     if args.db:
         os.environ["VES_DB_PATH"] = args.db
+
+    try:
+        records = mcp_auth.load_tokens()
+        # Validate rate-limit/CORS config eagerly so typos fail at startup.
+        mcp_auth.rate_limit_per_minute()
+        session_principal = mcp_auth.session_scope_principal()
+    except mcp_auth.AuthConfigError as err:
+        print(f"MCP auth configuration error: {err}", file=sys.stderr)
+        raise SystemExit(2) from err
+
+    if args.transport == "http":
+        if not records:
+            if not args.allow_unauthenticated_localhost:
+                print(
+                    "Refusing to serve HTTP without authentication. Set "
+                    "VES_MCP_TOKEN (or VES_MCP_TOKENS) — generate one with: "
+                    "python -c \"import secrets; "
+                    "print(secrets.token_urlsafe(32))\" — or pass "
+                    "--allow-unauthenticated-localhost to serve loopback "
+                    "only with no auth.",
+                    file=sys.stderr,
+                )
+                raise SystemExit(2)
+            if not _is_loopback(args.host):
+                print(
+                    "--allow-unauthenticated-localhost only works with a "
+                    f"loopback --host, not {args.host!r}. Configure tokens "
+                    "to bind beyond loopback.",
+                    file=sys.stderr,
+                )
+                raise SystemExit(2)
+        _run_http(args.host, args.port, records)
+        return
+
+    # Stdio: trusted local. A session scope narrows this one agent.
+    if args.scope:
+        session_principal = mcp_auth.Principal("stdio", frozenset({args.scope}))
+    if session_principal is not None:
+        mcp_auth.set_principal(session_principal)
     # Stdio transport: stdout is the protocol channel — never print to it.
     server.run(transport="stdio")
 

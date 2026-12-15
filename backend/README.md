@@ -71,23 +71,39 @@ copy with a fresh id and a “ (copy)” name, and the response reports
 ## MCP server (agents)
 
 `mcp_server.py` exposes the library to AI agents over the Model Context
-Protocol (stdio transport, official `mcp` SDK): 24 tools (projects, nested
-pages, objects, atomic batch/diagram creation, connections, search,
-export, backup/restore) plus `studio://guide` and `studio://projects`
-resources. Destructive tools require `confirm=true`; writes are validated
-with the app's own rules; project/plugin code is never executed.
+Protocol (official `mcp` SDK): 34 tools (projects, nested pages,
+objects, atomic batch/diagram creation incl. story steps + groups,
+step/group management, connections, search, export, backup/restore)
+plus `studio://guide` and `studio://projects` resources. Destructive
+tools require `confirm=true` and the `admin` scope; writes are
+validated with the app's own rules; project/plugin code is never
+executed.
 
 ```bash
 pip install -r requirements-mcp.txt
-python mcp_server.py            # speaks MCP on stdin/stdout (no listener)
+python mcp_server.py                       # stdio (trusted local, no listener)
+python mcp_server.py --scope read          # stdio, read-only agent
 python mcp_server.py --db /path/to/studio.db   # or set VES_DB_PATH
+
+# Streamable HTTP at /mcp (health at /health). Tokens are required:
+export VES_MCP_TOKENS='{"<long-random-token>": {"name": "builder", "scopes": ["write"]}}'
+python mcp_server.py --transport http      # 127.0.0.1:8765
 ```
 
-Client configuration examples (Claude Desktop, Muse) are in the
-top-level `README.md` ("Agent MCP server"); agent-facing rules are in
-`../AGENT.md`. Threat model: local-only — whoever can launch the server
-has full library access, same as this HTTP API today. Authentication is
-future hosted/multi-user work.
+Scopes are hierarchical (`read` < `write` < `admin`): read = list/get/
+search/export/backup, write = create/update/reorder/ungroup, admin =
+deletes + restore. Single-token shortcut: `VES_MCP_TOKEN` +
+`VES_MCP_SCOPES`. HTTP refuses to start without tokens unless
+`--allow-unauthenticated-localhost` is passed with a loopback bind.
+Per-token rate limiting (`VES_MCP_RATE_LIMIT`/min, default 300),
+restrictive CORS (`VES_MCP_CORS_ORIGINS` allowlist), and optional
+DNS-rebinding host checks (`VES_MCP_ALLOWED_HOSTS`). Terminate TLS at a
+reverse proxy; never expose the port raw. Client configuration examples
+(Claude Desktop, Muse) are in the top-level `README.md` ("Agent
+MCP server"); agent-facing rules are in `../AGENT.md`. Threat model:
+stdio = whoever can launch the process; HTTP = whoever holds a token,
+scoped as above. This REST API itself remains unauthenticated
+local-first.
 
 ## Tests
 
@@ -96,7 +112,10 @@ pip install -r requirements-dev.txt
 python -m pytest tests/ -q
 ```
 
-`tests/test_mcp_server.py` spawns the real MCP server and speaks protocol
-to it (handshake, tools/resources, create→diagram→search round-trip,
-confirm-gating, validation); `tests/test_backend_api.py` pins the HTTP
+`tests/test_mcp_server.py` spawns the real MCP server over stdio and
+speaks protocol to it (handshake, tools/resources,
+create→diagram→search round-trip, steps/groups, confirm-gating,
+validation, read-only session scope); `tests/test_mcp_http_auth.py`
+does the same over streamable HTTP (401s, scope enforcement, startup
+refusal, rate limiting, token-config parsing); `tests/test_backend_api.py` pins the HTTP
 behavior with FastAPI's TestClient. Both use throwaway databases.

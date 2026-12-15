@@ -34,6 +34,12 @@ MAX_CODE_LENGTH = 50_000
 MAX_POINTS = 2_000
 MAX_BATCH_OBJECTS = 100
 MAX_BATCH_CONNECTIONS = 200
+MAX_STEPS_PER_PAGE = 100
+MAX_STEP_OBJECTS = 500
+MAX_STEP_NOTE_LENGTH = 5_000
+MAX_GROUPS_PER_PAGE = 100
+MAX_BATCH_STEPS = 50
+MAX_BATCH_GROUPS = 50
 
 ANIMATION_PRESETS = ("fade-in", "slide-in", "pop", "pulse", "float", "spin", "draw-on")
 EASINGS = ("linear", "ease", "ease-in", "ease-out", "ease-in-out", "bounce")
@@ -521,6 +527,30 @@ def delete_object(project: dict[str, Any], page: dict[str, Any], obj: dict[str, 
     for step in page.get("steps", []) or []:
         if isinstance(step, dict) and step.get("objectIds"):
             step["objectIds"] = [oid for oid in step["objectIds"] if oid != object_id]
+    _prune_groups(page)
+
+
+def _prune_groups(page: dict[str, Any]) -> None:
+    """Drop groups left with fewer than 2 members (mirrors the app).
+
+    Remaining members of a dissolved group become ungrouped rather than
+    pointing at a group that no longer exists.
+    """
+    counts: dict[str, int] = {}
+    for obj in page.get("objects", []) or []:
+        if isinstance(obj, dict) and obj.get("groupId"):
+            counts[obj["groupId"]] = counts.get(obj["groupId"], 0) + 1
+    live = [
+        g
+        for g in page.get("groups", []) or []
+        if isinstance(g, dict) and counts.get(g.get("id"), 0) >= 2
+    ]
+    live_ids = {g.get("id") for g in live}
+    if len(live) != len(page.get("groups", []) or []):
+        page["groups"] = live
+    for obj in page.get("objects", []) or []:
+        if isinstance(obj, dict) and obj.get("groupId") and obj["groupId"] not in live_ids:
+            obj["groupId"] = None
 
 
 # --- Connections ------------------------------------------------------------
@@ -573,6 +603,399 @@ def delete_connection(page: dict[str, Any], connection_id: str) -> dict[str, Any
     return target
 
 
+
+# --- Story steps ------------------------------------------------------------
+# A step is one beat of a page's presentation: {id, title, objectIds, note?,
+# camera?}. Steps reveal their objects in order; objects in no step are
+# visible from the start. The camera field is UI-authored — agents preserve
+# it (update_step never touches it) but do not set it.
+
+
+def steps_of(page: dict[str, Any]) -> list[dict[str, Any]]:
+    return [s for s in page.get("steps", []) or [] if isinstance(s, dict)]
+
+
+def find_step(page: dict[str, Any], step_id: str) -> dict[str, Any]:
+    for step in steps_of(page):
+        if step.get("id") == step_id:
+            return step
+    known = ", ".join(
+        f"{s.get('id')} ({s.get('title')})" for s in steps_of(page)
+    ) or "none yet"
+    raise ValidationError(
+        f'Step "{step_id}" not found on page "{page.get("name")}". Steps: {known}. '
+        "Use list_steps to see current ids."
+    )
+
+
+def step_view(step: dict[str, Any], index: int) -> dict[str, Any]:
+    object_ids = [oid for oid in step.get("objectIds", []) or [] if isinstance(oid, str)]
+    view: dict[str, Any] = {
+        "id": step.get("id"),
+        "index": index,
+        "title": step.get("title"),
+        "objectIds": object_ids,
+        "objectCount": len(object_ids),
+    }
+    if step.get("note"):
+        view["note"] = step["note"]
+    if step.get("camera"):
+        view["hasCamera"] = True
+    return view
+
+
+def _page_object_ids(page: dict[str, Any]) -> set[str]:
+    return {
+        o.get("id")
+        for o in page.get("objects", []) or []
+        if isinstance(o, dict) and isinstance(o.get("id"), str)
+    }
+
+
+def _validate_member_ids(
+    page: dict[str, Any],
+    raw_ids: Any,
+    field: str,
+    *,
+    extra_ids: set[str] | None = None,
+    limit: int = MAX_STEP_OBJECTS,
+) -> list[str]:
+    """Validate an object-id list against a page (deduped, order kept)."""
+    if raw_ids is None:
+        return []
+    if not isinstance(raw_ids, list):
+        raise ValidationError(f'"{field}" must be an array of object ids.')
+    if len(raw_ids) > limit:
+        raise ValidationError(f'"{field}" has too many ids ({len(raw_ids)}; max {limit}).')
+    known = _page_object_ids(page) | (extra_ids or set())
+    result: list[str] = []
+    for i, oid in enumerate(raw_ids):
+        if not isinstance(oid, str) or not oid:
+            raise ValidationError(f"{field}[{i}] must be an object id string.")
+        if oid not in known:
+            raise ValidationError(
+                f'{field}[{i}] "{oid}" is not an object on page "{page.get("name")}" '
+                f'({page.get("id")}). Steps and groups only reference objects on '
+                "their own page; use list_objects to check ids."
+            )
+        if oid not in result:
+            result.append(oid)
+    return result
+
+
+def _validate_step_note(value: Any) -> str | None:
+    if value is None:
+        return None
+    note = _validate_text(value, "note", MAX_STEP_NOTE_LENGTH)
+    return note if note.strip() else None
+
+
+def _build_step(
+    page: dict[str, Any],
+    title: Any,
+    object_ids: Any,
+    note: Any = None,
+    *,
+    extra_ids: set[str] | None = None,
+) -> dict[str, Any]:
+    step: dict[str, Any] = {
+        "id": uid("step"),
+        "title": validate_name(title, "step title"),
+        "objectIds": _validate_member_ids(page, object_ids, "object_ids", extra_ids=extra_ids),
+    }
+    validated_note = _validate_step_note(note)
+    if validated_note:
+        step["note"] = validated_note
+    return step
+
+
+def create_step(
+    page: dict[str, Any], title: Any, object_ids: Any, note: Any = None
+) -> dict[str, Any]:
+    steps = steps_of(page)
+    if len(steps) >= MAX_STEPS_PER_PAGE:
+        raise ValidationError(
+            f'Page "{page.get("name")}" already has {len(steps)} steps '
+            f"(max {MAX_STEPS_PER_PAGE}). Delete or merge steps first."
+        )
+    step = _build_step(page, title, object_ids, note)
+    page.setdefault("steps", []).append(step)
+    return step
+
+
+def update_step(
+    page: dict[str, Any],
+    step: dict[str, Any],
+    *,
+    title: Any = None,
+    note: Any = None,
+    object_ids: Any = None,
+    clear_note: bool = False,
+) -> dict[str, Any]:
+    """Patch a step; omitted fields stay unchanged, camera is preserved."""
+    if title is None and note is None and object_ids is None and not clear_note:
+        raise ValidationError(
+            "Nothing to update: pass title, note, object_ids, or clear_note=true."
+        )
+    # Validate everything before mutating anything.
+    new_title = validate_name(title, "step title") if title is not None else None
+    new_note = _validate_step_note(note) if note is not None else None
+    new_ids = (
+        _validate_member_ids(page, object_ids, "object_ids")
+        if object_ids is not None
+        else None
+    )
+    if new_title is not None:
+        step["title"] = new_title
+    if clear_note:
+        step.pop("note", None)
+    elif note is not None:
+        if new_note:
+            step["note"] = new_note
+        else:
+            step.pop("note", None)
+    if new_ids is not None:
+        step["objectIds"] = new_ids
+    return step
+
+
+def delete_step(page: dict[str, Any], step_id: str) -> dict[str, Any]:
+    step = find_step(page, step_id)
+    page["steps"] = [s for s in steps_of(page) if s.get("id") != step_id]
+    return step
+
+
+def reorder_steps(page: dict[str, Any], raw_ids: Any) -> list[dict[str, Any]]:
+    """Reorder steps; ``raw_ids`` must be an exact permutation of step ids."""
+    steps = steps_of(page)
+    if not isinstance(raw_ids, list) or not all(isinstance(i, str) for i in raw_ids):
+        raise ValidationError('"step_ids" must be an array of step id strings.')
+    current = [s.get("id") for s in steps]
+    if len(raw_ids) != len(set(raw_ids)):
+        raise ValidationError('"step_ids" contains duplicates; list each step once.')
+    missing = [sid for sid in current if sid not in raw_ids]
+    unknown = [sid for sid in raw_ids if sid not in current]
+    if missing or unknown:
+        parts = []
+        if missing:
+            parts.append(f"missing: {', '.join(missing)}")
+        if unknown:
+            parts.append(f"unknown: {', '.join(unknown)}")
+        raise ValidationError(
+            '"step_ids" must list every step on the page exactly once '
+            f"({'; '.join(parts)}). Use list_steps to see current ids."
+        )
+    by_id = {s.get("id"): s for s in steps}
+    page["steps"] = [by_id[sid] for sid in raw_ids]
+    return page["steps"]
+
+
+# --- Groups -----------------------------------------------------------------
+# A group is a named set of objects on one page that select/move/layer as
+# one unit: page.groups holds {id, name, visible?, locked?} and members
+# reference it via object.groupId. No nested groups: grouping objects that
+# already belong to groups merges those groups into the new one (members
+# left out of the new group become ungrouped), exactly like the app.
+
+
+def groups_of(page: dict[str, Any]) -> list[dict[str, Any]]:
+    return [g for g in page.get("groups", []) or [] if isinstance(g, dict)]
+
+
+def find_group(page: dict[str, Any], group_id: str) -> dict[str, Any]:
+    for group in groups_of(page):
+        if group.get("id") == group_id:
+            return group
+    known = ", ".join(
+        f"{g.get('id')} ({g.get('name')})" for g in groups_of(page)
+    ) or "none yet"
+    raise ValidationError(
+        f'Group "{group_id}" not found on page "{page.get("name")}". Groups: {known}. '
+        "Use list_groups to see current ids."
+    )
+
+
+def group_member_ids(page: dict[str, Any], group_id: str) -> list[str]:
+    """Member object ids in z-order (page object order)."""
+    return [
+        o["id"]
+        for o in page.get("objects", []) or []
+        if isinstance(o, dict) and o.get("groupId") == group_id and isinstance(o.get("id"), str)
+    ]
+
+
+def group_view(page: dict[str, Any], group: dict[str, Any]) -> dict[str, Any]:
+    member_ids = group_member_ids(page, group.get("id"))
+    return {
+        "id": group.get("id"),
+        "name": group.get("name"),
+        "visible": group.get("visible", True),
+        "locked": group.get("locked", False),
+        "memberIds": member_ids,
+        "memberCount": len(member_ids),
+    }
+
+
+def _validate_group_flags(visible: Any, locked: Any) -> dict[str, bool]:
+    flags: dict[str, bool] = {}
+    for field, value in (("visible", visible), ("locked", locked)):
+        if value is not None:
+            if not isinstance(value, bool):
+                raise ValidationError(f'"{field}" must be true or false.')
+            flags[field] = value
+    return flags
+
+
+def _plan_group(
+    page: dict[str, Any],
+    name: Any,
+    raw_ids: Any,
+    visible: Any = None,
+    locked: Any = None,
+    *,
+    extra_objects: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Validate a group creation without mutating the page.
+
+    ``extra_objects`` are not-yet-added objects (diagram batch) that may be
+    members. Returns a plan _apply_group_plan can execute infallibly.
+    """
+    extra_objects = extra_objects or []
+    extra_ids = {o["id"] for o in extra_objects}
+    member_ids = _validate_member_ids(
+        page, raw_ids, "object_ids", extra_ids=extra_ids, limit=MAX_STEP_OBJECTS
+    )
+    if len(member_ids) < 2:
+        raise ValidationError(
+            "A group needs at least 2 objects; pass 2 or more object_ids "
+            "from the same page."
+        )
+    by_id = {
+        o["id"]: o
+        for o in (page.get("objects", []) or []) + extra_objects
+        if isinstance(o, dict) and isinstance(o.get("id"), str)
+    }
+    for oid in member_ids:
+        if _is_locked(page, by_id[oid]):
+            raise ValidationError(
+                f'Object "{oid}" is locked (directly or via its group) and '
+                "cannot be regrouped. Unlock it first or leave it out."
+            )
+    return {
+        "name": validate_name(name, "group name") if name is not None else None,
+        "memberIds": member_ids,
+        "flags": _validate_group_flags(visible, locked),
+    }
+
+
+def _apply_group_plan(page: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+    """Execute a validated group plan; returns the group plus merge details."""
+    member_ids: list[str] = plan["memberIds"]
+    member_set = set(member_ids)
+    objects = [o for o in page.get("objects", []) or [] if isinstance(o, dict)]
+
+    # Already exactly one group? Idempotent: keep it, apply name/flags.
+    existing_group_ids = {
+        o.get("groupId") for o in objects if o.get("id") in member_set and o.get("groupId")
+    }
+    if len(existing_group_ids) == 1:
+        only = next(iter(existing_group_ids))
+        if set(group_member_ids(page, only)) == member_set:
+            group = find_group(page, only)
+            if plan["name"]:
+                group["name"] = plan["name"]
+            group.update(plan["flags"])
+            return {
+                "group": group,
+                "mergedGroupIds": [],
+                "ungroupedObjectIds": [],
+                "alreadyGrouped": True,
+            }
+
+    group: dict[str, Any] = {
+        "id": uid("group"),
+        "name": plan["name"] or f"Group {len(groups_of(page)) + 1}",
+        "visible": True,
+        "locked": False,
+    }
+    group.update(plan["flags"])
+
+    # Members of merged-away groups that were not selected become ungrouped
+    # (frontend semantics), and the old groups are removed.
+    ungrouped = [
+        o["id"]
+        for o in objects
+        if o.get("groupId") in existing_group_ids and o.get("id") not in member_set
+    ]
+    for obj in objects:
+        if obj.get("id") in member_set:
+            obj["groupId"] = group["id"]
+        elif obj.get("groupId") in existing_group_ids:
+            obj["groupId"] = None
+
+    # Keep members contiguous in z-order at the topmost member's slot,
+    # preserving relative order, so layers render as one block.
+    members = [o for o in objects if o.get("id") in member_set]
+    rest = [o for o in objects if o.get("id") not in member_set]
+    top_idx = max(objects.index(o) for o in members)
+    insert_at = sum(1 for o in rest if objects.index(o) < top_idx)
+    page["objects"] = rest[:insert_at] + members + rest[insert_at:]
+
+    page["groups"] = [g for g in groups_of(page) if g.get("id") not in existing_group_ids]
+    page["groups"].append(group)
+    _prune_groups(page)
+    return {
+        "group": group,
+        "mergedGroupIds": sorted(existing_group_ids),
+        "ungroupedObjectIds": ungrouped,
+        "alreadyGrouped": False,
+    }
+
+
+def create_group(
+    page: dict[str, Any],
+    name: Any,
+    object_ids: Any,
+    visible: Any = None,
+    locked: Any = None,
+) -> dict[str, Any]:
+    if len(groups_of(page)) >= MAX_GROUPS_PER_PAGE:
+        raise ValidationError(
+            f'Page "{page.get("name")}" already has {len(groups_of(page))} groups '
+            f"(max {MAX_GROUPS_PER_PAGE}). Ungroup something first."
+        )
+    plan = _plan_group(page, name, object_ids, visible, locked)
+    return _apply_group_plan(page, plan)
+
+
+def update_group(
+    page: dict[str, Any],
+    group: dict[str, Any],
+    *,
+    name: Any = None,
+    visible: Any = None,
+    locked: Any = None,
+) -> dict[str, Any]:
+    if name is None and visible is None and locked is None:
+        raise ValidationError("Nothing to update: pass name, visible, or locked.")
+    new_name = validate_name(name, "group name") if name is not None else None
+    flags = _validate_group_flags(visible, locked)
+    if new_name is not None:
+        group["name"] = new_name
+    group.update(flags)
+    return group
+
+
+def ungroup(page: dict[str, Any], group_id: str) -> dict[str, Any]:
+    """Dissolve a group; its objects stay on the page, just ungrouped."""
+    group = find_group(page, group_id)
+    member_ids = group_member_ids(page, group_id)
+    for obj in page.get("objects", []) or []:
+        if isinstance(obj, dict) and obj.get("groupId") == group_id:
+            obj["groupId"] = None
+    page["groups"] = [g for g in groups_of(page) if g.get("id") != group_id]
+    return {"group": group, "memberIds": member_ids}
+
 # --- Batch / diagram --------------------------------------------------------
 
 
@@ -603,18 +1026,64 @@ def add_objects_batch(
     return built
 
 
+def _resolve_member_refs(
+    raw: dict[str, Any],
+    temp_ids: dict[str, str],
+    existing_ids: set[str],
+    context: str,
+    errors: list[str],
+) -> list[str] | None:
+    """Resolve {object_temp_ids, object_ids} member refs to real ids.
+
+    Temp ids reference objects created in the same diagram call; plain ids
+    reference existing objects on the page. Returns None (and appends to
+    ``errors``) when any reference is bad.
+    """
+    temp_refs = raw.get("object_temp_ids", raw.get("objectTempIds")) or []
+    real_refs = raw.get("object_ids", raw.get("objectIds")) or []
+    if not isinstance(temp_refs, list) or not isinstance(real_refs, list):
+        errors.append(f"{context}: object_temp_ids / object_ids must be arrays of ids.")
+        return None
+    resolved: list[str] = []
+    ok = True
+    for ref in temp_refs:
+        if ref not in temp_ids:
+            errors.append(
+                f'{context}: object_temp_id "{ref}" does not match any '
+                "object's temp_id in this diagram."
+            )
+            ok = False
+        elif temp_ids[ref] not in resolved:
+            resolved.append(temp_ids[ref])
+    for ref in real_refs:
+        if ref not in existing_ids:
+            errors.append(
+                f'{context}: object_id "{ref}" is not an existing object on this page.'
+            )
+            ok = False
+        elif ref not in resolved:
+            resolved.append(ref)
+    return resolved if ok else None
+
+
 def add_diagram(
     project: dict[str, Any],
     page: dict[str, Any],
     raw_objects: Any,
     raw_connections: Any = None,
+    raw_steps: Any = None,
+    raw_groups: Any = None,
 ) -> dict[str, Any]:
-    """Create objects + connections atomically, mapping temp ids to real ids.
+    """Create a diagram atomically, mapping temp ids to real ids.
 
     Each object spec may carry ``temp_id``; connections reference endpoints
     by ``from_temp_id``/``to_temp_id`` (new objects) or ``from_id``/``to_id``
-    (existing objects on the page). Everything is validated before anything
-    is added, so a bad spec leaves the page untouched.
+    (existing objects on the page). Optional ``steps`` ({title,
+    object_temp_ids?, object_ids?, note?}) and ``groups`` ({name,
+    object_temp_ids?, object_ids?, visible?, locked?}) build the story and
+    grouping in the same call, so an agent can ship a full presentation at
+    once. Everything is validated before anything is added, so a bad spec
+    leaves the page untouched.
     """
     if not isinstance(raw_objects, list) or not raw_objects:
         raise ValidationError('"objects" must be a non-empty array of object specs.')
@@ -628,6 +1097,28 @@ def add_diagram(
     if len(raw_connections) > MAX_BATCH_CONNECTIONS:
         raise ValidationError(
             f"Too many connections ({len(raw_connections)}; max {MAX_BATCH_CONNECTIONS} per call)."
+        )
+    raw_steps = raw_steps or []
+    if not isinstance(raw_steps, list):
+        raise ValidationError('"steps" must be an array.')
+    if len(raw_steps) > MAX_BATCH_STEPS:
+        raise ValidationError(
+            f"Too many steps ({len(raw_steps)}; max {MAX_BATCH_STEPS} per call)."
+        )
+    if len(steps_of(page)) + len(raw_steps) > MAX_STEPS_PER_PAGE:
+        raise ValidationError(
+            f'Page "{page.get("name")}" would exceed {MAX_STEPS_PER_PAGE} steps.'
+        )
+    raw_groups = raw_groups or []
+    if not isinstance(raw_groups, list):
+        raise ValidationError('"groups" must be an array.')
+    if len(raw_groups) > MAX_BATCH_GROUPS:
+        raise ValidationError(
+            f"Too many groups ({len(raw_groups)}; max {MAX_BATCH_GROUPS} per call)."
+        )
+    if len(groups_of(page)) + len(raw_groups) > MAX_GROUPS_PER_PAGE:
+        raise ValidationError(
+            f'Page "{page.get("name")}" would exceed {MAX_GROUPS_PER_PAGE} groups.'
         )
 
     errors: list[str] = []
@@ -717,6 +1208,57 @@ def add_diagram(
                 continue
         planned.append((endpoints[0], endpoints[1], label))
 
+    built_ids = {o["id"] for o in built}
+    planned_steps: list[dict[str, Any]] = []
+    for i, raw in enumerate(raw_steps):
+        if not isinstance(raw, dict):
+            errors.append(f"steps[{i}]: expected an object.")
+            continue
+        member_ids = _resolve_member_refs(
+            raw, temp_ids, existing_ids, f"steps[{i}]", errors
+        )
+        if member_ids is None:
+            continue
+        try:
+            planned_steps.append(
+                _build_step(
+                    page, raw.get("title"), member_ids, raw.get("note"),
+                    extra_ids=built_ids,
+                )
+            )
+        except ValidationError as err:
+            errors.append(f"steps[{i}]: {err}")
+
+    planned_groups: list[dict[str, Any]] = []
+    grouped_in_call: set[str] = set()
+    for i, raw in enumerate(raw_groups):
+        if not isinstance(raw, dict):
+            errors.append(f"groups[{i}]: expected an object.")
+            continue
+        member_ids = _resolve_member_refs(
+            raw, temp_ids, existing_ids, f"groups[{i}]", errors
+        )
+        if member_ids is None:
+            continue
+        overlap = [oid for oid in member_ids if oid in grouped_in_call]
+        if overlap:
+            errors.append(
+                f"groups[{i}]: object(s) {', '.join(overlap)} already belong to "
+                "another group in this diagram; groups cannot nest or overlap."
+            )
+            continue
+        try:
+            plan = _plan_group(
+                page, raw.get("name"), member_ids,
+                raw.get("visible"), raw.get("locked"),
+                extra_objects=built,
+            )
+        except ValidationError as err:
+            errors.append(f"groups[{i}]: {err}")
+            continue
+        grouped_in_call.update(member_ids)
+        planned_groups.append(plan)
+
     if errors:
         raise ValidationError(
             "Diagram rejected, nothing was created. Fix these and retry:\n"
@@ -725,7 +1267,16 @@ def add_diagram(
 
     page.setdefault("objects", []).extend(built)
     connections = [add_connection(page, f, t, label) for f, t, label in planned]
-    return {"objects": built, "connections": connections, "tempIdMap": temp_ids}
+    group_results = [_apply_group_plan(page, plan) for plan in planned_groups]
+    if planned_steps:
+        page.setdefault("steps", []).extend(planned_steps)
+    return {
+        "objects": built,
+        "connections": connections,
+        "steps": planned_steps,
+        "groups": group_results,
+        "tempIdMap": temp_ids,
+    }
 
 
 # --- Pages ------------------------------------------------------------------
@@ -875,6 +1426,7 @@ def page_summaries(project: dict[str, Any]) -> list[dict[str, Any]]:
                     "objectCount": len(page.get("objects", []) or []),
                     "connectionCount": len(page.get("connections", []) or []),
                     "stepCount": len(page.get("steps", []) or []),
+                    "groupCount": len(page.get("groups", []) or []),
                 }
             )
             walk(page.get("id"), depth + 1)
@@ -893,6 +1445,7 @@ def page_summaries(project: dict[str, Any]) -> list[dict[str, Any]]:
                     "objectCount": len(page.get("objects", []) or []),
                     "connectionCount": len(page.get("connections", []) or []),
                     "stepCount": len(page.get("steps", []) or []),
+                    "groupCount": len(page.get("groups", []) or []),
                 }
             )
     return ordered
@@ -936,5 +1489,7 @@ def project_summary(project: dict[str, Any]) -> dict[str, Any]:
         "pageCount": len(pages),
         "objectCount": sum(p["objectCount"] for p in pages),
         "connectionCount": sum(p["connectionCount"] for p in pages),
+        "stepCount": sum(p["stepCount"] for p in pages),
+        "groupCount": sum(p["groupCount"] for p in pages),
         "pages": pages,
     }

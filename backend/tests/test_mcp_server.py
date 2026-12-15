@@ -31,17 +31,28 @@ EXPECTED_TOOLS = {
     "create_diagram", "list_connections", "create_connection",
     "delete_connection", "search_library", "export_project",
     "backup_library", "restore_backup",
+    "list_steps", "create_step", "update_step", "delete_step",
+    "reorder_steps", "list_groups", "create_group", "rename_group",
+    "update_group", "ungroup",
 }
 
 
-def run_scenario(tmp_path: Path, scenario: Callable[[ClientSession], Awaitable[Any]]) -> Any:
+def run_scenario(
+    tmp_path: Path,
+    scenario: Callable[[ClientSession], Awaitable[Any]],
+    extra_env: dict[str, str] | None = None,
+) -> Any:
     """Spawn the server on a temp DB, run an async scenario, return its result."""
 
     async def main() -> Any:
         params = StdioServerParameters(
             command=sys.executable,
             args=[str(SERVER_SCRIPT)],
-            env={**os.environ, "VES_DB_PATH": str(tmp_path / "studio.db")},
+            env={
+                **os.environ,
+                "VES_DB_PATH": str(tmp_path / "studio.db"),
+                **(extra_env or {}),
+            },
         )
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
@@ -154,6 +165,8 @@ def test_create_diagram_search_round_trip(tmp_path: Path) -> None:
         assert summary["pageCount"] == 2
         assert summary["objectCount"] == 4
         assert summary["connectionCount"] == 1
+        assert summary["stepCount"] == 0
+        assert summary["groupCount"] == 0
         full = await call(session, "get_project", {"project_id": project_id, "full": True})
         assert full["format"] == "visual-explanation-studio"
         resource = await session.read_resource(f"studio://projects/{project_id}")
@@ -319,3 +332,221 @@ def test_update_locked_and_backup_restore(tmp_path: Path) -> None:
         assert (await call(session, "list_projects"))["count"] == 2
 
     run_scenario(tmp_path, scenario)
+
+
+def test_steps_groups_and_diagram_story(tmp_path: Path) -> None:
+    async def scenario(session: ClientSession) -> None:
+        project = await call(session, "create_project", {"name": "Photosynthesis"})
+        pid, page_id = project["id"], project["pages"][0]["id"]
+
+        # One call builds objects + connections + story steps + a group.
+        diagram = await call(
+            session,
+            "create_diagram",
+            {
+                "project_id": pid,
+                "page_id": page_id,
+                "objects": [
+                    {"temp_id": "sun", "type": "shape", "text": "Sunlight",
+                     "x": 60, "y": 170, "shape": "circle"},
+                    {"temp_id": "leaf", "type": "shape", "text": "Leaf",
+                     "x": 420, "y": 170},
+                    {"temp_id": "sugar", "type": "shape", "text": "Sugar",
+                     "x": 780, "y": 170},
+                ],
+                "connections": [
+                    {"from_temp_id": "sun", "to_temp_id": "leaf", "label": "energy"},
+                    {"from_temp_id": "leaf", "to_temp_id": "sugar", "label": "makes"},
+                ],
+                "steps": [
+                    {"title": "Light arrives", "object_temp_ids": ["sun"],
+                     "note": "Start with the sun."},
+                    {"title": "The leaf works", "object_temp_ids": ["leaf", "sugar"]},
+                ],
+                "groups": [
+                    {"name": "Inputs", "object_temp_ids": ["sun", "leaf"]},
+                ],
+            },
+        )
+        ids = diagram["tempIdMap"]
+        assert [s["title"] for s in diagram["createdSteps"]] == [
+            "Light arrives", "The leaf works",
+        ]
+        assert diagram["createdSteps"][0]["note"] == "Start with the sun."
+        assert diagram["createdSteps"][1]["objectIds"] == [ids["leaf"], ids["sugar"]]
+        group = diagram["createdGroups"][0]
+        assert group["name"] == "Inputs"
+        assert set(group["memberIds"]) == {ids["sun"], ids["leaf"]}
+
+        summary = await call(session, "get_project", {"project_id": pid})
+        assert summary["stepCount"] == 2
+        assert summary["groupCount"] == 1
+        assert summary["pages"][0]["stepCount"] == 2
+        assert summary["pages"][0]["groupCount"] == 1
+
+        # Step CRUD + reorder.
+        steps = await call(
+            session, "list_steps", {"project_id": pid, "page_id": page_id}
+        )
+        assert [s["index"] for s in steps["steps"]] == [0, 1]
+        extra = await call(
+            session,
+            "create_step",
+            {"project_id": pid, "page_id": page_id, "title": "Recap",
+             "object_ids": [ids["sugar"]]},
+        )
+        updated = await call(
+            session,
+            "update_step",
+            {"project_id": pid, "page_id": page_id, "step_id": extra["id"],
+             "title": "Sweet recap", "note": "End here."},
+        )
+        assert updated["title"] == "Sweet recap" and updated["note"] == "End here."
+        order = [extra["id"]] + [s["id"] for s in steps["steps"]]
+        reordered = await call(
+            session,
+            "reorder_steps",
+            {"project_id": pid, "page_id": page_id, "step_ids": order},
+        )
+        assert [s["title"] for s in reordered["steps"]] == [
+            "Sweet recap", "Light arrives", "The leaf works",
+        ]
+        # Reorder must be an exact permutation.
+        msg = await call_error(
+            session,
+            "reorder_steps",
+            {"project_id": pid, "page_id": page_id, "step_ids": order[:-1]},
+        )
+        assert "exactly once" in msg and "missing" in msg
+        # Step members must exist on the page.
+        msg = await call_error(
+            session,
+            "create_step",
+            {"project_id": pid, "page_id": page_id, "title": "Bad",
+             "object_ids": ["shape-ghost"]},
+        )
+        assert "not an object on page" in msg
+
+        # Delete step is confirm-gated; objects survive.
+        refused = await call(
+            session,
+            "delete_step",
+            {"project_id": pid, "page_id": page_id, "step_id": extra["id"]},
+        )
+        assert refused["performed"] is False
+        done = await call(
+            session,
+            "delete_step",
+            {"project_id": pid, "page_id": page_id, "step_id": extra["id"],
+             "confirm": True},
+        )
+        assert done["performed"] is True and done["remainingSteps"] == 2
+        assert (await call(session, "list_objects", {"project_id": pid}))["count"] == 3
+
+        # Group merge: grouping all three merges the existing group away.
+        merged = await call(
+            session,
+            "create_group",
+            {"project_id": pid, "page_id": page_id, "name": "Whole story",
+             "object_ids": [ids["sun"], ids["leaf"], ids["sugar"]]},
+        )
+        assert merged["mergedGroupIds"] == [group["id"]]
+        assert merged["memberCount"] == 3
+        groups = await call(
+            session, "list_groups", {"project_id": pid, "page_id": page_id}
+        )
+        assert groups["count"] == 1
+
+        renamed = await call(
+            session,
+            "rename_group",
+            {"project_id": pid, "page_id": page_id, "group_id": merged["id"],
+             "name": "Everything"},
+        )
+        assert renamed["name"] == "Everything"
+        hidden = await call(
+            session,
+            "update_group",
+            {"project_id": pid, "page_id": page_id, "group_id": merged["id"],
+             "visible": False, "locked": True},
+        )
+        assert hidden["visible"] is False and hidden["locked"] is True
+        # Group-locked members refuse edits.
+        msg = await call_error(
+            session,
+            "update_object",
+            {"project_id": pid, "object_id": ids["sun"], "text": "Sneaky"},
+        )
+        assert "locked" in msg
+        await call(
+            session,
+            "update_group",
+            {"project_id": pid, "page_id": page_id, "group_id": merged["id"],
+             "visible": True, "locked": False},
+        )
+
+        # Ungroup is non-destructive: no confirm, objects stay.
+        ungrouped = await call(
+            session,
+            "ungroup",
+            {"project_id": pid, "page_id": page_id, "group_id": merged["id"]},
+        )
+        assert ungrouped["performed"] is True
+        assert set(ungrouped["memberIds"]) == set(ids.values())
+        assert (await call(session, "list_groups",
+                           {"project_id": pid, "page_id": page_id}))["count"] == 0
+        assert (await call(session, "list_objects", {"project_id": pid}))["count"] == 3
+
+        # A group needs at least 2 members; diagram steps/groups are atomic.
+        msg = await call_error(
+            session,
+            "create_group",
+            {"project_id": pid, "page_id": page_id, "name": "Solo",
+             "object_ids": [ids["sun"]]},
+        )
+        assert "at least 2" in msg
+        msg = await call_error(
+            session,
+            "create_diagram",
+            {
+                "project_id": pid, "page_id": page_id,
+                "objects": [{"temp_id": "x", "type": "shape", "text": "X"}],
+                "steps": [{"title": "Ghost step", "object_temp_ids": ["ghost"]}],
+            },
+        )
+        assert "ghost" in msg and "nothing was created" in msg
+        assert (await call(session, "list_objects", {"project_id": pid}))["count"] == 3
+        msg = await call_error(
+            session,
+            "create_diagram",
+            {
+                "project_id": pid, "page_id": page_id,
+                "objects": [
+                    {"temp_id": "x", "type": "shape", "text": "X"},
+                    {"temp_id": "y", "type": "shape", "text": "Y"},
+                ],
+                "groups": [
+                    {"name": "G1", "object_temp_ids": ["x", "y"]},
+                    {"name": "G2", "object_temp_ids": ["y", "x"]},
+                ],
+            },
+        )
+        assert "overlap" in msg
+        assert (await call(session, "list_objects", {"project_id": pid}))["count"] == 3
+
+    run_scenario(tmp_path, scenario)
+
+
+def test_stdio_read_only_scope(tmp_path: Path) -> None:
+    async def scenario(session: ClientSession) -> None:
+        # Reads work; writes and deletes name the scope they need.
+        assert (await call(session, "list_projects"))["count"] == 0
+        msg = await call_error(session, "create_project", {"name": "Nope"})
+        assert 'requires the "write" scope' in msg
+        msg = await call_error(
+            session, "delete_project",
+            {"project_id": "project-x", "confirm": True},
+        )
+        assert 'requires the "admin" scope' in msg
+
+    run_scenario(tmp_path, scenario, extra_env={"VES_MCP_SCOPE": "read"})

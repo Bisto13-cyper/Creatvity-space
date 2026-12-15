@@ -11,7 +11,7 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md).
 
-## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots)
+## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server (stdio + authenticated HTTP, story/group tools) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots)
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
@@ -413,29 +413,38 @@ only install plugins whose permissions you accept.
 
 An AI agent can work with your library directly over the
 [Model Context Protocol](https://modelcontextprotocol.io):
-`backend/mcp_server.py` is a stdio MCP server (official `mcp` Python SDK)
-sharing the **same SQLite library** as the FastAPI backend, so projects an
-agent creates appear in the app's 📚 Library, and if a project is open in
-the UI while an agent edits it you get the usual conflict banner instead of
-a silent overwrite.
+`backend/mcp_server.py` (official `mcp` Python SDK) shares the **same
+SQLite library** as the FastAPI backend, so projects an agent creates
+appear in the app's 📚 Library, and if a project is open in the UI while
+an agent edits it you get the usual conflict banner instead of a silent
+overwrite. Two transports: **stdio** (default, trusted local) and
+**streamable HTTP** (bearer-token auth with scopes).
 
-**24 tools**, grouped: guide (`get_studio_guide`), projects
-(list/get/create/rename/delete), pages (list/create/rename/delete, nesting
-included), objects (list/get/create/update/delete), batch building
-(`create_objects`, and `create_diagram` — objects + connections with temp
-ids, validated all-or-nothing), connections, `search_library`,
+**34 tools**, grouped: guide (`get_studio_guide`), projects
+(list/get/create/rename/delete), pages (list/create/rename/delete,
+nesting included), objects (list/get/create/update/delete), batch
+building (`create_objects`, and `create_diagram` — objects + connections
++ story steps + groups with temp ids, validated all-or-nothing, so an
+agent can ship a full presentation in one call), connections, story
+steps (`list_steps`/`create_step`/`update_step`/`delete_step`/
+`reorder_steps`), groups (`list_groups`/`create_group`/`rename_group`/
+`update_group`/`ungroup` — grouping merges existing groups like the app;
+ungroup is non-destructive, no confirm), `search_library`,
 `export_project`, `backup_library`, `restore_backup`. Resources:
 `studio://guide`, `studio://projects`, `studio://projects/{id}`.
+`get_project` summaries include step/group counts.
 
-Safety: local-only stdio (no network listener — whoever can launch the
-server has library access, same trust boundary as the backend today);
-destructive tools do nothing without `confirm=true`; writes are validated
-with the app's own rules (types, caps, colors, image-src, locked objects,
-portal rules) and fail with actionable messages; project/plugin code is
+Safety, both transports: destructive tools do nothing without
+`confirm=true`; writes are validated with the app's own rules (types,
+caps, colors, image-src, locked objects/groups, portal rules, step/group
+membership) and fail with actionable messages; project/plugin code is
 never executed by the server.
 
-Install and connect (Claude Desktop example — adjust the paths to your
-checkout; Muse and other MCP clients take the same command/args):
+**Stdio** is trusted-local — whoever can launch the process has the
+library file — but `--scope read` (or `VES_MCP_SCOPE=read`) narrows one
+agent to read-only. Install and connect (Claude Desktop example — adjust
+the paths to your checkout; Muse and other MCP clients take the
+same command/args):
 
 ```bash
 cd backend
@@ -455,13 +464,50 @@ pip install -r requirements-mcp.txt   # + requirements.txt for the HTTP API
 }
 ```
 
+**HTTP** serves streamable HTTP at `/mcp` (plus an unauthenticated,
+data-free `GET /health`) and **refuses to start without tokens**:
+
+```bash
+export VES_MCP_TOKENS='{
+  "<long-random-token-1>": {"name": "reader",  "scopes": ["read"]},
+  "<long-random-token-2>": {"name": "builder", "scopes": ["write"]},
+  "<long-random-token-3>": {"name": "boss",    "scopes": ["admin"]}
+}'
+python backend/mcp_server.py --transport http            # 127.0.0.1:8765
+python backend/mcp_server.py --transport http --host 0.0.0.0 --port 8765
+```
+
+Generate tokens with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+Single-token shortcut: `VES_MCP_TOKEN` (+ optional `VES_MCP_SCOPES`,
+default `read,write,admin`). Scopes are hierarchical:
+
+| Scope | Allows |
+|---|---|
+| `read` | guide, list/get, search, export, backup, resources |
+| `write` | read + create/update/rename/reorder/ungroup |
+| `admin` | write + deletes and restore (still `confirm=true`-gated) |
+
+Clients send `Authorization: Bearer <token>`; missing/invalid tokens get
+401, insufficient scope returns a tool error naming the required scope.
+Tokens are compared constant-time and never logged. Built-in per-token
+rate limiting (`VES_MCP_RATE_LIMIT`, requests/minute, default 300, 0
+disables) and restrictive CORS (no cross-origin access unless origins
+are allowlisted in `VES_MCP_CORS_ORIGINS`; `VES_MCP_ALLOWED_HOSTS`
+enables DNS-rebinding host checks behind a proxy). For local-only
+experiments, `--allow-unauthenticated-localhost` serves loopback without
+tokens — it is refused for non-loopback binds. **Do not expose the port
+to the internet raw**: bind loopback and terminate TLS at a reverse
+proxy (or use a tunnel/VPN), keep tokens secret, and prefer `read`/
+`write` tokens for everyday agents.
+
 `VES_DB_PATH` is optional (defaults to `backend/studio.db`, the same file
-the HTTP backend uses); `--db PATH` on the command line overrides it. Then
-ask your agent e.g. *"Use the studio tools to create a project explaining
-photosynthesis as a connected diagram."* Tests:
+the HTTP backend uses); `--db PATH` overrides it. Then ask your agent
+e.g. *"Use the studio tools to create a project explaining
+photosynthesis as a connected diagram with story steps."* Tests:
 `pip install -r requirements-dev.txt && python -m pytest tests/ -q`
-(protocol-level MCP tests spawn the real server; HTTP regression tests pin
-the FastAPI behavior).
+(protocol-level MCP tests spawn the real server over stdio and HTTP;
+HTTP regression tests pin the FastAPI behavior).
 
 ### Keyboard shortcuts
 
@@ -521,7 +567,7 @@ backend/
   app/main.py    FastAPI front door (HTTP API for the web UI)
   app/store.py   Shared library storage/search/backup (SQLite, stdlib only)
   app/objects.py Shared object/page validation + batch/diagram logic
-  mcp_server.py  MCP server (stdio) — agent front door onto the same library
+  mcp_server.py  MCP server (stdio + streamable HTTP) — agent front door onto the same library
   tests/         Protocol-level MCP tests + HTTP regression tests
 docs/ROADMAP.md  Vision, architecture, phased roadmap
 docs/KONVA-EVALUATION.md  Renderer benchmarks + Konva decision/triggers
@@ -636,7 +682,7 @@ stores an explicit camera.
 5. Animation & interactive explanation — presets + story/presentation mode ✓ (rAF runtime; GSAP/keyframe timeline later).
 6. Code Studio — sandboxed JavaScript per object/project ✓ (studio API v1; CodeMirror 6 editor, lazy chunk).
 7. Plugin system — manifest, permissions, isolated runtime ✓.
-8. Agent integration — AGENT.md + OpenAPI + MCP server (stdio, confirm-gated destructives) ✓; per-agent permissions/auth later.
+8. Agent integration — AGENT.md + OpenAPI + MCP server (stdio + streamable HTTP, token scopes, story/group tools, confirm-gated destructives) ✓.
 9. Import/export & reliability — migrations, backups, tests.
 
 ## Intentionally deferred
