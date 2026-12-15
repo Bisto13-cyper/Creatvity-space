@@ -21,13 +21,15 @@ interface Props {
   drawProgress?: number;
   /** Extra opacity multiplier (e.g. dimmed in step preview). */
   dimmed?: boolean;
+  /** Brief pulse after a search jump. */
+  highlighted?: boolean;
 }
 
 /**
  * DOM renderer for one object. Rendering is isolated behind this component so
  * a Konva/canvas renderer can replace it later without touching the model.
  */
-export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed }: Props) {
+export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted }: Props) {
   const p = object.properties;
   const style: React.CSSProperties = {
     left: object.position.x,
@@ -136,7 +138,7 @@ export function ObjectView({ object, selected, connectSource, showResize, locked
 
   return (
     <div
-      className={`obj obj-${object.type} ${selected ? 'is-selected' : ''} ${connectSource ? 'is-connect-source' : ''} ${locked ? 'is-locked' : ''}`}
+      className={`obj obj-${object.type} ${selected ? 'is-selected' : ''} ${connectSource ? 'is-connect-source' : ''} ${locked ? 'is-locked' : ''} ${highlighted ? 'is-search-highlight' : ''}`}
       style={style}
       onPointerDown={handlePointerDown}
       onClick={handleClick}

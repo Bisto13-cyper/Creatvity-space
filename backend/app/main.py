@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -229,3 +229,125 @@ def add_object(project_id: str, payload: ObjectIn) -> dict[str, Any]:
         page.setdefault("objects", []).append(obj)
         save_project(conn, project)
     return obj
+
+
+# --- Library search -------------------------------------------------------
+# Parses stored project JSON in Python and substring-matches extracted text.
+# Fine at local-library scale; if projects grow large, migrate the extracted
+# text into a SQLite FTS5 virtual table and query that instead.
+
+SEARCH_MAX_PROJECTS = 20
+SEARCH_MAX_MATCHES_PER_PROJECT = 5
+
+
+def _snippet(text: str, terms: list[str], radius: int = 56) -> str:
+    flat = " ".join(str(text).split())
+    lower = flat.lower()
+    first, first_len = -1, 0
+    for term in terms:
+        idx = lower.find(term)
+        if idx >= 0 and (first < 0 or idx < first):
+            first, first_len = idx, len(term)
+    if first < 0:
+        return flat[: radius * 2] + ("…" if len(flat) > radius * 2 else "")
+    start = max(0, first - radius)
+    end = min(len(flat), first + first_len + radius)
+    return ("…" if start > 0 else "") + flat[start:end] + ("…" if end < len(flat) else "")
+
+
+def _matches(terms: list[str], *texts: str) -> bool:
+    haystack = "\n".join(str(t) for t in texts).lower()
+    return all(term in haystack for term in terms)
+
+
+def _project_search_matches(project: dict[str, Any], terms: list[str]) -> list[dict[str, Any]]:
+    """Extract searchable text (objects, pages, steps, connections, groups)."""
+    matches: list[dict[str, Any]] = []
+
+    def add(kind: str, page: dict[str, Any], text: str, object_id: str | None = None) -> None:
+        if len(matches) < SEARCH_MAX_MATCHES_PER_PROJECT:
+            matches.append(
+                {
+                    "pageId": page.get("id"),
+                    "pageName": page.get("name"),
+                    "objectId": object_id,
+                    "kind": kind,
+                    "snippet": _snippet(text, terms),
+                }
+            )
+
+    for page in project.get("pages", []):
+        if not isinstance(page, dict):
+            continue
+        page_name = str(page.get("name") or "")
+        objects = [o for o in page.get("objects", []) if isinstance(o, dict)]
+        by_id = {o.get("id"): o for o in objects}
+
+        def obj_text(o: dict[str, Any]) -> str:
+            props = o.get("properties") or {}
+            return str(props.get("text") or "")
+
+        if _matches(terms, page_name):
+            add("page", page, page_name)
+        for obj in objects:
+            text = obj_text(obj)
+            if _matches(terms, text, str(obj.get("type") or ""), page_name):
+                add("object", page, text or str(obj.get("type") or ""), obj.get("id"))
+        for group in page.get("groups", []) or []:
+            if isinstance(group, dict) and _matches(terms, str(group.get("name") or "")):
+                add("group", page, str(group.get("name") or ""))
+        for conn in page.get("connections", []) or []:
+            if not isinstance(conn, dict):
+                continue
+            label = str(conn.get("label") or "")
+            endpoints = " ".join(
+                obj_text(by_id[e]) for e in (conn.get("fromId"), conn.get("toId")) if e in by_id
+            )
+            if _matches(terms, label, endpoints):
+                add("connection", page, label or endpoints)
+        for step in page.get("steps", []) or []:
+            if not isinstance(step, dict):
+                continue
+            text = f"{step.get('title') or ''}\n{step.get('note') or ''}"
+            if _matches(terms, text):
+                add("step", page, text)
+    return matches
+
+
+@app.get("/search")
+def search_library(q: str = Query(default="")) -> list[dict[str, Any]]:
+    """Search stored projects by name and content text.
+
+    Multi-word queries use AND semantics (every term must appear in an
+    entry). Returns at most SEARCH_MAX_PROJECTS projects (most recently
+    updated first), each with at most SEARCH_MAX_MATCHES_PER_PROJECT
+    matches. An empty/blank `q` is a 400 — there is nothing to search for.
+    A project whose *name* matches is included even with no content
+    matches (its `matches` list may then be empty).
+    """
+    terms = q.lower().split()
+    if not terms:
+        raise HTTPException(status_code=400, detail="Query parameter 'q' must not be empty")
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT id, name, updated_at, data FROM projects ORDER BY updated_at DESC"
+        ).fetchall()
+    results: list[dict[str, Any]] = []
+    for row in rows:
+        if len(results) >= SEARCH_MAX_PROJECTS:
+            break
+        try:
+            project = json.loads(row["data"])
+        except (ValueError, AttributeError):
+            continue
+        matches = _project_search_matches(project, terms)
+        if matches or _matches(terms, row["name"]):
+            results.append(
+                {
+                    "projectId": row["id"],
+                    "projectName": row["name"],
+                    "updatedAt": row["updated_at"],
+                    "matches": matches,
+                }
+            )
+    return results

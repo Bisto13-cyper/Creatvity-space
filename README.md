@@ -11,7 +11,7 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md).
 
-## Status: Phase 0/1 MVP + Phase 2 workspace + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + frontend↔backend sync
+## Status: Phase 0/1 MVP + Phase 2 workspace + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + frontend↔backend sync + search
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
@@ -152,10 +152,28 @@ The frontend and backend are wired together, local-first:
 - API base URL defaults to `http://localhost:8000`; override with
   `VITE_API_URL` (see `.env.example`).
 
+### Search (Ctrl/Cmd+K)
+
+- **🔍 Search** (toolbar) or **Ctrl/Cmd+K** opens a command-palette overlay
+  with two scopes. **In this project** searches object text/Markdown, object
+  types, page names, step titles + speaker notes, connection labels, and
+  group names — locally and instantly, so it works offline. Multi-word
+  queries require every word to match; title matches rank above body
+  matches; results are grouped by page with highlighted snippets.
+  ↑/↓ + Enter (or click) jumps: page switches if needed, the object/step is
+  selected, the camera glides to frame it, and it pulses briefly. Hidden
+  (👁) objects are findable and marked, but stay hidden — search never
+  silently unhides. Esc closes the overlay before any other Esc behavior.
+- **In library** searches every project stored in the backend
+  (`GET /search?q=…`, capped at 20 projects × 5 matches) and jumps into the
+  matched project/object, respecting the unsynced-changes confirmation.
+  Offline, that scope explains itself; project search keeps working.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
 |---|---|
+| Ctrl/Cmd+K | Search this project / library (↑↓ + Enter to jump) |
 | Ctrl/Cmd+Z · Ctrl+Shift+Z / Ctrl+Y | Undo · redo |
 | Shift/Ctrl/Cmd+click | Toggle object in selection |
 | Shift+drag (empty canvas) | Marquee select |
@@ -181,6 +199,7 @@ src/
     store.ts     State + undo/redo history + localStorage autosave
     api.ts       Typed backend client (offline vs HTTP errors, timeouts)
     sync.ts      Pure sync-decision logic (divergence detection)
+    search.ts    In-project search index, ranking, snippets
     useBackendSync.ts Local-first autosync, conflict state, library ops
   components/
     Sidebar.tsx    Project name, pages, object palette

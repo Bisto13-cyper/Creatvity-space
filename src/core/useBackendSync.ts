@@ -268,6 +268,7 @@ export function useBackendSync(project: Project, loadProject: (p: Project) => vo
   /* ---------- library operations ---------- */
 
   const listLibrary = useCallback((): Promise<ProjectSummary[]> => api.listProjects(), []);
+  const searchLibrary = useCallback((query: string) => api.searchLibrary(query), []);
 
   const openLibraryProject = useCallback(
     async (id: string) => {
@@ -342,6 +343,7 @@ export function useBackendSync(project: Project, loadProject: (p: Project) => vo
      *  creating the library entry even before any edit. */
     syncNow: () => pushNow(true),
     listLibrary,
+    searchLibrary,
     openLibraryProject,
     deleteLibraryProject,
     saveCopyAsNew,

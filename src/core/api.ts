@@ -50,6 +50,21 @@ export interface ApiClientOptions {
   timeoutMs?: number;
 }
 
+export interface LibrarySearchMatch {
+  pageId: string | null;
+  pageName: string | null;
+  objectId: string | null;
+  kind: 'object' | 'page' | 'step' | 'connection' | 'group';
+  snippet: string;
+}
+
+export interface LibrarySearchResult {
+  projectId: string;
+  projectName: string;
+  updatedAt: string;
+  matches: LibrarySearchMatch[];
+}
+
 export interface ApiClient {
   baseUrl: string;
   health(): Promise<boolean>;
@@ -58,6 +73,8 @@ export interface ApiClient {
   getProject(id: string): Promise<Project>;
   updateProject(id: string, project: Project): Promise<Project>;
   deleteProject(id: string): Promise<void>;
+  /** Search stored projects by name/content. Empty query rejects (400). */
+  searchLibrary(query: string): Promise<LibrarySearchResult[]>;
 }
 
 export function createApiClient(options: ApiClientOptions = {}): ApiClient {
@@ -118,6 +135,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       }),
     deleteProject: (id) =>
       request<void>(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    searchLibrary: (query) =>
+      request<LibrarySearchResult[]>(`/search?q=${encodeURIComponent(query)}`),
   };
 }
 

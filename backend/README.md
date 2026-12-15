@@ -29,6 +29,7 @@ The SQLite database is created automatically at `backend/studio.db`
 | GET | `/projects/{id}` | Fetch the full project document |
 | PUT | `/projects/{id}` | Replace the project document |
 | DELETE | `/projects/{id}` | Delete a project |
+| GET | `/search?q=…` | Search projects by name/content (AND terms; ≤20 projects × 5 matches; empty `q` → 400) |
 | GET | `/projects/{id}/pages` | Page summaries (counts, not full content) |
 | GET | `/projects/{id}/objects` | All objects flattened across pages (agent read view) |
 | POST | `/projects/{id}/objects` | Add one object to a page: `{"page_id": "...", "object": {...}}` |
@@ -45,5 +46,10 @@ for divergence detection.
 
 - **Authentication/authorization** — intentionally absent in the local-first
   MVP. Add before any hosted or multi-user deployment.
-- File/asset storage, search indexing, migrations, MCP adapter — later phases
+- File/asset storage, FTS search indexing, migrations, MCP adapter — later phases
   (see `../docs/ROADMAP.md`).
+
+Search parses stored project JSON and substring-matches extracted text
+(object text, page names, step titles/notes, connection labels, group
+names). That is fine at local-library scale; migrate to SQLite FTS5 if
+projects grow large.

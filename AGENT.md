@@ -145,6 +145,7 @@ are in workspace units; `position` is the object's top-left corner.
 | PUT | `/projects/{id}` | Replace the document (after validating) |
 | DELETE | `/projects/{id}` | Delete — destructive; confirm with the user first |
 | GET | `/projects/{id}/pages` | Page summaries with object/connection counts |
+| GET | `/search?q=…` | Search stored projects by name + content text (objects, pages, steps, connections, groups). Multi-word = AND. Returns `[{projectId, projectName, updatedAt, matches: [{pageId, pageName, objectId, kind, snippet}]}]`, max 20 projects × 5 matches, most recently updated first. Empty `q` → 400. A project-name match is included even with empty `matches`. |
 | GET | `/projects/{id}/objects` | All objects flattened, each with `pageId`/`pageName` — best first read |
 | POST | `/projects/{id}/objects` | Add one object: `{"page_id": "…", "object": {…}}` (id auto-generated if omitted; duplicate ids rejected with 409) |
 

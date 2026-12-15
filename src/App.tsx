@@ -5,6 +5,9 @@ import { LayersPanel } from './components/LayersPanel';
 import { StepsPanel } from './components/StepsPanel';
 import { Presentation } from './components/Presentation';
 import { LibraryModal } from './components/LibraryModal';
+import { SearchOverlay } from './components/SearchOverlay';
+import type { SearchResult } from './core/search';
+import type { LibrarySearchMatch } from './core/api';
 import { ObjectView } from './components/ObjectView';
 import { useProjectStore } from './core/store';
 import { useBackendSync } from './core/useBackendSync';
@@ -61,6 +64,12 @@ export default function App() {
   const { project } = store;
   const sync = useBackendSync(project, store.loadProject);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [highlightIds, setHighlightIds] = useState<string[]>([]);
+  const [searchNote, setSearchNote] = useState<string | null>(null);
+  const highlightTimer = useRef<number | null>(null);
+  /** Library-search jump waiting for the target project to load. */
+  const pendingJump = useRef<{ pageId: string | null; objectId: string | null } | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   /** Group the user has double-clicked into: members select individually. */
   const [enteredGroupId, setEnteredGroupId] = useState<string | null>(null);
@@ -491,6 +500,151 @@ export default function App() {
     setPlayback(null);
   }, []);
 
+  /* ---------- search jump ---------- */
+
+  const frameObjects = useCallback(
+    (objects: StudioObject[]) => {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect || objects.length === 0) return;
+      tweenView(fitCamera(boundsOf(objects), { width: rect.width, height: rect.height }, 90, 1.25));
+    },
+    [tweenView],
+  );
+
+  const pulseHighlight = useCallback((ids: string[]) => {
+    setHighlightIds(ids);
+    if (highlightTimer.current) window.clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlightIds([]), 1900);
+  }, []);
+
+  /**
+   * Jump to a search target inside `proj` (current or just-loaded library
+   * project): switch page, select, frame with camera tween, pulse highlight.
+   * Hidden objects stay hidden — selected/framed, with a note, never
+   * silently unhidden.
+   */
+  const performSearchJump = useCallback(
+    (
+      proj: Project,
+      target: {
+        pageId: string;
+        objectId?: string;
+        objectIds?: string[];
+        stepIndex?: number;
+        kind: SearchResult['kind'];
+        hidden?: boolean;
+      },
+    ) => {
+      const targetPage = proj.pages.find((pg) => pg.id === target.pageId) ?? proj.pages[0];
+      if (!targetPage) return;
+      if (proj.activePageId !== targetPage.id) {
+        store.replace({ ...proj, activePageId: targetPage.id });
+      }
+      setConnectFrom(null);
+      setDrawMode(false);
+
+      if (target.kind === 'step' && target.stepIndex !== undefined) {
+        const step = (targetPage.steps ?? [])[target.stepIndex];
+        setPreviewStepIndex(target.stepIndex);
+        setSelectedIds(step?.objectIds ?? []);
+        setEnteredGroupId(null);
+        startPlayback(enteringAtStep(targetPage, target.stepIndex));
+        const revealed = revealedAtStep(targetPage, target.stepIndex);
+        frameObjects(targetPage.objects.filter((o) => revealed.has(o.id)));
+        pulseHighlight(step?.objectIds ?? []);
+        setSearchNote(null);
+        return;
+      }
+      setPreviewStepIndex(null);
+      setPlayback(null);
+
+      const ids = target.objectId ? [target.objectId] : (target.objectIds ?? []);
+      const objects = targetPage.objects.filter((o) => ids.includes(o.id));
+      setSelectedIds(objects.map((o) => o.id));
+      const single = objects.length === 1 ? objects[0] : null;
+      setEnteredGroupId(single?.groupId ?? null);
+      if (objects.length > 0) frameObjects(objects);
+      else if (target.kind === 'page') {
+        frameObjects(targetPage.objects.filter((o) => o.visible !== false));
+      }
+      pulseHighlight(objects.map((o) => o.id));
+      const anyHidden =
+        target.hidden === true ||
+        objects.some(
+          (o) =>
+            o.visible === false ||
+            (!!o.groupId &&
+              targetPage.groups.find((g) => g.id === o.groupId)?.visible === false),
+        );
+      setSearchNote(
+        anyHidden
+          ? '👁 That object is hidden — it stays hidden, but it is selected. Use the eye in Layers to show it.'
+          : null,
+      );
+    },
+    [store, frameObjects, pulseHighlight, startPlayback],
+  );
+
+  const jumpToSearchResult = useCallback(
+    (result: SearchResult) => {
+      setSearchOpen(false);
+      performSearchJump(project, {
+        pageId: result.pageId,
+        objectId: result.objectId,
+        objectIds: result.objectIds,
+        stepIndex: result.stepIndex,
+        kind: result.kind,
+        hidden: result.hidden,
+      });
+    },
+    [performSearchJump, project],
+  );
+
+  const jumpToLibraryMatch = useCallback(
+    async (projectId: string, match: LibrarySearchMatch) => {
+      const target = { pageId: match.pageId, objectId: match.objectId };
+      if (projectId === project.id || projectId === sync.backendId) {
+        setSearchOpen(false);
+        performSearchJump(project, {
+          pageId: match.pageId ?? project.activePageId,
+          objectId: match.objectId ?? undefined,
+          kind: match.kind,
+        });
+        return;
+      }
+      if (
+        sync.hasPendingChanges &&
+        !window.confirm(
+          'Your current project has changes not yet synced to the library. Opening another project replaces the local copy — export first if you want to keep them. Continue?',
+        )
+      ) {
+        return;
+      }
+      pendingJump.current = target;
+      setSearchOpen(false);
+      try {
+        await sync.openLibraryProject(projectId);
+      } catch {
+        pendingJump.current = null;
+        window.alert('Could not open that library project — is the backend still running?');
+      }
+    },
+    [performSearchJump, project, sync],
+  );
+
+  // After a library project loads, complete the pending search jump.
+  useEffect(() => {
+    const pending = pendingJump.current;
+    if (!pending) return;
+    pendingJump.current = null;
+    performSearchJump(project, {
+      pageId: pending.pageId ?? project.activePageId,
+      objectId: pending.objectId ?? undefined,
+      kind: pending.objectId ? 'object' : 'page',
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id]);
+
   const addStep = () => {
     const steps = page.steps ?? [];
     const step = {
@@ -868,6 +1022,12 @@ export default function App() {
       return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
     };
     const down = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (!presenting) setSearchOpen((cur) => !cur);
+        return;
+      }
+      if (searchOpen || presenting) return; // overlay/presentation own keys (Esc closes overlay first)
       if (e.code === 'Space' && !isTyping()) spaceDown.current = true;
       if (isTyping()) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -924,7 +1084,7 @@ export default function App() {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode, previewStepIndex, playback, exitStepPreview]);
+  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode, previewStepIndex, playback, exitStepPreview, searchOpen, presenting]);
 
   const center = (o: StudioObject) => ({
     x: o.position.x + o.size.width / 2,
@@ -1034,6 +1194,13 @@ export default function App() {
           </div>
           <div className="toolbar-group">
             <button
+              className="btn"
+              onClick={() => setSearchOpen(true)}
+              title="Search this project and the library (Ctrl+K)"
+            >
+              🔍 Search
+            </button>
+            <button
               className="btn present-btn"
               onClick={() => {
                 exitStepPreview();
@@ -1094,6 +1261,14 @@ export default function App() {
             </button>
             <button className="banner-btn" onClick={() => void sync.resolveConflict('mine')}>
               Keep mine (overwrite library)
+            </button>
+          </div>
+        )}
+        {searchNote && (
+          <div className="connect-banner is-search-banner" role="status">
+            {searchNote}{' '}
+            <button className="banner-btn" onClick={() => setSearchNote(null)}>
+              Dismiss
             </button>
           </div>
         )}
@@ -1200,6 +1375,7 @@ export default function App() {
                   animationStyle={sample ? sampleToStyle(sample) : undefined}
                   drawProgress={sample?.drawProgress}
                   dimmed={revealedInPreview !== null && !revealedInPreview.has(obj.id)}
+                  highlighted={highlightIds.includes(obj.id)}
                 />
               );
             })}
@@ -1235,7 +1411,7 @@ export default function App() {
           <span>{page.connections.length} connections</span>
           <span>{selectedIds.length} selected</span>
           <span className="muted">
-            P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group/note · ▶ Present tells the story
+            Ctrl+K search · P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group/note · ▶ Present tells the story
           </span>
           <span className="muted">{sync.statusLabel} · format v{project.version}</span>
         </footer>
@@ -1297,6 +1473,17 @@ export default function App() {
           onPreviewAnimation={previewAnimation}
         />
       </div>
+
+      {searchOpen && (
+        <SearchOverlay
+          project={project}
+          backendOnline={sync.online}
+          onClose={() => setSearchOpen(false)}
+          onJump={jumpToSearchResult}
+          searchLibrary={sync.searchLibrary}
+          onLibraryJump={(projectId, match) => void jumpToLibraryMatch(projectId, match)}
+        />
+      )}
 
       {libraryOpen && (
         <LibraryModal
