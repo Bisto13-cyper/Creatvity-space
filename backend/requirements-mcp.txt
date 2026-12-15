@@ -1,0 +1,4 @@
+# MCP server (backend/mcp_server.py) — official Model Context Protocol SDK.
+# Install alongside requirements.txt if you also run the FastAPI backend;
+# the MCP server itself needs only this (storage/domain logic is stdlib).
+mcp>=2,<3

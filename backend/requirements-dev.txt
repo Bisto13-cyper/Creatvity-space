@@ -1,0 +1,5 @@
+# Test-only dependencies (backend/tests/). Not needed to run the app.
+-r requirements.txt
+-r requirements-mcp.txt
+httpx>=0.27
+pytest>=8

@@ -307,6 +307,39 @@ identity as data to keep, not delete (import normalizes it to
    assumptions) and respect its caps. Import truncates code over 50k chars
    and drops non-string code/invalid triggers, with warnings.
 
+## MCP server (preferred agent interface)
+
+If you are connected through the studio's MCP server
+(`backend/mcp_server.py`, stdio), use its tools instead of hand-editing
+JSON: they enforce every rule in this file server-side.
+
+- Start with `get_studio_guide` (or the `studio://guide` resource) if you
+  have not seen the object model.
+- Read: `list_projects`, `get_project` (summary or `full=true`),
+  `list_pages`, `list_objects`, `get_object`, `list_connections`,
+  `search_library`. `studio://projects/{id}` serves the full document.
+- Build: `create_project` (`blank`/`starter`), `create_page` (nest with
+  `parent_page_id`, then add a portal container), `create_object`,
+  `update_object`, and especially **`create_diagram`** — objects with
+  `temp_id`s plus connections referencing them, validated all-or-nothing
+  (≤100 objects / ≤200 connections per call). `create_objects` is the
+  connection-free batch.
+- Destructive tools (`delete_project`, `delete_page`, `delete_object`,
+  `delete_connection`, `restore_backup`) do nothing without
+  `confirm=true`. Ask the user first; suggest `backup_library` before
+  large deletions. Page deletion reparents nested pages up and unlinks
+  portals; object deletion prunes connections/steps; locked objects
+  refuse edits/deletion.
+- Validation mirrors the app: unknown types/properties, bad colors,
+  disallowed image schemes, oversized text, and invalid portals are
+  rejected with a message saying how to fix the call — nothing is
+  half-applied. You cannot create `plugin` objects (host-stamped identity).
+- `code`/`code_trigger` you set are inert data: the server never executes
+  them; they run only in the app's sandbox at the user's request.
+- The server shares the app's library. If the user has the project open,
+  your edits may surface as a conflict banner for them — coordinate large
+  changes, and verify with `get_project`/`list_objects` afterwards.
+
 ## Backend API (local, default http://localhost:8000)
 
 | Method | Path | Use |

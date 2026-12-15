@@ -492,6 +492,21 @@ Tasks:
 
 **Deliverable:** An AI Agent can understand a project and perform supported operations through documented interfaces.
 
+**Status:** Implemented. `AGENT.md` agent specification; REST/OpenAPI
+backend (`/docs`); library search; and an MCP server
+(`backend/mcp_server.py`, stdio, official `mcp` SDK) with 24 tools —
+projects, nested pages, objects, atomic batch/diagram creation
+(temp-id connections), search, export, backup/restore — plus
+`studio://guide` / `studio://projects` resources. Sensitive operations
+are confirm-gated (`confirm=true`), writes reuse the app's validation
+rules, and project/plugin code is never executed server-side. The MCP
+server and HTTP API share one SQLite library via `backend/app/store.py`.
+Deliberately not yet: per-agent permissions/authentication (local-only
+trust boundary, same as the backend), hosted/remote MCP transport, and
+testing against multiple third-party agents beyond the SDK client +
+raw JSON-RPC protocol tests in `backend/tests/`. See README “Agent MCP
+server” and `AGENT.md`.
+
 ## Phase 9 — Import, Export & Reliability
 
 **Goal:** Prepare the application for serious everyday use.

@@ -2,6 +2,9 @@
 
 Local FastAPI + SQLite service. Stores projects as versioned JSON with
 queryable metadata, and exposes agent-friendly endpoints over pages/objects.
+The same library is also served to AI agents over MCP (`mcp_server.py`,
+below); both front doors share `app/store.py` (persistence/search/backup)
+and `app/objects.py` (validation/batch logic).
 
 ## Run
 
@@ -49,7 +52,7 @@ for divergence detection.
 
 - **Authentication/authorization** — intentionally absent in the local-first
   MVP. Add before any hosted or multi-user deployment.
-- File/asset storage, FTS search indexing, migrations, MCP adapter — later phases
+- File/asset storage, FTS search indexing, migrations — later phases
   (see `../docs/ROADMAP.md`).
 
 Search parses stored project JSON and substring-matches extracted text
@@ -64,3 +67,36 @@ restores, so bundles move freely between the app, this API, and machines.
 Restore never overwrites: a project whose id already exists is created as a
 copy with a fresh id and a “ (copy)” name, and the response reports
 `{created, skipped, errors}`.
+
+## MCP server (agents)
+
+`mcp_server.py` exposes the library to AI agents over the Model Context
+Protocol (stdio transport, official `mcp` SDK): 24 tools (projects, nested
+pages, objects, atomic batch/diagram creation, connections, search,
+export, backup/restore) plus `studio://guide` and `studio://projects`
+resources. Destructive tools require `confirm=true`; writes are validated
+with the app's own rules; project/plugin code is never executed.
+
+```bash
+pip install -r requirements-mcp.txt
+python mcp_server.py            # speaks MCP on stdin/stdout (no listener)
+python mcp_server.py --db /path/to/studio.db   # or set VES_DB_PATH
+```
+
+Client configuration examples (Claude Desktop, Muse) are in the
+top-level `README.md` ("Agent MCP server"); agent-facing rules are in
+`../AGENT.md`. Threat model: local-only — whoever can launch the server
+has full library access, same as this HTTP API today. Authentication is
+future hosted/multi-user work.
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests/ -q
+```
+
+`tests/test_mcp_server.py` spawns the real MCP server and speaks protocol
+to it (handshake, tools/resources, create→diagram→search round-trip,
+confirm-gating, validation); `tests/test_backend_api.py` pins the HTTP
+behavior with FastAPI's TestClient. Both use throwaway databases.

@@ -11,7 +11,7 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md).
 
-## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots)
+## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots)
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
@@ -405,6 +405,60 @@ beyond host-rendered cards and palette buttons, no network access by
 design, plugins are per-browser, and there is no marketplace/signing yet —
 only install plugins whose permissions you accept.
 
+### Agent MCP server (Phase 8)
+
+An AI agent can work with your library directly over the
+[Model Context Protocol](https://modelcontextprotocol.io):
+`backend/mcp_server.py` is a stdio MCP server (official `mcp` Python SDK)
+sharing the **same SQLite library** as the FastAPI backend, so projects an
+agent creates appear in the app's 📚 Library, and if a project is open in
+the UI while an agent edits it you get the usual conflict banner instead of
+a silent overwrite.
+
+**24 tools**, grouped: guide (`get_studio_guide`), projects
+(list/get/create/rename/delete), pages (list/create/rename/delete, nesting
+included), objects (list/get/create/update/delete), batch building
+(`create_objects`, and `create_diagram` — objects + connections with temp
+ids, validated all-or-nothing), connections, `search_library`,
+`export_project`, `backup_library`, `restore_backup`. Resources:
+`studio://guide`, `studio://projects`, `studio://projects/{id}`.
+
+Safety: local-only stdio (no network listener — whoever can launch the
+server has library access, same trust boundary as the backend today);
+destructive tools do nothing without `confirm=true`; writes are validated
+with the app's own rules (types, caps, colors, image-src, locked objects,
+portal rules) and fail with actionable messages; project/plugin code is
+never executed by the server.
+
+Install and connect (Claude Desktop example — adjust the paths to your
+checkout; Muse and other MCP clients take the same command/args):
+
+```bash
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-mcp.txt   # + requirements.txt for the HTTP API
+```
+
+```json
+{
+  "mcpServers": {
+    "visual-explanation-studio": {
+      "command": "/absolute/path/to/Creatvity-space/backend/.venv/bin/python",
+      "args": ["/absolute/path/to/Creatvity-space/backend/mcp_server.py"],
+      "env": { "VES_DB_PATH": "/absolute/path/to/Creatvity-space/backend/studio.db" }
+    }
+  }
+}
+```
+
+`VES_DB_PATH` is optional (defaults to `backend/studio.db`, the same file
+the HTTP backend uses); `--db PATH` on the command line overrides it. Then
+ask your agent e.g. *"Use the studio tools to create a project explaining
+photosynthesis as a connected diagram."* Tests:
+`pip install -r requirements-dev.txt && python -m pytest tests/ -q`
+(protocol-level MCP tests spawn the real server; HTTP regression tests pin
+the FastAPI behavior).
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -459,7 +513,11 @@ src/
     ObjectView.tsx DOM renderer for one object (isolated rendering layer)
   App.tsx        Workspace: pan/zoom canvas, drag/resize, connections, toolbar
 backend/
-  app/main.py    FastAPI + SQLite (stdlib sqlite3), agent-friendly endpoints
+  app/main.py    FastAPI front door (HTTP API for the web UI)
+  app/store.py   Shared library storage/search/backup (SQLite, stdlib only)
+  app/objects.py Shared object/page validation + batch/diagram logic
+  mcp_server.py  MCP server (stdio) — agent front door onto the same library
+  tests/         Protocol-level MCP tests + HTTP regression tests
 docs/ROADMAP.md  Vision, architecture, phased roadmap
 AGENT.md         How AI agents should read/modify projects safely
 ```
@@ -569,8 +627,8 @@ stores an explicit camera.
 4. Connections & advanced structures — flowcharts, composite structures, custom nodes.
 5. Animation & interactive explanation — presets + story/presentation mode ✓ (rAF runtime; GSAP/keyframe timeline later).
 6. Code Studio — sandboxed JavaScript per object/project ✓ (studio API v1; CodeMirror editor upgrade later).
-7. Plugin system — manifest, permissions, isolated runtime.
-8. Agent integration — permissions, OpenAPI, MCP evaluation.
+7. Plugin system — manifest, permissions, isolated runtime ✓.
+8. Agent integration — AGENT.md + OpenAPI + MCP server (stdio, confirm-gated destructives) ✓; per-agent permissions/auth later.
 9. Import/export & reliability — migrations, backups, tests.
 
 ## Intentionally deferred
