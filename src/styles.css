@@ -612,3 +612,41 @@ button.breadcrumb-crumb.is-link:hover { background: var(--panel-2); color: var(-
 }
 .plugin-toast.is-warn { border-color: #ffb020; }
 .plugin-toast.is-error { border-color: var(--danger); }
+
+/* Browser-test fixes: portal label, page actions, narrow viewports */
+/* Portal pill sits at the bottom; keep the container title clear of it and
+   truncate long titles instead of wrapping under the pill. */
+.obj-container { position: relative; overflow: hidden; }
+.obj-container-title {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding-bottom: 30px;
+}
+/* Page actions overlay the row end on hover/active instead of squeezing the
+   page name to a few characters. */
+.page-actions {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  background: var(--panel-2); border-radius: 7px; padding: 1px;
+}
+.page-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Narrow windows: shrink side panels and let the toolbar/status wrap so the
+   canvas keeps usable width instead of overflowing horizontally. */
+@media (max-width: 1100px) {
+  .sidebar { width: 196px; flex-basis: 196px; padding: 12px; }
+  .right-panel { width: 232px; flex-basis: 232px; }
+  .toolbar { padding: 8px; }
+  .statusbar { flex-wrap: wrap; gap: 6px 12px; }
+}
+@media (max-width: 760px) {
+  .sidebar { width: 150px; flex-basis: 150px; padding: 10px; }
+  .right-panel { display: none; }
+  .palette { grid-template-columns: 1fr; }
+  .brand-sub, .sidebar-foot { display: none; }
+}
+.page-row.is-active .page-actions { display: none; }
+.page-row:hover .page-actions, .page-row:focus-within .page-actions { display: inline-flex; }
+@media (max-width: 760px) {
+  .app { overflow: hidden; }
+  .toolbar-group { flex-wrap: wrap; }
+  .btn { padding: 6px 8px; font-size: 12px; }
+  .workspace-wrap { overflow: hidden; }
+}

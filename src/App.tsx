@@ -158,6 +158,10 @@ export default function App() {
   const fileRef = useRef<HTMLInputElement>(null);
   const drag = useRef<DragState | null>(null);
   const spaceDown = useRef(false);
+  // Manual double-click detection: pointer capture on the canvas retargets
+  // click/dblclick away from objects, so the native dblclick never fires.
+  const lastObjectTap = useRef<{ id: string; time: number } | null>(null);
+  const doubleClickRef = useRef<(obj: StudioObject) => void>(() => {});
 
   const page: Page = useMemo(
     () => project.pages.find((p) => p.id === project.activePageId) ?? project.pages[0],
@@ -1140,6 +1144,17 @@ export default function App() {
       selectIds([obj.id], true);
       return; // toggle only; no drag on a modifier click
     }
+    if (e.button === 0) {
+      const now = performance.now();
+      const last = lastObjectTap.current;
+      if (last && last.id === obj.id && now - last.time < 450) {
+        lastObjectTap.current = null;
+        setSelectedIds(expandToGroups([obj.id]));
+        doubleClickRef.current(obj);
+        return;
+      }
+      lastObjectTap.current = { id: obj.id, time: now };
+    }
     if (enteredGroupId && obj.groupId !== enteredGroupId) setEnteredGroupId(null);
     const nextSelection = selectedIds.includes(obj.id) ? selectedIds : expandToGroups([obj.id]);
     if (!selectedIds.includes(obj.id)) setSelectedIds(nextSelection);
@@ -1187,6 +1202,8 @@ export default function App() {
       }, 0);
     }
   };
+
+  doubleClickRef.current = onObjectDoubleClick;
 
   const onToggleTask = (obj: StudioObject, lineIndex: number) => {
     if (isLocked(obj)) return;
@@ -2217,7 +2234,6 @@ export default function App() {
                   connectSource={obj.id === connectFrom}
                   onPointerDown={onObjectPointerDown}
                   onResizePointerDown={onResizePointerDown}
-                  onDoubleClick={onObjectDoubleClick}
                   onToggleTask={onToggleTask}
                   animationStyle={sample ? sampleToStyle(sample) : undefined}
                   drawProgress={sample?.drawProgress}
