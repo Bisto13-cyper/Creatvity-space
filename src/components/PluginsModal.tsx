@@ -7,6 +7,7 @@ import {
   type PluginManifest,
 } from '../core/plugins';
 import type { PluginLogEntry, PluginRuntimeState } from '../core/usePlugins';
+import { CodeEditor } from './CodeEditor';
 
 interface Props {
   installed: InstalledPlugin[];
@@ -146,7 +147,7 @@ export function PluginsModal(p: Props) {
                   )}
                   {state?.error && <span className="library-error">Failed to load: {state.error}</span>}
                   {showSourceId === m.id && (
-                    <pre className="plugin-source">{m.entry}</pre>
+                    <CodeEditor className="plugin-source" language="javascript" readOnly ariaLabel={`Source of ${m.name}`} value={m.entry} />
                   )}
                 </div>
                 <div className="library-item-actions">
@@ -217,7 +218,7 @@ export function PluginsModal(p: Props) {
                     {already ? 'Reinstall' : 'Install & enable'}
                   </button>
                 </div>
-                {showSourceId === m.id && <pre className="plugin-source">{m.entry}</pre>}
+                {showSourceId === m.id && <CodeEditor className="plugin-source" language="javascript" readOnly ariaLabel={`Source of ${m.name}`} value={m.entry} />}
               </li>
             );
           })}

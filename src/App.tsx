@@ -167,6 +167,10 @@ export default function App() {
     () => project.pages.find((p) => p.id === project.activePageId) ?? project.pages[0],
     [project],
   );
+  const objectsById = useMemo(
+    () => new Map(page.objects.map((o) => [o.id, o])),
+    [page.objects],
+  );
   const groupById = useMemo(() => new Map(page.groups.map((g) => [g.id, g])), [page.groups]);
   const selectedObjects = useMemo(
     () => page.objects.filter((o) => selectedIds.includes(o.id)),
@@ -1198,6 +1202,9 @@ export default function App() {
         if (el instanceof HTMLTextAreaElement) {
           el.focus();
           el.setSelectionRange(el.value.length, el.value.length);
+        } else {
+          // CodeMirror host: focus its contenteditable surface.
+          el?.querySelector<HTMLElement>('.cm-content')?.focus();
         }
       }, 0);
     }
@@ -1233,6 +1240,23 @@ export default function App() {
       moved: false,
     };
   };
+
+  // Stable handler identities so memoized ObjectViews don't re-render on
+  // every pan/zoom frame; the ref always points at the latest closures.
+  const objectHandlersRef = useRef({ onObjectPointerDown, onResizePointerDown, onToggleTask });
+  objectHandlersRef.current = { onObjectPointerDown, onResizePointerDown, onToggleTask };
+  const stableObjectPointerDown = useCallback(
+    (e: PointerEvent, obj: StudioObject) => objectHandlersRef.current.onObjectPointerDown(e, obj),
+    [],
+  );
+  const stableResizePointerDown = useCallback(
+    (e: PointerEvent, obj: StudioObject) => objectHandlersRef.current.onResizePointerDown(e, obj),
+    [],
+  );
+  const stableToggleTask = useCallback(
+    (obj: StudioObject, lineIndex: number) => objectHandlersRef.current.onToggleTask(obj, lineIndex),
+    [],
+  );
 
   const onPointerMove = (e: PointerEvent) => {
     const d = drag.current;
@@ -1715,7 +1739,7 @@ export default function App() {
   useEffect(() => {
     const isTyping = () => {
       const el = document.activeElement;
-      return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
+      return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el instanceof HTMLElement && el.isContentEditable);
     };
     const down = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -2184,8 +2208,8 @@ export default function App() {
                 </marker>
               </defs>
               {page.connections.map((c) => {
-                const from = page.objects.find((o) => o.id === c.fromId);
-                const to = page.objects.find((o) => o.id === c.toId);
+                const from = objectsById.get(c.fromId);
+                const to = objectsById.get(c.toId);
                 if (!from || !to || !isVisible(from) || !isVisible(to)) return null;
                 const a = center(from);
                 const b = center(to);
@@ -2232,9 +2256,9 @@ export default function App() {
                   showResize={selectedIds.length === 1 && selectedIds[0] === obj.id && !isLocked(obj)}
                   locked={isLocked(obj)}
                   connectSource={obj.id === connectFrom}
-                  onPointerDown={onObjectPointerDown}
-                  onResizePointerDown={onResizePointerDown}
-                  onToggleTask={onToggleTask}
+                  onPointerDown={stableObjectPointerDown}
+                  onResizePointerDown={stableResizePointerDown}
+                  onToggleTask={stableToggleTask}
                   animationStyle={sample ? sampleToStyle(sample) : undefined}
                   drawProgress={sample?.drawProgress}
                   dimmed={revealedInPreview !== null && !revealedInPreview.has(obj.id)}

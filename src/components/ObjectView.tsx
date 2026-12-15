@@ -1,4 +1,4 @@
-import type { MouseEvent, PointerEvent } from 'react';
+import { memo, type MouseEvent, type PointerEvent } from 'react';
 import type { StudioObject } from '../core/types';
 import { renderMarkdown } from '../core/markdown';
 import { strokePath } from '../core/drawing';
@@ -35,8 +35,11 @@ interface Props {
 /**
  * DOM renderer for one object. Rendering is isolated behind this component so
  * a Konva/canvas renderer can replace it later without touching the model.
+ * Memoized: pan/zoom re-renders App every frame, and with hundreds of
+ * objects re-rendering each one per frame is the DOM renderer's main cost
+ * (see docs/KONVA-EVALUATION.md). Callers must pass stable callbacks.
  */
-export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, portalLabel, pluginActive }: Props) {
+export const ObjectView = memo(function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, portalLabel, pluginActive }: Props) {
   const p = object.properties;
   const style: React.CSSProperties = {
     left: object.position.x,
@@ -198,4 +201,4 @@ export function ObjectView({ object, selected, connectSource, showResize, locked
       )}
     </div>
   );
-}
+});

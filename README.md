@@ -304,8 +304,12 @@ that opaque-origin frame); a script can read its own bootstrap/nonce, but
 that buys nothing — every request is still validated and capped host-side;
 and a tight synchronous loop relies on the host timer + frame removal,
 which browsers isolate well but which is ultimately the browser's sandbox
-doing the work. The editor is a dependency-free textarea for now, isolated
-in `CodeStudio.tsx` so CodeMirror 6 can slot in later.
+doing the work. The editor is **CodeMirror 6** (JavaScript highlighting,
+line numbers, bracket matching/closing, in-editor search with Ctrl/Cmd+F,
+Ctrl/Cmd+Enter to run, Tab indent), lazy-loaded as its own chunk so the
+main bundle stays lean, with a plain-textarea fallback if the chunk fails
+to load. The same editor (Markdown mode) edits notes in the inspector,
+and a read-only instance shows plugin source in the plugin manager.
 
 ### Plugins — sandboxed extensions (Phase 7)
 
@@ -506,7 +510,8 @@ src/
     LayersPanel.tsx Layers: reorder, visibility, lock, groups
     StepsPanel.tsx  Story steps: add/rename/note/reorder/preview
     Presentation.tsx Read-only story mode: reveal, camera tween, controls, code triggers
-    CodeStudio.tsx  Code drawer: editor (textarea; CM6 later), examples, console
+    CodeStudio.tsx  Code drawer: CodeMirror 6 editor, examples, console
+    CodeEditor.tsx  Lazy CM6 wrapper (textarea fallback); CmEditor.tsx is the chunk
     PluginsModal.tsx Plugin manager: install review, enable/disable, console
     LibraryModal.tsx Library: open/delete/save-copy/new, backup/restore, snapshots
     ImportModal.tsx Import validation report / restore summary
@@ -519,14 +524,17 @@ backend/
   mcp_server.py  MCP server (stdio) — agent front door onto the same library
   tests/         Protocol-level MCP tests + HTTP regression tests
 docs/ROADMAP.md  Vision, architecture, phased roadmap
+docs/KONVA-EVALUATION.md  Renderer benchmarks + Konva decision/triggers
 AGENT.md         How AI agents should read/modify projects safely
 ```
 
-The object model is independent of rendering. Phase 0 validates the core with
-an SVG/DOM hybrid (DOM objects + SVG connectors), so dependencies stay minimal
-— **no Konva or React Flow yet**. When freeform canvas performance or
-node-diagram features demand it, those renderers slot in behind
-`ObjectView`/the connections layer without changing saved projects. Styling is
+The object model is independent of rendering. The renderer is an SVG/DOM
+hybrid (DOM objects + SVG connectors) — **no Konva or React Flow**, by
+measured decision: `docs/KONVA-EVALUATION.md` benchmarks 100–2,000-object
+projects (60 fps pan/zoom/drag to ~1,000 objects; memoization landed with
+the evaluation) and lists the trigger conditions for a future Konva
+hybrid behind `ObjectView`/the connections layer, without changing saved
+projects. Styling is
 hand-written CSS (dark studio theme) rather than Tailwind for the same reason:
 light install, obvious design tokens; Tailwind remains an option in Phase 1+.
 
@@ -626,16 +634,16 @@ stores an explicit camera.
 3. Basic objects & content — drawing ✓, markdown notes ✓; asset management next.
 4. Connections & advanced structures — flowcharts, composite structures, custom nodes.
 5. Animation & interactive explanation — presets + story/presentation mode ✓ (rAF runtime; GSAP/keyframe timeline later).
-6. Code Studio — sandboxed JavaScript per object/project ✓ (studio API v1; CodeMirror editor upgrade later).
+6. Code Studio — sandboxed JavaScript per object/project ✓ (studio API v1; CodeMirror 6 editor, lazy chunk).
 7. Plugin system — manifest, permissions, isolated runtime ✓.
 8. Agent integration — AGENT.md + OpenAPI + MCP server (stdio, confirm-gated destructives) ✓; per-agent permissions/auth later.
 9. Import/export & reliability — migrations, backups, tests.
 
 ## Intentionally deferred
 
-Konva/React Flow renderers, Tailwind, GSAP (runtime is a small rAF sampler
-behind the same animation model), CodeMirror (Code Studio uses a textarea
-for now), plugins,
+Konva/React Flow renderers (evaluated 2026-12-15 — DOM/SVG stays until a
+trigger in `docs/KONVA-EVALUATION.md` fires), Tailwind, GSAP (runtime is a
+small rAF sampler behind the same animation model),
 authentication, cloud/multi-user/PostgreSQL, real-time sync, 3D, and a plugin
 marketplace. Each waits until the core it depends on is stable — per the
 roadmap's guideline: *build a small, stable core first; add capabilities one

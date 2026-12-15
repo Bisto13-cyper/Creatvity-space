@@ -650,3 +650,25 @@ button.breadcrumb-crumb.is-link:hover { background: var(--panel-2); color: var(-
   .btn { padding: 6px 8px; font-size: 12px; }
   .workspace-wrap { overflow: hidden; }
 }
+
+/* ---------- CodeMirror 6 editors ---------- */
+.cm-editor-host { height: 100%; min-height: 0; }
+.cm-editor-host .cm-editor { height: 100%; }
+.code-editor-wrap .cm-editor-host { flex: 1; min-width: 0; }
+.code-editor-fallback {
+  flex: 1; min-width: 0; width: 100%; resize: none; border: none; outline: none;
+  background: transparent; color: #e8eaf6; padding: 10px 12px;
+  font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  tab-size: 2; white-space: pre; overflow: auto;
+}
+.code-editor-fallback::placeholder { color: #5b6178; }
+.md-editor {
+  height: 190px; border: 1px solid var(--border); border-radius: 8px;
+  background: #0b0c13; overflow: hidden;
+}
+.md-editor .cm-content { padding: 8px 0; }
+textarea.md-editor { height: 190px; }
+.plugin-source.cm-editor-host, textarea.plugin-source {
+  height: 300px; max-height: 320px; padding: 0; overflow: hidden;
+}
+.plugin-source .cm-content { padding: 8px 0; }

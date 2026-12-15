@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CodeTrigger, Project, StudioObject } from '../core/types';
 import { CODE_EXAMPLES, CODE_TRIGGERS, MAX_CODE_LENGTH } from '../core/code';
 import type { CodeConsoleEntry } from '../core/useCodeRunner';
+import { CodeEditor } from './CodeEditor';
 
 export type CodeTarget = { kind: 'project' } | { kind: 'object'; id: string };
 
@@ -30,9 +31,8 @@ function objectLabel(object: StudioObject): string {
 }
 
 /**
- * Code Studio drawer (Phase 6). The editor is a deliberately dependency-free
- * textarea with a line-number gutter, isolated in this component so
- * CodeMirror 6 can replace it later without touching the runner/model.
+ * Code Studio drawer (Phase 6). The editor is CodeMirror 6 (lazy chunk,
+ * textarea fallback — see CodeEditor.tsx); scripts typed here are data.
  * Scripts typed here are data: they only run in the sandboxed iframe
  * (core/useCodeRunner.ts), never in this page.
  */
@@ -43,11 +43,8 @@ export function CodeStudio(p: Props) {
     : (p.targetObject?.properties.code ?? '');
   const trigger: CodeTrigger = p.targetObject?.properties.codeTrigger ?? 'manual';
   const [exampleId, setExampleId] = useState('');
-  const editorRef = useRef<HTMLTextAreaElement>(null);
-  const gutterRef = useRef<HTMLDivElement>(null);
   const consoleRef = useRef<HTMLDivElement>(null);
 
-  const lineCount = useMemo(() => Math.max(1, code.split('\n').length), [code]);
   const examples = CODE_EXAMPLES.filter(
     (ex) => ex.target === 'any' || (isProject ? ex.target === 'project' : true),
   );
@@ -69,25 +66,6 @@ export function CodeStudio(p: Props) {
       return;
     }
     p.onCodeChange(p.target, example.code);
-    editorRef.current?.focus();
-  };
-
-  const onEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-      e.preventDefault();
-      if (!p.running) p.onRun();
-      return;
-    }
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      const el = e.currentTarget;
-      const { selectionStart: start, selectionEnd: end } = el;
-      const next = `${code.slice(0, start)}  ${code.slice(end)}`;
-      p.onCodeChange(p.target, next);
-      window.requestAnimationFrame(() => {
-        el.selectionStart = el.selectionEnd = start + 2;
-      });
-    }
   };
 
   return (
@@ -167,29 +145,20 @@ export function CodeStudio(p: Props) {
 
       <div className="code-studio-body">
         <div className="code-editor-wrap">
-          <div className="code-gutter" ref={gutterRef} aria-hidden>
-            {Array.from({ length: lineCount }, (_, i) => (
-              <div key={i}>{i + 1}</div>
-            ))}
-          </div>
-          <textarea
-            ref={editorRef}
-            className="code-editor"
+          <CodeEditor
             value={code}
-            spellCheck={false}
+            language="javascript"
+            maxLength={MAX_CODE_LENGTH}
+            ariaLabel={isProject ? 'Project script' : 'Object script'}
             placeholder={
               isProject
                 ? '// Project script — press Run, or pick an example above.\n// studio.log("hello");'
                 : '// Object script — studio.self is this object.\n// studio.log(studio.self.text);'
             }
-            onChange={(e) =>
-              p.onCodeChange(p.target, e.target.value.slice(0, MAX_CODE_LENGTH))
-            }
-            onKeyDown={onEditorKeyDown}
-            onScroll={(e) => {
-              if (gutterRef.current) gutterRef.current.scrollTop = e.currentTarget.scrollTop;
+            onChange={(next) => p.onCodeChange(p.target, next)}
+            onRun={() => {
+              if (!p.running) p.onRun();
             }}
-            aria-label={isProject ? 'Project script' : 'Object script'}
           />
         </div>
 

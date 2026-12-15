@@ -367,8 +367,11 @@ Tasks:
 layers, containers, **nested pages/workspaces** (page tree via
 `parentPageId`, portal containers, breadcrumbs + Back history, per-page
 session cameras, depth-first presentation), persistence (local-first +
-backend library), undo/redo. Remaining: performance work for larger object
-collections, drag-to-reparent in the page tree.
+backend library), undo/redo. Performance: measured 2026-12-15 (see
+`docs/KONVA-EVALUATION.md`) — DOM/SVG renderer holds 60 fps to ~1,000
+objects after ObjectView memoization; Konva hybrid deferred until a
+documented trigger fires; next DOM steps are layers virtualization and
+viewport culling. Remaining: drag-to-reparent in the page tree.
 
 ## Phase 3 — Basic Objects & Content Tools
 
@@ -439,9 +442,9 @@ Tasks:
 
 **Deliverable:** Users can write JavaScript to add custom behavior to their projects.
 
-**Status:** Implemented (studio API v1) except CodeMirror 6 — the editor is
-a dependency-free textarea isolated in `CodeStudio.tsx` so CM6 can slot in
-later. Scripts run only in a sandboxed iframe (`allow-scripts`, no
+**Status:** Implemented (studio API v1 + CodeMirror 6, 2026-12-15). The
+editor is lazy-loaded as its own chunk (main bundle +~2 kB) with a
+textarea fallback; Markdown notes and the plugin source viewer reuse it. Scripts run only in a sandboxed iframe (`allow-scripts`, no
 `allow-same-origin`, CSP-locked srcdoc, postMessage-only, validated/capped
 host mutations, 2s timeout). See README “Code Studio” and `AGENT.md`.
 

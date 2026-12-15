@@ -10,6 +10,7 @@ import { ANIMATION_PRESETS, EASING_NAMES, defaultAnimation } from '../core/anima
 import { ancestorsOf, depthFirstPages, pageDepth, pagePathLabel } from '../core/pages';
 import type { Project } from '../core/types';
 import { markdownPreview } from '../core/markdown';
+import { CodeEditor } from './CodeEditor';
 
 interface Props {
   /** Currently selected objects (0, 1, or many). */
@@ -150,13 +151,24 @@ export function Inspector(p: Props) {
       {o.type !== 'image' && o.type !== 'drawing' && (
         <>
           <label className="field-label">{o.type === 'note' ? 'Markdown' : 'Text'}</label>
-          <textarea
-            id={`inspector-text-${o.id}`}
-            className={`text-input ${o.type === 'note' ? 'md-source' : ''}`}
-            rows={o.type === 'note' ? 9 : 3}
-            value={o.properties.text ?? ''}
-            onChange={(e) => setProp({ text: e.target.value }, `text-${o.id}`)}
-          />
+          {o.type === 'note' ? (
+            <CodeEditor
+              id={`inspector-text-${o.id}`}
+              className="md-editor"
+              language="markdown"
+              ariaLabel="Markdown note"
+              value={o.properties.text ?? ''}
+              onChange={(next) => setProp({ text: next }, `text-${o.id}`)}
+            />
+          ) : (
+            <textarea
+              id={`inspector-text-${o.id}`}
+              className="text-input"
+              rows={3}
+              value={o.properties.text ?? ''}
+              onChange={(e) => setProp({ text: e.target.value }, `text-${o.id}`)}
+            />
+          )}
           {o.type === 'note' && (
             <p className="muted small">
               Supports # headings, **bold**, *italic*, `code`, lists, - [ ] tasks,
