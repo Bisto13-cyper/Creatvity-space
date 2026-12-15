@@ -86,9 +86,20 @@ export function useProjectStore() {
     force((n) => n + 1);
   }, [project]);
 
+  /** Switch to a different project (library open / conflict resolution):
+   *  replaces content and resets undo history so histories never mix. */
+  const loadProject = useCallback((next: Project) => {
+    past.current = [];
+    future.current = [];
+    lastCoalesce.current = { key: '', at: 0 };
+    setProject(next);
+    force((n) => n + 1);
+  }, []);
+
   return {
     project,
     commit,
+    loadProject,
     replace,
     commitSnapshot,
     undo,

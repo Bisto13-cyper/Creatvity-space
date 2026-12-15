@@ -4,8 +4,10 @@ import { Inspector } from './components/Inspector';
 import { LayersPanel } from './components/LayersPanel';
 import { StepsPanel } from './components/StepsPanel';
 import { Presentation } from './components/Presentation';
+import { LibraryModal } from './components/LibraryModal';
 import { ObjectView } from './components/ObjectView';
 import { useProjectStore } from './core/store';
+import { useBackendSync } from './core/useBackendSync';
 import {
   cloneProject,
   createDrawingObject,
@@ -57,6 +59,8 @@ type DragState =
 export default function App() {
   const store = useProjectStore();
   const { project } = store;
+  const sync = useBackendSync(project, store.loadProject);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   /** Group the user has double-clicked into: members select individually. */
   const [enteredGroupId, setEnteredGroupId] = useState<string | null>(null);
@@ -844,6 +848,16 @@ export default function App() {
     } catch {
       window.alert('Local storage is unavailable; use Export to save a file instead.');
     }
+    // Explicit Save also syncs to the library (creating the entry if needed);
+    // if the backend is offline this is a no-op and local save stands.
+    void sync.syncNow();
+  };
+
+  const newProject = () => {
+    if (window.confirm('Start a new empty project? Export first if you want to keep this one.')) {
+      store.commit(createProject());
+      clearSelection();
+    }
   };
 
   /* ---------- keyboard ---------- */
@@ -1035,6 +1049,12 @@ export default function App() {
             <button className="btn" onClick={() => setView({ x: 40, y: 30, scale: 1 })}>Reset view</button>
           </div>
           <div className="toolbar-group">
+            <span className={`sync-status is-${sync.status}`} title="Local-first: your work is always saved in this browser; the library syncs when the backend is running">
+              {sync.statusLabel}
+            </span>
+            <button className="btn" onClick={() => setLibraryOpen(true)} title="Open the project library (backend)">
+              📚 Library
+            </button>
             <button className="btn" onClick={saveNow}>{savedFlash ? '✓ Saved' : 'Save'}</button>
             <button className="btn" onClick={exportJson}>Export JSON</button>
             <button className="btn" onClick={() => fileRef.current?.click()}>Import</button>
@@ -1058,20 +1078,25 @@ export default function App() {
             >
               Load sample
             </button>
-            <button
-              className="btn danger"
-              onClick={() => {
-                if (window.confirm('Start a new empty project? Export first if you want to keep this one.')) {
-                  store.commit(createProject());
-                  clearSelection();
-                }
-              }}
-            >
+            <button className="btn danger" onClick={newProject}>
               New
             </button>
           </div>
         </header>
 
+        {sync.conflict && (
+          <div className="connect-banner is-conflict-banner" role="alert">
+            {sync.conflict.kind === 'pull-available'
+              ? '📚 The library version of this project changed since your last sync. Your local copy is untouched — which version do you want?'
+              : '⚠ This project changed both here and in the library since your last sync. Nothing has been overwritten — which version do you want to keep?'}
+            <button className="banner-btn" onClick={() => void sync.resolveConflict('library')}>
+              Load library version
+            </button>
+            <button className="banner-btn" onClick={() => void sync.resolveConflict('mine')}>
+              Keep mine (overwrite library)
+            </button>
+          </div>
+        )}
         {connectFrom && (
           <div className="connect-banner">
             Connecting… click the target object (Esc to cancel)
@@ -1212,7 +1237,7 @@ export default function App() {
           <span className="muted">
             P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group/note · ▶ Present tells the story
           </span>
-          <span className="muted">Autosaved locally · format v{project.version}</span>
+          <span className="muted">{sync.statusLabel} · format v{project.version}</span>
         </footer>
       </main>
 
@@ -1272,6 +1297,27 @@ export default function App() {
           onPreviewAnimation={previewAnimation}
         />
       </div>
+
+      {libraryOpen && (
+        <LibraryModal
+          currentProjectId={project.id}
+          backendId={sync.backendId}
+          hasPendingChanges={sync.hasPendingChanges}
+          onClose={() => setLibraryOpen(false)}
+          listLibrary={sync.listLibrary}
+          onOpen={async (id) => {
+            await sync.openLibraryProject(id);
+            clearSelection();
+            setView({ x: 40, y: 30, scale: 1 });
+          }}
+          onDelete={sync.deleteLibraryProject}
+          onSaveCopyAsNew={async () => {
+            await sync.saveCopyAsNew();
+            clearSelection();
+          }}
+          onNewProject={newProject}
+        />
+      )}
     </div>
   );
 }

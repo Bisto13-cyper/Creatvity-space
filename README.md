@@ -11,11 +11,11 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md).
 
-## Status: Phase 0/1 MVP + Phase 2 workspace + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation)
+## Status: Phase 0/1 MVP + Phase 2 workspace + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + frontend↔backend sync
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
-FastAPI + SQLite backend skeleton with agent-friendly endpoints.
+FastAPI + SQLite backend with agent-friendly endpoints, wired to the frontend as a project library with local-first sync.
 
 ### MVP criteria (roadmap §10) — where each lives
 
@@ -27,7 +27,7 @@ FastAPI + SQLite backend skeleton with agent-friendly endpoints.
 | 4 | Move objects, edit properties | Drag, corner-handle resize, right inspector (text, fill, color, font size, x/y, w/h, layer order, duplicate, delete) |
 | 5 | Multiple pages | Sidebar page list: add / rename / delete / switch |
 | 6 | Connect two objects | Inspector → **Connect**, click target; SVG arrows with labels follow objects |
-| 7 | Save locally, reopen without data loss | localStorage autosave + **Save**; Export/Import project JSON; backend SQLite storage |
+| 7 | Save locally, reopen without data loss | localStorage autosave + **Save**; Export/Import project JSON; autosync to the backend SQLite library when it is running |
 | 8 | Undo / redo | Toolbar + Ctrl/Cmd+Z, Ctrl+Shift+Z / Ctrl+Y (history in `src/core/store.ts`) |
 
 First open loads a sample project, *How the Internet Works*, across two pages
@@ -123,6 +123,35 @@ Page 1 also has animations and a 4-step story — hit **▶ Present**.
   hidden while presenting.
 - Undo/redo covers animation edits and step add/delete/reorder/rename/note.
 
+### Backend sync & project library (local-first)
+
+The frontend and backend are wired together, local-first:
+
+- **Always works offline.** Your project autosaves to `localStorage` on every
+  edit. If the backend is not running, everything still works; the toolbar
+  shows `⚠ Backend offline — saved locally` and sync resumes automatically
+  when the backend comes back (health is polled every ~15s while offline,
+  then pending changes flush).
+- **Autosync when online.** Edits sync to the SQLite library after a ~1.5s
+  debounce. The first sync auto-creates the project in the library — but
+  only after you actually edit (or press **Save**); merely opening the app
+  creates nothing. Toolbar/status bar shows `⟳ Syncing…`,
+  `✓ Saved to library HH:MM`, or `● Local only`.
+- **Never silently overwrite.** The app remembers the content signature and
+  backend timestamp from the last successful sync. If the library version
+  changed since then (another tab, an agent via the API, …) *and* you also
+  changed your local copy — or the contents differ with no sync base — 
+  autosync pauses and a banner lets you choose **Load library version** or
+  **Keep mine (overwrite library)**. If only the library changed, you are
+  offered the newer version the same way.
+- **📚 Library** (toolbar) lists backend projects with page/object counts and
+  updated times: **Open**, **Delete** (confirmed; deleting the open project
+  keeps your local copy), **Save copy as new**, **New project**. The current
+  project is marked. Offline, the library explains itself and Export/Import
+  remain available. Switching projects resets undo history.
+- API base URL defaults to `http://localhost:8000`; override with
+  `VITE_API_URL` (see `.env.example`).
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -150,12 +179,16 @@ src/
     animation.ts Easing, animation sampling, story reveal, camera fit/tween
     markdown.ts  Safe Markdown renderer for notes (escape-first)
     store.ts     State + undo/redo history + localStorage autosave
+    api.ts       Typed backend client (offline vs HTTP errors, timeouts)
+    sync.ts      Pure sync-decision logic (divergence detection)
+    useBackendSync.ts Local-first autosync, conflict state, library ops
   components/
     Sidebar.tsx    Project name, pages, object palette
     Inspector.tsx  Single-object properties / multi-selection bulk actions
     LayersPanel.tsx Layers: reorder, visibility, lock, groups
     StepsPanel.tsx  Story steps: add/rename/note/reorder/preview
     Presentation.tsx Read-only story mode: reveal, camera tween, controls
+    LibraryModal.tsx Backend project library: open/delete/save-copy/new
     ObjectView.tsx DOM renderer for one object (isolated rendering layer)
   App.tsx        Workspace: pan/zoom canvas, drag/resize, connections, toolbar
 backend/
@@ -174,23 +207,25 @@ light install, obvious design tokens; Tailwind remains an option in Phase 1+.
 
 ## Run it
 
-Frontend:
+Two terminals — backend first (optional but recommended; without it the app
+runs local-only and syncs when the backend appears):
 
 ```bash
-npm install
-npm run dev        # http://localhost:5173
-npm run build      # typecheck + production build
-npm run typecheck
-```
-
-Backend (optional for the MVP UI, which is local-first in the browser):
-
-```bash
+# Terminal 1 — backend (FastAPI + SQLite library)
 cd backend
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000   # docs at /docs
+uvicorn app.main:app --reload --port 8000   # health: /health, docs: /docs
+
+# Terminal 2 — frontend
+npm install
+npm run dev        # http://localhost:5173
 ```
+
+Other scripts: `npm run build` (typecheck + production build),
+`npm run typecheck`, `npm run preview` (http://localhost:4173; CORS allows
+both dev and preview ports). To point the frontend at a backend elsewhere,
+copy `.env.example` to `.env.local` and set `VITE_API_URL`.
 
 ## Project format (version 1)
 

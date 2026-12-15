@@ -24,7 +24,7 @@ The SQLite database is created automatically at `backend/studio.db`
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | Liveness check |
-| GET | `/projects` | List project metadata |
+| GET | `/projects` | List project metadata + page/object counts |
 | POST | `/projects` | Create a project from a project JSON document |
 | GET | `/projects/{id}` | Fetch the full project document |
 | PUT | `/projects/{id}` | Replace the project document |
@@ -33,7 +33,13 @@ The SQLite database is created automatically at `backend/studio.db`
 | GET | `/projects/{id}/objects` | All objects flattened across pages (agent read view) |
 | POST | `/projects/{id}/objects` | Add one object to a page: `{"page_id": "...", "object": {...}}` |
 
-CORS allows the Vite dev server at `http://localhost:5173`.
+CORS allows the Vite dev server (`http://localhost:5173`) and preview
+(`http://localhost:4173`), on both `localhost` and `127.0.0.1`.
+
+The frontend autosyncs to this backend when it is reachable (local-first:
+it keeps working from `localStorage` when it is not). Create/update return
+the full project with server-stamped `updatedAt`, which the frontend uses
+for divergence detection.
 
 ## Deferred
 

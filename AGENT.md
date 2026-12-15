@@ -139,7 +139,7 @@ are in workspace units; `position` is the object's top-left corner.
 | Method | Path | Use |
 |---|---|---|
 | GET | `/health` | Check the service is up |
-| GET | `/projects` | List projects (metadata) |
+| GET | `/projects` | List projects (metadata + `pageCount`/`objectCount`) |
 | POST | `/projects` | Create from a full project document |
 | GET | `/projects/{id}` | Read the full document |
 | PUT | `/projects/{id}` | Replace the document (after validating) |
@@ -147,6 +147,12 @@ are in workspace units; `position` is the object's top-left corner.
 | GET | `/projects/{id}/pages` | Page summaries with object/connection counts |
 | GET | `/projects/{id}/objects` | All objects flattened, each with `pageId`/`pageName` — best first read |
 | POST | `/projects/{id}/objects` | Add one object: `{"page_id": "…", "object": {…}}` (id auto-generated if omitted; duplicate ids rejected with 409) |
+
+Create/update return the full project document including `id` and the
+server-stamped `updatedAt`. Note the frontend autosyncs to this API: if you
+modify a project that is open in the UI, the user will be shown a conflict
+banner (load library version vs keep theirs) rather than either side being
+silently overwritten — coordinate with the user for large changes.
 
 Interactive OpenAPI docs: `GET /docs`. There is no authentication in the
 local-first MVP — only use the API on the user's own machine, and treat

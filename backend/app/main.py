@@ -25,7 +25,12 @@ DB_PATH = Path(os.environ.get("VES_DB_PATH", Path(__file__).resolve().parent.par
 app = FastAPI(title="Visual Explanation Studio API", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",  # vite preview
+        "http://127.0.0.1:4173",
+    ],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -114,11 +119,27 @@ def health() -> dict[str, str]:
 
 @app.get("/projects")
 def list_projects() -> list[dict[str, Any]]:
+    """Library listing: metadata plus page/object counts for the UI.
+
+    Create/update already return the full project including `id` and the
+    server-stamped `updatedAt`; `updated_at` here mirrors that timestamp.
+    """
     with db() as conn:
         rows = conn.execute(
-            "SELECT id, name, format_version, created_at, updated_at FROM projects ORDER BY updated_at DESC"
+            "SELECT id, name, format_version, created_at, updated_at, data "
+            "FROM projects ORDER BY updated_at DESC"
         ).fetchall()
-    return [dict(r) for r in rows]
+    summaries = []
+    for row in rows:
+        summary = {k: row[k] for k in ("id", "name", "format_version", "created_at", "updated_at")}
+        try:
+            pages = json.loads(row["data"]).get("pages", [])
+        except (ValueError, AttributeError):
+            pages = []
+        summary["pageCount"] = len(pages)
+        summary["objectCount"] = sum(len(p.get("objects", [])) for p in pages if isinstance(p, dict))
+        summaries.append(summary)
+    return summaries
 
 
 @app.post("/projects", status_code=201)

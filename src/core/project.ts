@@ -227,7 +227,9 @@ export function parseProject(raw: unknown): Project {
     id: typeof p.id === 'string' ? p.id : uid('project'),
     name: typeof p.name === 'string' ? p.name : 'Imported Project',
     createdAt: typeof p.createdAt === 'string' ? p.createdAt : now(),
-    updatedAt: now(),
+    // Preserve the stored timestamp: sync divergence detection compares it,
+    // and re-stamping on every load would make untouched projects look edited.
+    updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : now(),
     pages,
     activePageId,
   };
