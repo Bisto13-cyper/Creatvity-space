@@ -577,8 +577,9 @@ AGENT.md         How AI agents should read/modify projects safely
 The object model is independent of rendering. The renderer is an SVG/DOM
 hybrid (DOM objects + SVG connectors) — **no Konva or React Flow**, by
 measured decision: `docs/KONVA-EVALUATION.md` benchmarks 100–2,000-object
-projects (60 fps pan/zoom/drag to ~1,000 objects; memoization landed with
-the evaluation) and lists the trigger conditions for a future Konva
+projects (60 fps pan/zoom/drag to ~1,000 objects; viewport culling +
+layers-panel virtualization cap DOM nodes by screen size on large pages —
+515 nodes at both 1,000 and 2,000 objects) and lists the trigger conditions for a future Konva
 hybrid behind `ObjectView`/the connections layer, without changing saved
 projects. Styling is
 hand-written CSS (dark studio theme) rather than Tailwind for the same reason:

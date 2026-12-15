@@ -54,6 +54,7 @@ import {
   portalLinkError,
 } from './core/pages';
 import { toggleMarkdownTask } from './core/markdown';
+import { connectionMounted, culledObjectIds } from './core/culling';
 import {
   animationTotalMs,
   boundsOf,
@@ -120,6 +121,11 @@ export default function App() {
   const [enteredGroupId, setEnteredGroupId] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [view, setView] = useState<Viewport>({ x: 40, y: 30, scale: 1 });
+  /** Canvas element + its size, for viewport culling (core/culling.ts). */
+  const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
+  const [canvasSize, setCanvasSize] = useState<{ width: number; height: number } | null>(null);
+  /** Objects in an active move/resize drag: never culled mid-drag. */
+  const [draggingIds, setDraggingIds] = useState<string[]>([]);
   /** Nested-workspace navigation: visited-page stack (Back) and per-page
    *  cameras. UI state only — deliberately not stored in the project file. */
   const [pageHistory, setPageHistory] = useState<string[]>([]);
@@ -176,6 +182,43 @@ export default function App() {
     () => page.objects.filter((o) => selectedIds.includes(o.id)),
     [page.objects, selectedIds],
   );
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const highlightSet = useMemo(() => new Set(highlightIds), [highlightIds]);
+
+  /* Track canvas size for culling; ResizeObserver covers window resizes,
+     panel toggles, and the Code Studio drawer opening/closing. */
+  useEffect(() => {
+    if (!canvasEl) return;
+    const measure = () => {
+      const rect = canvasEl.getBoundingClientRect();
+      setCanvasSize((cur) =>
+        cur && cur.width === rect.width && cur.height === rect.height
+          ? cur
+          : { width: rect.width, height: rect.height },
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvasEl);
+    return () => observer.disconnect();
+  }, [canvasEl]);
+
+  /**
+   * Viewport culling: on large pages only mount objects near the screen.
+   * The keep-set protects everything correctness depends on being mounted:
+   * the selection (incl. whole selected groups), the active drag/resize,
+   * the connect-mode source, animation playback, and the search-jump
+   * highlight (which also selects + frames its target). Marquee selection
+   * and all other interactions operate on the model, not the DOM, so
+   * culled objects still select/group/delete normally. Null = small page,
+   * mount everything (legacy behavior).
+   */
+  const mountedIds = useMemo(() => {
+    const keep = new Set<string>([...selectedIds, ...highlightIds, ...draggingIds]);
+    if (connectFrom) keep.add(connectFrom);
+    if (playback) for (const id of playback.ids) keep.add(id);
+    return culledObjectIds(page.objects, view, canvasSize, { keepIds: keep });
+  }, [page.objects, view, canvasSize, selectedIds, highlightIds, draggingIds, connectFrom, playback]);
 
   /**
    * Switch the active page (nested-workspace navigation): remember the
@@ -557,6 +600,56 @@ export default function App() {
     const objects = [...rest.slice(0, insertAt), ...block, ...rest.slice(insertAt)];
     updatePage({ ...page, objects });
   };
+
+  // Stable handler identities so the memoized LayersPanel doesn't
+  // re-render on every pan/zoom frame (latest-closure ref pattern).
+  const layersHandlersRef = useRef({
+    toggleObjectVisible,
+    toggleObjectLocked,
+    toggleGroupVisible,
+    toggleGroupLocked,
+    renameGroup,
+    reorderLayer,
+    nudgeLayer,
+  });
+  layersHandlersRef.current = {
+    toggleObjectVisible,
+    toggleObjectLocked,
+    toggleGroupVisible,
+    toggleGroupLocked,
+    renameGroup,
+    reorderLayer,
+    nudgeLayer,
+  };
+  const stableToggleObjectVisible = useCallback(
+    (id: string) => layersHandlersRef.current.toggleObjectVisible(id),
+    [],
+  );
+  const stableToggleObjectLocked = useCallback(
+    (id: string) => layersHandlersRef.current.toggleObjectLocked(id),
+    [],
+  );
+  const stableToggleGroupVisible = useCallback(
+    (id: string) => layersHandlersRef.current.toggleGroupVisible(id),
+    [],
+  );
+  const stableToggleGroupLocked = useCallback(
+    (id: string) => layersHandlersRef.current.toggleGroupLocked(id),
+    [],
+  );
+  const stableRenameGroup = useCallback(
+    (id: string, name: string) => layersHandlersRef.current.renameGroup(id, name),
+    [],
+  );
+  const stableReorderLayer = useCallback(
+    (dragKey: string, targetKey: string) =>
+      layersHandlersRef.current.reorderLayer(dragKey, targetKey),
+    [],
+  );
+  const stableNudgeLayer = useCallback(
+    (key: string, dir: 1 | -1) => layersHandlersRef.current.nudgeLayer(key, dir),
+    [],
+  );
 
   /* ---------- story steps + animation preview ---------- */
 
@@ -1165,6 +1258,7 @@ export default function App() {
 
     const movable = page.objects.filter((o) => nextSelection.includes(o.id) && !isLocked(o));
     if (movable.length === 0) return; // locked selection: select only
+    setDraggingIds(movable.map((o) => o.id));
     (canvasRef.current as HTMLElement)?.setPointerCapture(e.pointerId);
     drag.current = {
       kind: 'move',
@@ -1229,6 +1323,7 @@ export default function App() {
   const onResizePointerDown = (e: PointerEvent, obj: StudioObject) => {
     e.stopPropagation();
     if (isLocked(obj)) return;
+    setDraggingIds([obj.id]);
     (canvasRef.current as HTMLElement)?.setPointerCapture(e.pointerId);
     drag.current = {
       kind: 'resize',
@@ -1320,6 +1415,7 @@ export default function App() {
   const onPointerUp = () => {
     const d = drag.current;
     drag.current = null;
+    setDraggingIds([]);
     if (!d) return;
     if (d.kind === 'draw') {
       setDraftStroke(null);
@@ -2186,7 +2282,10 @@ export default function App() {
         </nav>
 
         <div
-          ref={canvasRef}
+          ref={(el) => {
+            canvasRef.current = el;
+            setCanvasEl(el);
+          }}
           className={`canvas ${drawMode ? 'is-drawing' : ''}`}
           onPointerDown={onCanvasPointerDown}
           onPointerMove={onPointerMove}
@@ -2211,6 +2310,7 @@ export default function App() {
                 const from = objectsById.get(c.fromId);
                 const to = objectsById.get(c.toId);
                 if (!from || !to || !isVisible(from) || !isVisible(to)) return null;
+                if (!connectionMounted(c, from, to, mountedIds, view, canvasSize)) return null;
                 const a = center(from);
                 const b = center(to);
                 const mx = (a.x + b.x) / 2;
@@ -2242,7 +2342,9 @@ export default function App() {
                 );
               })}
             </svg>
-            {page.objects.filter(isVisible).map((obj) => {
+            {page.objects
+              .filter((obj) => isVisible(obj) && (mountedIds === null || mountedIds.has(obj.id)))
+              .map((obj) => {
               const anim = playback?.overrides?.[obj.id] ?? obj.properties.animation;
               const sample =
                 playback && anim && playback.ids.includes(obj.id)
@@ -2252,7 +2354,7 @@ export default function App() {
                 <ObjectView
                   key={obj.id}
                   object={obj}
-                  selected={selectedIds.includes(obj.id)}
+                  selected={selectedSet.has(obj.id)}
                   showResize={selectedIds.length === 1 && selectedIds[0] === obj.id && !isLocked(obj)}
                   locked={isLocked(obj)}
                   connectSource={obj.id === connectFrom}
@@ -2262,7 +2364,7 @@ export default function App() {
                   animationStyle={sample ? sampleToStyle(sample) : undefined}
                   drawProgress={sample?.drawProgress}
                   dimmed={revealedInPreview !== null && !revealedInPreview.has(obj.id)}
-                  highlighted={highlightIds.includes(obj.id)}
+                  highlighted={highlightSet.has(obj.id)}
                   portalLabel={
                     obj.type === 'container' && obj.properties.linkedPageId
                       ? project.pages.find((pg) => pg.id === obj.properties.linkedPageId)?.name
@@ -2304,6 +2406,11 @@ export default function App() {
         <footer className="statusbar">
           <span>{pagePathLabel(project.pages, page.id)}</span>
           <span>{page.objects.length} objects</span>
+          {mountedIds !== null && (
+            <span className="muted" title="Viewport culling: only objects near the screen are mounted on large pages">
+              {mountedIds.size} mounted
+            </span>
+          )}
           <span>{page.connections.length} connections</span>
           <span>{selectedIds.length} selected</span>
           <span className="muted">
@@ -2337,13 +2444,13 @@ export default function App() {
           page={page}
           selectedIds={selectedIds}
           onSelect={selectIds}
-          onToggleObjectVisible={toggleObjectVisible}
-          onToggleObjectLocked={toggleObjectLocked}
-          onToggleGroupVisible={toggleGroupVisible}
-          onToggleGroupLocked={toggleGroupLocked}
-          onRenameGroup={renameGroup}
-          onReorderLayer={reorderLayer}
-          onNudgeLayer={nudgeLayer}
+          onToggleObjectVisible={stableToggleObjectVisible}
+          onToggleObjectLocked={stableToggleObjectLocked}
+          onToggleGroupVisible={stableToggleGroupVisible}
+          onToggleGroupLocked={stableToggleGroupLocked}
+          onRenameGroup={stableRenameGroup}
+          onReorderLayer={stableReorderLayer}
+          onNudgeLayer={stableNudgeLayer}
         />
         <StepsPanel
           page={page}

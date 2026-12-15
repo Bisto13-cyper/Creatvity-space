@@ -10,6 +10,7 @@ import {
   type Camera,
 } from '../core/animation';
 import { ObjectView } from './ObjectView';
+import { connectionMounted, culledObjectIds } from '../core/culling';
 
 export interface CodeAnimateSignal {
   id: string;
@@ -80,6 +81,10 @@ export function Presentation({
   const enteredFullscreen = useRef(false);
 
   const groupById = useMemo(() => new Map(page.groups.map((g) => [g.id, g])), [page.groups]);
+  const objectsById = useMemo(
+    () => new Map(page.objects.map((o) => [o.id, o])),
+    [page.objects],
+  );
   const isVisible = useCallback(
     (o: StudioObject) =>
       o.visible !== false && (!o.groupId || groupById.get(o.groupId)?.visible !== false),
@@ -223,6 +228,24 @@ export function Presentation({
     y: o.position.y + o.size.height / 2,
   });
 
+  // Viewport culling, same rules as the editor: on large pages mount only
+  // revealed objects near the stage. Entering objects *with an entrance
+  // animation* and script-animated objects are kept mounted (enteringIds
+  // alone can be the whole page on frame 0 — unstepped objects "enter"
+  // then, and keeping them all would defeat culling). Animation samples
+  // derive from enteredAt, so an object mounting mid-tween still shows
+  // the correct phase. Ambient infinite animations off-screen simply
+  // don't render until framed.
+  const revealedVisible = page.objects.filter(
+    (o) => isVisible(o) && frame.revealedIds.has(o.id),
+  );
+  const enteringAnimated = frame.enteringIds.filter(
+    (id) => objectsById.get(id)?.properties.animation,
+  );
+  const mountedIds = culledObjectIds(revealedVisible, camera, stageSize, {
+    keepIds: new Set([...enteringAnimated, ...codeAnimations.keys()]),
+  });
+
   return (
     <div ref={rootRef} className="presentation" role="dialog" aria-label="Presentation mode">
       <div
@@ -242,15 +265,16 @@ export function Presentation({
               </marker>
             </defs>
             {page.connections.map((c) => {
-              const from = page.objects.find((o) => o.id === c.fromId);
-              const to = page.objects.find((o) => o.id === c.toId);
+              const from = objectsById.get(c.fromId);
+              const to = objectsById.get(c.toId);
               if (
                 !from ||
                 !to ||
                 !isVisible(from) ||
                 !isVisible(to) ||
                 !frame.revealedIds.has(from.id) ||
-                !frame.revealedIds.has(to.id)
+                !frame.revealedIds.has(to.id) ||
+                !connectionMounted(c, from, to, mountedIds, camera, stageSize)
               ) {
                 return null;
               }
@@ -276,8 +300,8 @@ export function Presentation({
               );
             })}
           </svg>
-          {page.objects
-            .filter((o) => isVisible(o) && frame.revealedIds.has(o.id))
+          {revealedVisible
+            .filter((o) => mountedIds === null || mountedIds.has(o.id))
             .map((obj) => {
               const override = codeAnimations.get(obj.id);
               const anim = override?.animation ?? obj.properties.animation;

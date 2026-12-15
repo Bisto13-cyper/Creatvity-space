@@ -156,10 +156,16 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .right-panel .inspector { width: auto; flex: none; border-left: none; overflow: visible; }
 .layers-panel { padding: 14px 16px 6px; border-bottom: 1px solid var(--border); }
 .layer-list { display: flex; flex-direction: column; gap: 2px; max-height: 42vh; overflow-y: auto; padding-bottom: 8px; }
+/* Virtualized layers (large pages): spacer holds full height, rows are
+   absolutely positioned at fixed pitch (34px row + 2px gap, mirrored in
+   LayersPanel.tsx ROW_HEIGHT/ROW_PITCH). */
+.layer-list-spacer { position: relative; flex: none; }
+.layer-row.is-virtual-row { position: absolute; left: 0; right: 0; }
+.layer-row.is-virtual-row.is-indented { left: 22px; margin-left: 0; }
 .layer-row {
   display: flex; align-items: center; gap: 6px; padding: 5px 7px;
   border-radius: 8px; cursor: pointer; border: 1px solid transparent;
-  font-size: 13px; user-select: none;
+  font-size: 13px; user-select: none; height: 34px; flex: none;
 }
 .layer-row:hover { background: var(--panel-2); }
 .layer-row.is-selected { background: rgba(124, 92, 255, .18); border-color: var(--accent); }

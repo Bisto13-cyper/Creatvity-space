@@ -368,10 +368,12 @@ layers, containers, **nested pages/workspaces** (page tree via
 `parentPageId`, portal containers, breadcrumbs + Back history, per-page
 session cameras, depth-first presentation), persistence (local-first +
 backend library), undo/redo. Performance: measured 2026-12-15 (see
-`docs/KONVA-EVALUATION.md`) — DOM/SVG renderer holds 60 fps to ~1,000
-objects after ObjectView memoization; Konva hybrid deferred until a
-documented trigger fires; next DOM steps are layers virtualization and
-viewport culling. Remaining: drag-to-reparent in the page tree.
+`docs/KONVA-EVALUATION.md`) — DOM/SVG renderer with ObjectView
+memoization, viewport culling (>150-object pages), and layers-panel
+virtualization (>100 rows); DOM nodes capped by screen size (515 at
+1,000–2,000 objects, 60 fps throttled pan at 100%). Konva hybrid
+deferred until a documented trigger fires. Remaining: drag-to-reparent
+in the page tree.
 
 ## Phase 3 — Basic Objects & Content Tools
 

@@ -80,6 +80,36 @@ inspector; (2) compositing/painting 14–28k DOM nodes when zoomed out;
 (3) select-all / marquee state updates touching every object. All three
 have DOM-side fixes cheaper than a renderer swap (below).
 
+### After viewport culling + layers virtualization (landed 2026-12-15)
+
+Steps 2–3 of the recommendation below, implemented: pages over 150
+objects mount only objects intersecting the visible world rect + 35%
+margin (plus a keep-set: selection, active drag/resize, connect source,
+animation playback, search highlight; connections mount when an endpoint
+is mounted or their curve bbox crosses the viewport; presentation mode
+culls the same way, keeping animated entering objects). The layers panel
+is memoized and windowed above 100 rows (19 rows mounted at any list
+size; drag-reorder with edge auto-scroll preserved). Same method/mix as
+above; "at 100%" = initial camera, "fit" = zoomed to 26%.
+
+| Objects | Load before → after | DOM nodes @100% before → after | Mounted objects @100% | Pan @100% fps before → after | Pan (fit) fps before → after |
+|--------:|--------------------:|-------------------------------:|----------------------:|-----------------------------:|------------------------------:|
+| 1,000 | 0.71 s → 0.59 s | 14,314 → **515** | 42 | 59 → 57 | 60 → 57 |
+| 2,000 | 0.97 s → 0.61 s | 28,514 → **515** | 42 | 58 → 59 | 58 → 57 |
+| 1,000 (4× CPU throttle) | 1.95 s → **1.28 s** | 14,314 → **515** | 42 | **29 → 60** | **26 → 55** |
+
+DOM size is now capped by the screen, not the project: identical 515
+nodes at 1,000 and 2,000 objects (42 mounted objects, 19 layer rows, 23
+connections). The weak-CPU case is transformed — throttled pan at 100%
+goes from 29 fps (p95 83 ms) to 60 fps (p95 16.8 ms). Honest tradeoffs:
+unthrottled pan (fit) dips 58–60 → 57 fps with p95 up to ~33 ms from
+mount/unmount churn while panning zoomed-out (still smooth; the margin
+keeps it bounded), and select-all costs more (118 → 235 ms at 1,000)
+because the whole selection is kept mounted by design — deselecting
+restores culling immediately. Small pages (≤150 objects) skip culling
+and ≤100-row layer lists render in full: zero behavior change at
+explanation scale.
+
 ## Options compared
 
 ### Stay DOM/SVG (current)
@@ -135,13 +165,13 @@ this order:**
 
 1. ✅ Memoize `ObjectView` + stable handlers + O(1) connection lookup
    (done, numbers above).
-2. Memoize/virtualize the layers panel (row per object is the next
-   pan-frame cost) and memoize sidebar/steps/inspector subtrees.
-3. Viewport culling: don't mount objects far outside the visible world
-   rect (keep a margin; presentation/search jumps already compute
-   framing). This caps DOM nodes by screen, not project size — the
-   single biggest lever, and it also helps load time.
+2. ✅ Memoize/virtualize the layers panel (done 2026-12-15; sidebar/
+   steps/inspector memoization still open, lower value now).
+3. ✅ Viewport culling (done 2026-12-15, numbers above). DOM nodes are
+   capped by screen, not project size.
 4. Only then re-measure; if a real project still janks, go hybrid.
+   Next DOM levers if needed: memoize sidebar/steps/inspector, reduce
+   mount churn when panning zoomed-out (larger margin / hysteresis).
 
 **Trigger conditions to start the Konva hybrid** (any one):
 - Typical user projects exceed ~1,500–2,000 objects on a page *and*
