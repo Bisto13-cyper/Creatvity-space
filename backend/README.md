@@ -33,6 +33,9 @@ The SQLite database is created automatically at `backend/studio.db`
 | GET | `/projects/{id}/pages` | Page summaries (counts, not full content) |
 | GET | `/projects/{id}/objects` | All objects flattened across pages (agent read view) |
 | POST | `/projects/{id}/objects` | Add one object to a page: `{"page_id": "...", "object": {...}}` |
+| GET | `/projects/{id}/export` | Download one project JSON (`Content-Disposition` filename) |
+| GET | `/backup` | Whole-library backup bundle (`ves-library-backup` v1 JSON) |
+| POST | `/restore` | Restore a backup bundle; collisions become copies, bad entries skipped/reported; malformed bundle 400, >200 projects / >32 MiB 413 |
 
 CORS allows the Vite dev server (`http://localhost:5173`) and preview
 (`http://localhost:4173`), on both `localhost` and `127.0.0.1`.
@@ -53,3 +56,11 @@ Search parses stored project JSON and substring-matches extracted text
 (object text, page names, step titles/notes, connection labels, group
 names). That is fine at local-library scale; migrate to SQLite FTS5 if
 projects grow large.
+
+
+Backup bundles are plain JSON (`{kind: "ves-library-backup", version: 1,
+exportedAt, projects: [...]}`) — the same format the frontend downloads and
+restores, so bundles move freely between the app, this API, and machines.
+Restore never overwrites: a project whose id already exists is created as a
+copy with a fresh id and a “ (copy)” name, and the response reports
+`{created, skipped, errors}`.

@@ -131,26 +131,124 @@ export function serializeProject(project: Project): string {
   return JSON.stringify(project, null, 2);
 }
 
-/** Validation-lite: enough to reject garbage and normalize old/partial files. */
-export function parseProject(raw: unknown): Project {
-  if (typeof raw !== 'object' || raw === null) throw new Error('Project must be a JSON object.');
-  const p = raw as Partial<Project>;
-  if (!Array.isArray(p.pages) || p.pages.length === 0) {
-    throw new Error('Project has no pages.');
+export interface ProjectValidation {
+  project?: Project;
+  errors: string[];
+  warnings: string[];
+}
+
+const KNOWN_OBJECT_TYPES = new Set<ObjectType>([
+  'text',
+  'shape',
+  'note',
+  'image',
+  'container',
+  'drawing',
+]);
+
+/**
+ * Detailed validation for imports (Phase 9): never throws. Hard problems
+ * (not an object, wrong format, version from the future, no pages) land in
+ * `errors` with no project; recoverable problems are repaired and reported
+ * in `warnings` (unknown object types skipped, dangling
+ * connections/groups/steps pruned, duplicate ids renamed, missing fields
+ * defaulted). The returned project is fully normalized like parseProject's.
+ */
+export function validateProjectDetailed(raw: unknown): ProjectValidation {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return { errors: ['Project must be a JSON object.'], warnings };
   }
-  const pages: Page[] = p.pages.map((page, i) => {
-    if (typeof page !== 'object' || page === null) throw new Error(`Page ${i} is invalid.`);
-    const objects = (Array.isArray(page.objects) ? page.objects : []).map((o, j) => {
-      if (!o || typeof o.id !== 'string' || typeof o.type !== 'string') {
-        throw new Error(`Object ${j} on page ${i} is missing id/type.`);
+  const p = raw as Partial<Project> & Record<string, unknown>;
+  if (p.format !== undefined && p.format !== PROJECT_FORMAT) {
+    errors.push(
+      `Wrong format “${String(p.format)}” — expected “${PROJECT_FORMAT}”. This does not look like a Visual Explanation Studio project.`,
+    );
+  } else if (p.format === undefined) {
+    warnings.push('Missing "format" field; assumed a Visual Explanation Studio project.');
+  }
+  if (typeof p.version === 'number' && p.version > PROJECT_FORMAT_VERSION) {
+    errors.push(
+      `Project format version ${p.version} is newer than this app supports (v${PROJECT_FORMAT_VERSION}). Update the app to open it.`,
+    );
+  } else if (typeof p.version !== 'number') {
+    warnings.push(`Missing/invalid "version"; assumed v${PROJECT_FORMAT_VERSION}.`);
+  }
+  if (!Array.isArray(p.pages) || p.pages.length === 0) {
+    errors.push('Project has no pages.');
+  }
+  if (errors.length > 0) return { errors, warnings };
+
+  const seenPageIds = new Set<string>();
+  const pages: Page[] = [];
+  (p.pages as unknown[]).forEach((rawPage, i) => {
+    if (typeof rawPage !== 'object' || rawPage === null) {
+      warnings.push(`Page ${i + 1} was not an object and was skipped.`);
+      return;
+    }
+    const page = rawPage as Partial<Page>;
+    let pageId = typeof page.id === 'string' && page.id ? page.id : uid('page');
+    if (typeof page.id !== 'string' || !page.id) {
+      warnings.push(`Page ${i + 1} had no id; generated one.`);
+    }
+    if (seenPageIds.has(pageId)) {
+      const fixed = uid('page');
+      warnings.push(`Duplicate page id “${pageId}” renamed to “${fixed}”.`);
+      pageId = fixed;
+    }
+    seenPageIds.add(pageId);
+    const pageName = typeof page.name === 'string' && page.name ? page.name : `Page ${i + 1}`;
+    if (typeof page.name !== 'string' || !page.name) {
+      warnings.push(`Page ${i + 1} had no name; called it “${pageName}”.`);
+    }
+
+    const rawObjects = Array.isArray(page.objects) ? page.objects : [];
+    if (!Array.isArray(page.objects)) {
+      warnings.push(`“${pageName}” had no objects array; treated as empty.`);
+    }
+    const objects: StudioObject[] = [];
+    const seenObjectIds = new Set<string>();
+    rawObjects.forEach((rawObj, j) => {
+      const o = rawObj as Partial<StudioObject> | null;
+      if (!o || typeof o !== 'object') {
+        warnings.push(`Object ${j + 1} on “${pageName}” was not an object and was skipped.`);
+        return;
       }
+      if (typeof o.type !== 'string' || !KNOWN_OBJECT_TYPES.has(o.type as ObjectType)) {
+        warnings.push(
+          `Object ${j + 1} on “${pageName}” had unknown type “${String(o.type)}” and was skipped.`,
+        );
+        return;
+      }
+      let id = typeof o.id === 'string' && o.id ? o.id : uid(o.type);
+      if (typeof o.id !== 'string' || !o.id) {
+        warnings.push(`A ${o.type} object on “${pageName}” had no id; generated one.`);
+      }
+      if (seenObjectIds.has(id)) {
+        const fixed = uid(o.type);
+        warnings.push(
+          `Duplicate object id “${id}” on “${pageName}” renamed to “${fixed}” (connections keep pointing at the first).`,
+        );
+        id = fixed;
+      }
+      seenObjectIds.add(id);
+
       const minSize = o.type === 'drawing' ? 8 : 24;
+      const posX = Number(o.position?.x);
+      const posY = Number(o.position?.y);
+      if (!Number.isFinite(posX) || !Number.isFinite(posY)) {
+        warnings.push(`Object “${id}” on “${pageName}” had an invalid position; placed at 0,0.`);
+      }
+      const rawW = Number(o.size?.width);
+      const rawH = Number(o.size?.height);
+      if (!Number.isFinite(rawW) || !Number.isFinite(rawH)) {
+        warnings.push(`Object “${id}” on “${pageName}” had an invalid size; defaulted.`);
+      }
       const properties = { ...(o.properties ?? {}) };
       if (o.type === 'drawing') {
-        // Sanitize stroke data; additive type, so pre-drawing v1 files are
-        // unaffected. Points are relative to the bounding-box top-left.
         const rawPoints = Array.isArray(properties.points) ? properties.points : [];
-        properties.points = rawPoints
+        const points = rawPoints
           .filter(
             (pt): pt is Vec2 =>
               !!pt &&
@@ -159,80 +257,190 @@ export function parseProject(raw: unknown): Project {
               Number.isFinite(Number((pt as Vec2).y)),
           )
           .map((pt) => ({ x: Number(pt.x), y: Number(pt.y) }));
+        if (points.length !== rawPoints.length) {
+          warnings.push(
+            `Drawing “${id}” on “${pageName}” had ${rawPoints.length - points.length} invalid stroke point(s) dropped.`,
+          );
+        }
+        properties.points = points;
         properties.stroke =
           typeof properties.stroke === 'string' ? properties.stroke : '#ffb020';
         const w = Number(properties.strokeWidth);
         properties.strokeWidth = Number.isFinite(w) ? Math.min(40, Math.max(0.5, w)) : 3;
       }
-      // Sanitize animation (additive optional); drop it when unusable.
-      const animation = normalizeAnimation(properties.animation);
-      if (animation) properties.animation = animation;
-      else delete properties.animation;
-      return {
+      if (properties.animation !== undefined) {
+        const animation = normalizeAnimation(properties.animation);
+        if (animation) properties.animation = animation;
+        else {
+          delete properties.animation;
+          warnings.push(`Object “${id}” on “${pageName}” had an invalid animation; removed it.`);
+        }
+      }
+      objects.push({
         ...o,
-        position: { x: Number(o.position?.x ?? 0), y: Number(o.position?.y ?? 0) },
+        id,
+        position: {
+          x: Number.isFinite(posX) ? posX : 0,
+          y: Number.isFinite(posY) ? posY : 0,
+        },
         size: {
-          width: Math.max(minSize, Number(o.size?.width ?? 200)),
-          height: Math.max(minSize, Number(o.size?.height ?? 120)),
+          width: Math.max(minSize, Number.isFinite(rawW) ? rawW : 200),
+          height: Math.max(minSize, Number.isFinite(rawH) ? rawH : 120),
         },
         properties,
-        children: Array.isArray(o.children) ? o.children : [],
-        connections: Array.isArray(o.connections) ? o.connections : [],
-      } as StudioObject;
+        children: Array.isArray(o.children) ? o.children.filter((c) => typeof c === 'string') : [],
+        connections: Array.isArray(o.connections)
+          ? o.connections.filter((c) => typeof c === 'string')
+          : [],
+      } as StudioObject);
     });
-    const rawGroups = Array.isArray((page as Page).groups) ? (page as Page).groups : [];
+
+    const ids = new Set(objects.map((o) => o.id));
+    for (const o of objects) {
+      const keptChildren = o.children.filter((c) => ids.has(c));
+      if (keptChildren.length !== o.children.length) {
+        warnings.push(
+          `Object “${o.id}” on “${pageName}” referenced ${o.children.length - keptChildren.length} missing child object(s); pruned.`,
+        );
+        o.children = keptChildren;
+      }
+    }
+
+    const rawGroups = Array.isArray(page.groups) ? page.groups : [];
     const groups: Group[] = [];
     const groupIds = new Set<string>();
     for (const g of rawGroups) {
-      if (g && typeof g.id === 'string' && !groupIds.has(g.id)) {
-        groupIds.add(g.id);
-        groups.push({
-          id: g.id,
-          name: typeof g.name === 'string' ? g.name : 'Group',
-          visible: g.visible !== false,
-          locked: g.locked === true,
-        });
+      if (!g || typeof g.id !== 'string' || !g.id) {
+        warnings.push(`A group on “${pageName}” had no id and was dropped.`);
+        continue;
       }
+      if (groupIds.has(g.id)) {
+        warnings.push(`Duplicate group id “${g.id}” on “${pageName}” dropped.`);
+        continue;
+      }
+      groupIds.add(g.id);
+      groups.push({
+        id: g.id,
+        name: typeof g.name === 'string' ? g.name : 'Group',
+        visible: g.visible !== false,
+        locked: g.locked === true,
+      });
     }
+    let danglingGroupRefs = 0;
     for (const o of objects) {
-      // Drop dangling group references; normalize additive optional fields so
-      // pre-grouping v1 files (no groupId/visible/locked) load cleanly.
+      if (typeof o.groupId === 'string' && o.groupId && !groupIds.has(o.groupId)) {
+        danglingGroupRefs += 1;
+      }
       o.groupId = typeof o.groupId === 'string' && groupIds.has(o.groupId) ? o.groupId : null;
       o.visible = o.visible !== false;
       o.locked = o.locked === true;
     }
-    // Dissolve groups left with fewer than two members.
+    if (danglingGroupRefs > 0) {
+      warnings.push(
+        `${danglingGroupRefs} object(s) on “${pageName}” referenced missing groups; ungrouped.`,
+      );
+    }
     const memberCount = new Map<string, number>();
-    for (const o of objects) if (o.groupId) memberCount.set(o.groupId, (memberCount.get(o.groupId) ?? 0) + 1);
+    for (const o of objects) {
+      if (o.groupId) memberCount.set(o.groupId, (memberCount.get(o.groupId) ?? 0) + 1);
+    }
     const liveGroups = groups.filter((g) => (memberCount.get(g.id) ?? 0) >= 2);
+    if (liveGroups.length !== groups.length) {
+      warnings.push(
+        `${groups.length - liveGroups.length} group(s) on “${pageName}” had fewer than two members and were dissolved.`,
+      );
+    }
     const liveIds = new Set(liveGroups.map((g) => g.id));
     for (const o of objects) if (o.groupId && !liveIds.has(o.groupId)) o.groupId = null;
-    const ids = new Set(objects.map((o) => o.id));
-    const connections = (Array.isArray(page.connections) ? page.connections : []).filter(
-      (c): c is Connection => !!c && ids.has(c.fromId) && ids.has(c.toId),
-    );
-    return {
-      id: typeof page.id === 'string' ? page.id : uid('page'),
-      name: typeof page.name === 'string' ? page.name : `Page ${i + 1}`,
+
+    const rawConnections = Array.isArray(page.connections) ? page.connections : [];
+    const connections: Connection[] = [];
+    const seenConnectionIds = new Set<string>();
+    for (const c of rawConnections) {
+      if (!c || !ids.has(c.fromId) || !ids.has(c.toId)) {
+        warnings.push(`A connection on “${pageName}” pointed at a missing object and was pruned.`);
+        continue;
+      }
+      let cid = typeof c.id === 'string' && c.id ? c.id : uid('conn');
+      if (seenConnectionIds.has(cid)) {
+        const fixed = uid('conn');
+        warnings.push(`Duplicate connection id “${cid}” on “${pageName}” renamed to “${fixed}”.`);
+        cid = fixed;
+      }
+      seenConnectionIds.add(cid);
+      connections.push({ ...c, id: cid });
+    }
+
+    // Steps: count dangling refs before normalization prunes them silently.
+    const rawSteps = Array.isArray(page.steps) ? page.steps : [];
+    let danglingStepRefs = 0;
+    const seenRawStepIds = new Set<string>();
+    let duplicateStepIds = 0;
+    for (const s of rawSteps) {
+      if (!s || typeof s !== 'object') continue;
+      if (typeof s.id === 'string' && s.id) {
+        if (seenRawStepIds.has(s.id)) duplicateStepIds += 1;
+        seenRawStepIds.add(s.id);
+      }
+      if (Array.isArray(s.objectIds)) {
+        danglingStepRefs += s.objectIds.filter(
+          (oid) => typeof oid !== 'string' || !ids.has(oid),
+        ).length;
+      }
+    }
+    if (danglingStepRefs > 0) {
+      warnings.push(
+        `${danglingStepRefs} step reference(s) on “${pageName}” pointed at missing objects; pruned.`,
+      );
+    }
+    if (duplicateStepIds > 0) {
+      warnings.push(`${duplicateStepIds} duplicate step id(s) on “${pageName}” renamed.`);
+    }
+
+    pages.push({
+      id: pageId,
+      name: pageName,
       objects,
       connections,
       groups: liveGroups,
-      steps: normalizeSteps((page as Page).steps, ids),
-    };
+      steps: normalizeSteps(page.steps, ids),
+    });
   });
-  const activePageId = pages.some((pg) => pg.id === p.activePageId) ? p.activePageId! : pages[0].id;
+
+  if (pages.length === 0) {
+    return { errors: ['Project has no valid pages.'], warnings };
+  }
+  let activePageId = pages[0].id;
+  if (typeof p.activePageId === 'string' && pages.some((pg) => pg.id === p.activePageId)) {
+    activePageId = p.activePageId;
+  } else if (p.activePageId !== undefined) {
+    warnings.push('activePageId did not match any page; opened the first page instead.');
+  }
+  if (typeof p.id !== 'string' || !p.id) warnings.push('Project had no id; generated one.');
+  if (typeof p.name !== 'string' || !p.name) warnings.push('Project had no name; called it “Imported Project”.');
   return {
-    format: PROJECT_FORMAT,
-    version: typeof p.version === 'number' ? p.version : PROJECT_FORMAT_VERSION,
-    id: typeof p.id === 'string' ? p.id : uid('project'),
-    name: typeof p.name === 'string' ? p.name : 'Imported Project',
-    createdAt: typeof p.createdAt === 'string' ? p.createdAt : now(),
-    // Preserve the stored timestamp: sync divergence detection compares it,
-    // and re-stamping on every load would make untouched projects look edited.
-    updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : now(),
-    pages,
-    activePageId,
+    project: {
+      format: PROJECT_FORMAT,
+      version: typeof p.version === 'number' ? p.version : PROJECT_FORMAT_VERSION,
+      id: typeof p.id === 'string' && p.id ? p.id : uid('project'),
+      name: typeof p.name === 'string' && p.name ? p.name : 'Imported Project',
+      createdAt: typeof p.createdAt === 'string' ? p.createdAt : now(),
+      // Preserve the stored timestamp: sync divergence detection compares it,
+      // and re-stamping on every load would make untouched projects look edited.
+      updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : now(),
+      pages,
+      activePageId,
+    },
+    errors,
+    warnings,
   };
+}
+
+/** Validation-lite: enough to reject garbage and normalize old/partial files. */
+export function parseProject(raw: unknown): Project {
+  const { project, errors } = validateProjectDetailed(raw);
+  if (!project) throw new Error(errors[0] ?? 'Invalid project.');
+  return project;
 }
 
 export function parseProjectJson(json: string): Project {

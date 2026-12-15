@@ -1,0 +1,223 @@
+import { strokePath } from './drawing';
+import type { Page, Project, StudioObject } from './types';
+
+/**
+ * Standalone SVG export of one page (Phase 9).
+ *
+ * Pure string building: objects, connections, drawings, and text are
+ * serialized with the studio's dark background so the file looks like the
+ * canvas. Text wrapping is approximate (character-count based, no font
+ * metrics) and Markdown notes export as plain text with markers stripped —
+ * this is a shareable picture of the page, not a pixel-perfect render.
+ * Hidden objects (or objects in hidden groups) are omitted, as on canvas.
+ */
+
+export function escapeXml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+const num = (n: number) => Math.round(n * 10) / 10;
+
+/** Strip the Markdown constructs notes use, keeping readable plain text. */
+export function markdownToPlainText(source: string): string {
+  return source
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^>\s?/, '')
+        .replace(/^(\s*)[-*]\s+\[( |x|X)\]\s+/, '$1$2 ')
+        .replace(/^(\s*)[-*]\s+/, '$1• ')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/\*([^*]+)\*/g, '$1')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1'),
+    )
+    .join('\n');
+}
+
+/**
+ * Approximate word wrap: maxChars per line, honoring explicit newlines.
+ * Long words are hard-split. Exported for tests.
+ */
+export function wrapText(text: string, maxChars: number): string[] {
+  const limit = Math.max(4, Math.floor(maxChars));
+  const lines: string[] = [];
+  for (const paragraph of text.split('\n')) {
+    if (paragraph.trim() === '') {
+      lines.push('');
+      continue;
+    }
+    let line = '';
+    for (const word of paragraph.split(/\s+/)) {
+      const pieces =
+        word.length > limit
+          ? (word.match(new RegExp(`.{1,${limit}}`, 'g')) ?? [word])
+          : [word];
+      for (const piece of pieces) {
+        if (line === '') line = piece;
+        else if (line.length + 1 + piece.length <= limit) line += ` ${piece}`;
+        else {
+          lines.push(line);
+          line = piece;
+        }
+      }
+    }
+    if (line !== '') lines.push(line);
+  }
+  return lines;
+}
+
+function textBlock(
+  text: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  fontSize: number,
+  color: string,
+  options: { anchor?: 'start' | 'middle'; bold?: boolean; pad?: number } = {},
+): string {
+  const pad = options.pad ?? 10;
+  const maxChars = Math.max(4, (width - pad * 2) / (fontSize * 0.55));
+  const lineHeight = fontSize * 1.3;
+  const maxLines = Math.max(1, Math.floor((height - pad) / lineHeight));
+  let lines = wrapText(text, maxChars);
+  if (lines.length > maxLines) {
+    lines = lines.slice(0, maxLines);
+    lines[maxLines - 1] = `${lines[maxLines - 1].replace(/…?$/, '')}…`;
+  }
+  const anchor = options.anchor ?? 'start';
+  const tx = anchor === 'middle' ? x + width / 2 : x + pad;
+  const totalHeight = lines.length * lineHeight;
+  const startY =
+    anchor === 'middle'
+      ? y + (height - totalHeight) / 2 + fontSize
+      : y + pad + fontSize * 0.9;
+  const tspans = lines
+    .map(
+      (line, i) =>
+        `<tspan x="${num(tx)}" y="${num(startY + i * lineHeight)}">${escapeXml(line) || ' '}</tspan>`,
+    )
+    .join('');
+  return `<text font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="${num(fontSize)}" fill="${escapeXml(color)}" text-anchor="${anchor}"${options.bold ? ' font-weight="650"' : ''}>${tspans}</text>`;
+}
+
+function objectSvg(obj: StudioObject): string {
+  const { x, y } = obj.position;
+  const { width: w, height: h } = obj.size;
+  const p = obj.properties;
+  const fontSize = typeof p.fontSize === 'number' ? p.fontSize : 16;
+  const color = typeof p.color === 'string' ? p.color : '#f4f4f8';
+  const text = typeof p.text === 'string' ? p.text : '';
+  switch (obj.type) {
+    case 'shape': {
+      const shape =
+        p.shape === 'circle'
+          ? `<ellipse cx="${num(x + w / 2)}" cy="${num(y + h / 2)}" rx="${num(w / 2)}" ry="${num(h / 2)}" fill="${escapeXml(String(p.fill ?? '#4f6df5'))}"/>`
+          : `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="18" fill="${escapeXml(String(p.fill ?? '#4f6df5'))}"/>`;
+      return shape + textBlock(text, x, y, w, h, fontSize, color, { anchor: 'middle' });
+    }
+    case 'note':
+      return (
+        `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="10" fill="${escapeXml(String(p.fill ?? '#f7d774'))}"/>` +
+        textBlock(markdownToPlainText(text), x, y, w, h, fontSize, color)
+      );
+    case 'container':
+      return (
+        `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="16" fill="${escapeXml(String(p.fill ?? 'rgba(124, 92, 255, 0.08)'))}" stroke="#7c5cff" stroke-dasharray="6 5"/>` +
+        textBlock(text, x, y, w, Math.min(h, fontSize * 2.4), fontSize, color, { bold: true })
+      );
+    case 'image': {
+      const src = typeof p.src === 'string' ? p.src : '';
+      if (!src) {
+        return (
+          `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="10" fill="#1d2033" stroke="#2a2e45"/>` +
+          textBlock('🖼️ No image URL yet', x, y, w, h, 14, '#9aa0b8', { anchor: 'middle' })
+        );
+      }
+      // External references stay references (never embedded binaries).
+      return `<image href="${escapeXml(src)}" x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" preserveAspectRatio="xMidYMid slice"/>`;
+    }
+    case 'drawing': {
+      const points = Array.isArray(p.points) ? p.points : [];
+      // Points are relative to the bounding box; translate into page space.
+      // (Object size equals the creation box unless resized — apply the same
+      // viewBox scaling the canvas uses via a transform.)
+      const d = strokePath(points);
+      return `<g transform="translate(${num(x)} ${num(y)})"><path d="${escapeXml(d)}" fill="none" stroke="${escapeXml(String(p.stroke ?? '#ffb020'))}" stroke-width="${num(typeof p.strokeWidth === 'number' ? p.strokeWidth : 3)}" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+    }
+    case 'text':
+    default:
+      return textBlock(text, x, y, w, h, fontSize, color, { bold: true, pad: 4 });
+  }
+}
+
+export interface PageSvgOptions {
+  background?: string;
+  padding?: number;
+}
+
+/** Serialize one page to a standalone SVG document string. */
+export function pageToSvg(project: Project, page: Page, options: PageSvgOptions = {}): string {
+  const background = options.background ?? '#10121d';
+  const padding = options.padding ?? 48;
+  const groupById = new Map(page.groups.map((g) => [g.id, g]));
+  const visible = page.objects.filter(
+    (o) => o.visible !== false && (!o.groupId || groupById.get(o.groupId)?.visible !== false),
+  );
+  const byId = new Map(visible.map((o) => [o.id, o]));
+
+  let minX = 0;
+  let minY = 0;
+  let maxX = 800;
+  let maxY = 500;
+  if (visible.length > 0) {
+    minX = Math.min(...visible.map((o) => o.position.x));
+    minY = Math.min(...visible.map((o) => o.position.y));
+    maxX = Math.max(...visible.map((o) => o.position.x + o.size.width));
+    maxY = Math.max(...visible.map((o) => o.position.y + o.size.height));
+  }
+  const viewX = minX - padding;
+  const viewY = minY - padding;
+  const viewW = Math.max(200, maxX - minX + padding * 2);
+  const viewH = Math.max(160, maxY - minY + padding * 2);
+
+  const center = (o: StudioObject) => ({
+    x: o.position.x + o.size.width / 2,
+    y: o.position.y + o.size.height / 2,
+  });
+  const connections = page.connections
+    .map((c) => {
+      const from = byId.get(c.fromId);
+      const to = byId.get(c.toId);
+      if (!from || !to) return '';
+      const a = center(from);
+      const b = center(to);
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2 - 40;
+      const label = c.label
+        ? `<text x="${num(mx)}" y="${num(my - 8)}" text-anchor="middle" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#c9d4ff">${escapeXml(c.label)}</text>`
+        : '';
+      return `<path d="M ${num(a.x)} ${num(a.y)} Q ${num(mx)} ${num(my)} ${num(b.x)} ${num(b.y)}" fill="none" stroke="#9db4ff" stroke-width="2.5" marker-end="url(#ves-arrow)"/>${label}`;
+    })
+    .join('\n');
+
+  const objects = visible.map(objectSvg).join('\n');
+  return [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${num(viewW)}" height="${num(viewH)}" viewBox="${num(viewX)} ${num(viewY)} ${num(viewW)} ${num(viewH)}">`,
+    `<title>${escapeXml(project.name)} — ${escapeXml(page.name)}</title>`,
+    `<defs><marker id="ves-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9db4ff"/></marker></defs>`,
+    `<rect x="${num(viewX)}" y="${num(viewY)}" width="${num(viewW)}" height="${num(viewH)}" fill="${escapeXml(background)}"/>`,
+    connections,
+    objects,
+    `</svg>`,
+    '',
+  ].join('\n');
+}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, type ProjectSummary } from '../core/api';
+import { snapshotObjectCount, type ProjectSnapshot } from '../core/backup';
 
 interface Props {
   currentProjectId: string;
@@ -11,6 +12,13 @@ interface Props {
   onDelete: (id: string) => Promise<void>;
   onSaveCopyAsNew: () => Promise<void>;
   onNewProject: () => void;
+  /** Download a whole-library backup bundle (local-only fallback offline). */
+  onBackupLibrary: () => Promise<void>;
+  /** Open the file picker to restore a backup bundle / import a project. */
+  onRestoreBackup: () => void;
+  snapshots: ProjectSnapshot[];
+  onRestoreSnapshot: (snapshot: ProjectSnapshot) => void;
+  onDeleteSnapshot: (id: string) => void;
 }
 
 /** Project library: backend (SQLite) projects, when the backend is up. */
@@ -24,6 +32,11 @@ export function LibraryModal({
   onDelete,
   onSaveCopyAsNew,
   onNewProject,
+  onBackupLibrary,
+  onRestoreBackup,
+  snapshots,
+  onRestoreSnapshot,
+  onDeleteSnapshot,
 }: Props) {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -157,6 +170,81 @@ export function LibraryModal({
             );
           })}
         </ul>
+
+        <div className="library-section-head">
+          <h3>🕐 Local snapshots</h3>
+          <span className="muted">last {snapshots.length} saved state{snapshots.length === 1 ? '' : 's'} in this browser</span>
+        </div>
+        {snapshots.length === 0 && (
+          <p className="muted">
+            No snapshots yet. They are captured automatically every couple of minutes while you
+            edit, and before imports, restores, and new projects.
+          </p>
+        )}
+        <ul className="library-list">
+          {snapshots.map((snap) => (
+            <li key={snap.id} className="library-item">
+              <div className="library-item-main">
+                <span className="library-item-name">{snap.project.name}</span>
+                <span className="library-item-meta">
+                  {new Date(snap.takenAt).toLocaleString([], {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  })}{' '}
+                  · {snap.project.pages.length} page{snap.project.pages.length === 1 ? '' : 's'} ·{' '}
+                  {snapshotObjectCount(snap)} objects · {snap.reason}
+                </span>
+              </div>
+              <div className="library-item-actions">
+                <button
+                  className="btn"
+                  disabled={busyId !== null}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Restore the snapshot of “${snap.project.name}” from ${new Date(snap.takenAt).toLocaleString()}? Your current state is snapshotted first, so you can come back.`,
+                      )
+                    ) {
+                      onClose();
+                      onRestoreSnapshot(snap);
+                    }
+                  }}
+                >
+                  Restore
+                </button>
+                <button
+                  className="btn danger"
+                  disabled={busyId !== null}
+                  onClick={() => onDeleteSnapshot(snap.id)}
+                >
+                  Delete
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        <div className="modal-footer library-backup-footer">
+          <button
+            className="btn"
+            disabled={busyId !== null}
+            onClick={() => void run('backup', onBackupLibrary)}
+            title="Download every library project as one JSON backup bundle"
+          >
+            ⬇ Backup library
+          </button>
+          <button
+            className="btn"
+            disabled={busyId !== null}
+            onClick={() => {
+              onClose();
+              onRestoreBackup();
+            }}
+            title="Restore a backup bundle file (or import a single project)"
+          >
+            ⬆ Restore backup…
+          </button>
+        </div>
 
         <div className="modal-footer">
           <button

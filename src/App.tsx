@@ -5,20 +5,34 @@ import { LayersPanel } from './components/LayersPanel';
 import { StepsPanel } from './components/StepsPanel';
 import { Presentation } from './components/Presentation';
 import { LibraryModal } from './components/LibraryModal';
+import { ImportModal, type ImportReport } from './components/ImportModal';
 import { SearchOverlay } from './components/SearchOverlay';
 import type { SearchResult } from './core/search';
 import type { LibrarySearchMatch } from './core/api';
 import { ObjectView } from './components/ObjectView';
 import { useProjectStore } from './core/store';
 import { useBackendSync } from './core/useBackendSync';
+import { useSnapshots } from './core/useSnapshots';
+import {
+  backupFilename,
+  isLibraryBackup,
+  makeLibraryBackup,
+  pageExportFilename,
+  prepareImportedProject,
+  projectExportFilename,
+  validateLibraryBackup,
+  type LibraryBackup,
+  type ProjectSnapshot,
+} from './core/backup';
+import { pageToSvg } from './core/exportPage';
 import {
   cloneProject,
   createDrawingObject,
   createObject,
   createPage,
   createProject,
-  parseProjectJson,
   sampleProject,
+  validateProjectDetailed,
   serializeProject,
   uid,
 } from './core/project';
@@ -63,7 +77,12 @@ export default function App() {
   const store = useProjectStore();
   const { project } = store;
   const sync = useBackendSync(project, store.loadProject);
+  const snapshots = useSnapshots(project);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [importReport, setImportReport] = useState<ImportReport | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [highlightIds, setHighlightIds] = useState<string[]>([]);
   const [searchNote, setSearchNote] = useState<string | null>(null);
@@ -622,6 +641,7 @@ export default function App() {
       }
       pendingJump.current = target;
       setSearchOpen(false);
+      snapshots.takeSnapshot('before-open');
       try {
         await sync.openLibraryProject(projectId);
       } catch {
@@ -629,7 +649,7 @@ export default function App() {
         window.alert('Could not open that library project — is the backend still running?');
       }
     },
-    [performSearchJump, project, sync],
+    [performSearchJump, project, sync, snapshots],
   );
 
   // After a library project loads, complete the pending search jump.
@@ -973,25 +993,337 @@ export default function App() {
 
   /* ---------- project actions ---------- */
 
-  const exportJson = () => {
-    const blob = new Blob([serializeProject(project)], { type: 'application/json' });
+  const downloadBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${project.name.replace(/[^\w-]+/g, '-').toLowerCase() || 'project'}.ves.json`;
+    a.download = filename;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const importJson = async (file: File) => {
+  const exportJson = () => {
+    setExportMenuOpen(false);
+    downloadBlob(
+      new Blob([serializeProject(project)], { type: 'application/json' }),
+      projectExportFilename(project),
+    );
+  };
+
+  const exportPageSvg = () => {
+    setExportMenuOpen(false);
+    downloadBlob(
+      new Blob([pageToSvg(project, page)], { type: 'image/svg+xml' }),
+      pageExportFilename(project, page.name, 'svg'),
+    );
+  };
+
+  const exportPagePng = () => {
+    setExportMenuOpen(false);
+    const svg = pageToSvg(project, page);
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = 2;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas is unavailable in this browser.');
+        ctx.fillStyle = '#10121d';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => {
+          URL.revokeObjectURL(url);
+          if (blob) downloadBlob(blob, pageExportFilename(project, page.name, 'png'));
+          else window.alert('PNG export failed — try SVG instead.');
+        }, 'image/png');
+      } catch {
+        URL.revokeObjectURL(url);
+        window.alert(
+          'PNG export failed (an external image may block it) — the SVG export always works.',
+        );
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      window.alert('PNG export failed — try SVG instead.');
+    };
+    img.src = url;
+  };
+
+  /**
+   * Download a whole-library backup bundle. When the backend is up this is
+   * every stored project, with the current local version merged in if it
+   * has unsynced edits (or is not in the library yet). Offline, the bundle
+   * contains just the current local project, and says so.
+   */
+  const backupLibrary = async () => {
+    setExportMenuOpen(false);
+    let bundle: LibraryBackup;
+    let note: string;
     try {
-      const imported = parseProjectJson(await file.text());
-      store.commit(imported);
-      clearSelection();
-      setView({ x: 40, y: 30, scale: 1 });
-    } catch (err) {
-      window.alert(`Could not import project: ${err instanceof Error ? err.message : String(err)}`);
+      bundle = await sync.backupLibrary();
+      const idx = bundle.projects.findIndex((p) => p.id === project.id);
+      if (idx >= 0) {
+        if (JSON.stringify(bundle.projects[idx]) !== JSON.stringify(project)) {
+          bundle.projects[idx] = cloneProject(project);
+          note = 'Included your current project with its latest local edits.';
+        } else {
+          note = 'Your current project was already up to date in the library.';
+        }
+      } else {
+        bundle.projects.unshift(cloneProject(project));
+        note = 'Included your current project, which was not in the library yet.';
+      }
+      bundle.exportedAt = new Date().toISOString();
+    } catch {
+      bundle = makeLibraryBackup([project]);
+      note =
+        'Backend offline, so this backup contains only your current local project. Start the backend and back up again for the whole library.';
     }
+    downloadBlob(
+      new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }),
+      backupFilename(),
+    );
+    setImportReport({
+      title: '⬇ Library backup downloaded',
+      lines: [
+        `${bundle.projects.length} project${bundle.projects.length === 1 ? '' : 's'} in ${backupFilename()}.`,
+        note,
+        'Restore it any time with Import (or 📚 Library → Restore backup…). Restoring never overwrites: id collisions become copies.',
+      ],
+      warnings: [],
+      errors: [],
+      actions: [],
+    });
+  };
+
+  const openImportedProject = (imported: Project, asCopy: boolean) => {
+    if (
+      sync.hasPendingChanges &&
+      !window.confirm(
+        'Your current project has changes not yet synced to the library. Importing replaces the local copy — a snapshot is taken first, and Export keeps a file. Continue?',
+      )
+    ) {
+      return;
+    }
+    snapshots.takeSnapshot('before-import');
+    store.loadProject(prepareImportedProject(imported, asCopy));
+    clearSelection();
+    setView({ x: 40, y: 30, scale: 1 });
+    setImportReport(null);
+  };
+
+  const restoreBundle = async (bundle: LibraryBackup, warnings: string[]) => {
+    setImportBusy(true);
+    try {
+      const result = await sync.restoreLibrary(bundle);
+      const copies = result.created.filter((c) => c.copiedFrom).length;
+      setImportReport({
+        title: '⬆ Backup restored',
+        lines: [
+          `Created ${result.created.length} project${result.created.length === 1 ? '' : 's'} in the library${copies ? ` (${copies} as copies because their ids already existed)` : ''}.`,
+          result.skipped > 0
+            ? `Skipped ${result.skipped} project${result.skipped === 1 ? '' : 's'} — see problems below.`
+            : 'Nothing was skipped, and nothing existing was overwritten.',
+          'Open 📚 Library to browse the restored projects.',
+        ],
+        warnings,
+        errors: result.errors,
+        actions: [
+          {
+            label: 'Open library',
+            primary: true,
+            onClick: () => {
+              setImportReport(null);
+              setLibraryOpen(true);
+            },
+          },
+        ],
+      });
+    } catch (err) {
+      setImportReport({
+        title: '⬆ Restore needs the backend',
+        lines: [
+          'Restoring a whole backup writes to the library, so the backend must be running (see README). Nothing was changed.',
+          bundle.projects.length > 0
+            ? `You can still open the first project in the bundle (“${bundle.projects[0].name}”) locally right now.`
+            : 'The bundle contains no projects.',
+          err instanceof Error ? err.message : String(err),
+        ],
+        warnings,
+        errors: [],
+        actions:
+          bundle.projects.length > 0
+            ? [
+                {
+                  label: `Open “${bundle.projects[0].name}” locally`,
+                  primary: true,
+                  onClick: () => openImportedProject(bundle.projects[0], true),
+                },
+              ]
+            : [],
+      });
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  /**
+   * Import a dropped/picked file: a single project (validation report +
+   * copy-vs-replace choice, copy is the safe default on id collision) or a
+   * library backup bundle (restore into the backend). Hard errors change
+   * nothing.
+   */
+  const importFile = async (file: File) => {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(await file.text());
+    } catch {
+      setImportReport({
+        title: '⛔ Could not import',
+        lines: [`“${file.name}” is not valid JSON. Nothing was changed.`],
+        warnings: [],
+        errors: ['The file could not be parsed as JSON.'],
+        actions: [],
+      });
+      return;
+    }
+
+    if (isLibraryBackup(raw)) {
+      const { backup, errors, warnings } = validateLibraryBackup(raw);
+      if (!backup || backup.projects.length === 0) {
+        setImportReport({
+          title: '⛔ Could not restore backup',
+          lines: [`“${file.name}” contains no restorable projects. Nothing was changed.`],
+          warnings,
+          errors: errors.length > 0 ? errors : ['No valid projects in the bundle.'],
+          actions: [],
+        });
+        return;
+      }
+      setImportReport({
+        title: '⬆ Restore library backup?',
+        lines: [
+          `“${file.name}” holds ${backup.projects.length} project${backup.projects.length === 1 ? '' : 's'} (exported ${new Date(backup.exportedAt).toLocaleString()}).`,
+          'Restoring creates them in the library; any whose id already exists become copies. Nothing existing is overwritten.',
+        ],
+        warnings,
+        errors,
+        actions: [
+          {
+            label: `Restore ${backup.projects.length} project${backup.projects.length === 1 ? '' : 's'}`,
+            primary: true,
+            onClick: () => void restoreBundle(backup, warnings),
+          },
+        ],
+      });
+      return;
+    }
+
+    const { project: imported, errors, warnings } = validateProjectDetailed(raw);
+    if (!imported) {
+      setImportReport({
+        title: '⛔ Could not import project',
+        lines: [`“${file.name}” could not be imported. Nothing was changed.`],
+        warnings,
+        errors,
+        actions: [],
+      });
+      return;
+    }
+    const objectCount = imported.pages.reduce((n, pg) => n + pg.objects.length, 0);
+    let collides = imported.id === project.id || imported.id === sync.backendId;
+    if (!collides && sync.online) {
+      try {
+        const library = await sync.listLibrary();
+        collides = library.some((p) => p.id === imported.id);
+      } catch {
+        /* offline race: local collision check already done */
+      }
+    }
+    setImportReport({
+      title: '⬆ Import project?',
+      lines: [
+        `“${imported.name}” — ${imported.pages.length} page${imported.pages.length === 1 ? '' : 's'}, ${objectCount} objects.`,
+        collides
+          ? 'A project with this id already exists here/in the library. Importing as a copy is safest; replacing keeps the id and will overwrite that library copy on sync.'
+          : 'It will replace the project currently open (a snapshot of the current state is taken first).',
+      ],
+      warnings,
+      errors: [],
+      actions: [
+        {
+          label: collides ? 'Import as copy (recommended)' : 'Import',
+          primary: true,
+          onClick: () => openImportedProject(imported, collides),
+        },
+        ...(collides
+          ? [
+              {
+                label: 'Replace existing (same id)',
+                danger: true,
+                onClick: () => openImportedProject(imported, false),
+              },
+            ]
+          : [
+              {
+                label: 'Import as copy',
+                onClick: () => openImportedProject(imported, true),
+              },
+            ]),
+      ],
+    });
+  };
+
+  // Drag-and-drop import anywhere on the app (not while presenting).
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+    const onDragEnter = (e: DragEvent) => {
+      if (!hasFiles(e) || presenting) return;
+      e.preventDefault();
+      depth += 1;
+      setDragOver(true);
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDragOver(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDragOver(false);
+      if (presenting) return;
+      const file = e.dataTransfer?.files?.[0];
+      if (file) void importFile(file);
+    };
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+    // importFile closes over current project/sync; rebind when they change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, sync, presenting]);
+
+  const restoreSnapshot = (snapshot: ProjectSnapshot) => {
+    snapshots.takeSnapshot('before-restore');
+    store.loadProject(cloneProject(snapshot.project));
+    clearSelection();
+    setView({ x: 40, y: 30, scale: 1 });
   };
 
   const saveNow = () => {
@@ -1008,8 +1340,13 @@ export default function App() {
   };
 
   const newProject = () => {
-    if (window.confirm('Start a new empty project? Export first if you want to keep this one.')) {
-      store.commit(createProject());
+    if (
+      window.confirm(
+        'Start a new empty project? A snapshot of the current state is taken first (📚 Library → 🕐 Snapshots), and Export keeps a file.',
+      )
+    ) {
+      snapshots.takeSnapshot('before-new');
+      store.loadProject(createProject());
       clearSelection();
     }
   };
@@ -1223,8 +1560,38 @@ export default function App() {
               📚 Library
             </button>
             <button className="btn" onClick={saveNow}>{savedFlash ? '✓ Saved' : 'Save'}</button>
-            <button className="btn" onClick={exportJson}>Export JSON</button>
-            <button className="btn" onClick={() => fileRef.current?.click()}>Import</button>
+            <span className="export-menu-wrap">
+              <button
+                className="btn"
+                onClick={() => setExportMenuOpen((open) => !open)}
+                title="Export project JSON, page SVG/PNG, or a library backup"
+              >
+                ⬇ Export
+              </button>
+              {exportMenuOpen && (
+                <span className="export-menu" role="menu">
+                  <button className="export-menu-item" onClick={exportJson}>
+                    Project JSON (.ves.json)
+                  </button>
+                  <button className="export-menu-item" onClick={exportPageSvg}>
+                    Current page as SVG
+                  </button>
+                  <button className="export-menu-item" onClick={exportPagePng}>
+                    Current page as PNG
+                  </button>
+                  <button className="export-menu-item" onClick={() => void backupLibrary()}>
+                    ⬇ Backup library (all projects)
+                  </button>
+                </span>
+              )}
+            </span>
+            <button
+              className="btn"
+              onClick={() => fileRef.current?.click()}
+              title="Import a project JSON or restore a library backup (or drop the file anywhere)"
+            >
+              Import
+            </button>
             <input
               ref={fileRef}
               type="file"
@@ -1232,14 +1599,15 @@ export default function App() {
               hidden
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) void importJson(f);
+                if (f) void importFile(f);
                 e.target.value = '';
               }}
             />
             <button
               className="btn"
               onClick={() => {
-                store.commit(sampleProject());
+                snapshots.takeSnapshot('before-sample');
+                store.loadProject(sampleProject());
                 clearSelection();
               }}
             >
@@ -1256,7 +1624,13 @@ export default function App() {
             {sync.conflict.kind === 'pull-available'
               ? '📚 The library version of this project changed since your last sync. Your local copy is untouched — which version do you want?'
               : '⚠ This project changed both here and in the library since your last sync. Nothing has been overwritten — which version do you want to keep?'}
-            <button className="banner-btn" onClick={() => void sync.resolveConflict('library')}>
+            <button
+              className="banner-btn"
+              onClick={() => {
+                snapshots.takeSnapshot('before-conflict-resolution');
+                void sync.resolveConflict('library');
+              }}
+            >
               Load library version
             </button>
             <button className="banner-btn" onClick={() => void sync.resolveConflict('mine')}>
@@ -1493,17 +1867,40 @@ export default function App() {
           onClose={() => setLibraryOpen(false)}
           listLibrary={sync.listLibrary}
           onOpen={async (id) => {
+            snapshots.takeSnapshot('before-open');
             await sync.openLibraryProject(id);
             clearSelection();
             setView({ x: 40, y: 30, scale: 1 });
           }}
           onDelete={sync.deleteLibraryProject}
           onSaveCopyAsNew={async () => {
+            snapshots.takeSnapshot('before-save-copy');
             await sync.saveCopyAsNew();
             clearSelection();
           }}
           onNewProject={newProject}
+          onBackupLibrary={backupLibrary}
+          onRestoreBackup={() => fileRef.current?.click()}
+          snapshots={snapshots.snapshots}
+          onRestoreSnapshot={restoreSnapshot}
+          onDeleteSnapshot={snapshots.deleteSnapshot}
         />
+      )}
+
+      {importReport && (
+        <ImportModal
+          report={importReport}
+          busy={importBusy}
+          onClose={() => setImportReport(null)}
+        />
+      )}
+
+      {dragOver && (
+        <div className="drop-overlay" aria-hidden="true">
+          <div className="drop-overlay-card">
+            ⬆ Drop a project (.ves.json) or library backup to import it
+          </div>
+        </div>
       )}
     </div>
   );

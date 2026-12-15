@@ -11,7 +11,7 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md).
 
-## Status: Phase 0/1 MVP + Phase 2 workspace + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + frontend↔backend sync + search
+## Status: Phase 0/1 MVP + Phase 2 workspace + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots)
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
@@ -169,6 +169,44 @@ The frontend and backend are wired together, local-first:
   matched project/object, respecting the unsynced-changes confirmation.
   Offline, that scope explains itself; project search keeps working.
 
+### Import, export, backup & snapshots (Phase 9)
+
+- **Import** (toolbar, or **drag-and-drop** a `.json` file anywhere on the
+  app): every file gets a validation report before anything changes. Hard
+  errors (not JSON, wrong format, format version from the future, no pages)
+  change nothing and say why. Recoverable problems are repaired and listed
+  as warnings: unknown object types skipped, dangling
+  connections/groups/steps pruned, duplicate ids renamed, missing fields
+  defaulted. If the project's id already exists here or in the library,
+  **Import as copy** (new id, “ (copy)” name) is the recommended default;
+  replacing with the same id is an explicit, separate choice. Importing
+  over unsynced changes asks first, and a snapshot is taken either way.
+- **⬇ Export** menu: project JSON with a dated, slugified filename
+  (`how-the-internet-works-2026-12-15.ves.json`, pretty-printed); the
+  current page as **SVG** or **PNG** (objects, connections, drawings, and
+  text on the studio background; hidden objects omitted; text wrapping is
+  approximate and Markdown notes export as plain text); and
+  **⬇ Backup library**.
+- **Library backup bundle:** one JSON file
+  (`ves-library-backup-YYYY-MM-DD.json`,
+  `{kind: "ves-library-backup", version: 1, exportedAt, projects: [...]}` —
+  no zip needed, projects are JSON and images are URL references). With
+  the backend running it contains every library project, merging in your
+  current project's latest local edits; offline it contains just the
+  current project and says so. **Restore** by importing the bundle (or
+  📚 Library → **⬆ Restore backup…**): projects are created in the
+  library, id collisions become copies, bad entries are skipped and
+  reported — nothing existing is ever overwritten. The backend speaks the
+  same format (`GET /backup`, `POST /restore`), so bundles move between
+  machines and tools.
+- **🕐 Local snapshots:** the last 5 states of the open project are kept in
+  `localStorage`, captured automatically every ~2 minutes when changed and
+  explicitly before imports, restores, opening another project, conflict
+  resolution, loading the sample, and starting a new project. Manage them
+  in 📚 Library → **🕐 Local snapshots**: restore (current state is
+  snapshotted first, so you can come back) or delete. Quota errors shed
+  the oldest snapshots instead of failing.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -192,7 +230,7 @@ The frontend and backend are wired together, local-first:
 src/
   core/
     types.ts     Object model: Project / Page / StudioObject / Connection
-    project.ts   Create, sample, serialize, validate-lite, import/export
+    project.ts   Create, sample, serialize, detailed validation, import/export
     drawing.ts   Stroke thinning / length / smooth SVG path
     animation.ts Easing, animation sampling, story reveal, camera fit/tween
     markdown.ts  Safe Markdown renderer for notes (escape-first)
@@ -200,6 +238,9 @@ src/
     api.ts       Typed backend client (offline vs HTTP errors, timeouts)
     sync.ts      Pure sync-decision logic (divergence detection)
     search.ts    In-project search index, ranking, snippets
+    backup.ts    Backup bundles, filenames, snapshot rotation (pure logic)
+    exportPage.ts Page → standalone SVG (PNG renders from the SVG)
+    useSnapshots.ts Rotating local snapshots in localStorage
     useBackendSync.ts Local-first autosync, conflict state, library ops
   components/
     Sidebar.tsx    Project name, pages, object palette
@@ -207,7 +248,8 @@ src/
     LayersPanel.tsx Layers: reorder, visibility, lock, groups
     StepsPanel.tsx  Story steps: add/rename/note/reorder/preview
     Presentation.tsx Read-only story mode: reveal, camera tween, controls
-    LibraryModal.tsx Backend project library: open/delete/save-copy/new
+    LibraryModal.tsx Library: open/delete/save-copy/new, backup/restore, snapshots
+    ImportModal.tsx Import validation report / restore summary
     ObjectView.tsx DOM renderer for one object (isolated rendering layer)
   App.tsx        Workspace: pan/zoom canvas, drag/resize, connections, toolbar
 backend/

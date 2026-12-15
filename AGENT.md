@@ -148,6 +148,9 @@ are in workspace units; `position` is the object's top-left corner.
 | GET | `/search?q=…` | Search stored projects by name + content text (objects, pages, steps, connections, groups). Multi-word = AND. Returns `[{projectId, projectName, updatedAt, matches: [{pageId, pageName, objectId, kind, snippet}]}]`, max 20 projects × 5 matches, most recently updated first. Empty `q` → 400. A project-name match is included even with empty `matches`. |
 | GET | `/projects/{id}/objects` | All objects flattened, each with `pageId`/`pageName` — best first read |
 | POST | `/projects/{id}/objects` | Add one object: `{"page_id": "…", "object": {…}}` (id auto-generated if omitted; duplicate ids rejected with 409) |
+| GET | `/projects/{id}/export` | One project as a downloadable JSON file (`Content-Disposition: attachment; filename="<slug>.ves.json"`) |
+| GET | `/backup` | Whole-library backup bundle: `{kind: "ves-library-backup", version: 1, exportedAt, projects: [...]}` (newest first) |
+| POST | `/restore` | Restore a backup bundle. Never overwrites: id collisions are created as copies (new id, “ (copy)” name, `copiedFrom` set). Returns `{created: [{id, name, copiedFrom?}], skipped, errors}`; bad entries are skipped/reported, malformed bundles are 400, >200 projects or >32 MiB is 413 |
 
 Create/update return the full project document including `id` and the
 server-stamped `updatedAt`. Note the frontend autosyncs to this API: if you
@@ -166,3 +169,24 @@ delete/replace operations as requiring user confirmation.
 3. Prefer incremental `POST …/objects` for additions; use `PUT` only for
    edits that need the whole document, after validating it.
 4. Re-read the project to verify the result, and report what changed.
+
+
+## Backup bundles & import validation
+
+- A **library backup** is a single JSON file:
+  `{kind: "ves-library-backup", version: 1, exportedAt, projects: [Project, ...]}`.
+  The frontend downloads/restores the same format the backend serves, so a
+  bundle from `GET /backup` can be dropped onto the app, and an app-downloaded
+  bundle can be `POST`ed to `/restore`. Restoring never overwrites existing
+  projects — collisions become copies — which makes restore safe to run, but
+  it does create new library entries, so confirm with the user first.
+- **Import validation** in the frontend is detailed, not silent: wrong
+  format, a format `version` newer than 1, or no pages are hard errors;
+  unknown object types are skipped, dangling connections/groups/steps are
+  pruned, duplicate ids renamed, and every repair is shown to the user as a
+  warning. Agents writing project files should still emit clean v1 documents
+  (see rules above) rather than relying on repair.
+- The app also keeps rotating **local snapshots** (last 5 states, in
+  `localStorage`) and snapshots before destructive actions. Snapshots are a
+  browser-local safety net, not an API surface — use `/backup` for portable
+  backups.

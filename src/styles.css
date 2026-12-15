@@ -386,3 +386,43 @@ button, input, textarea, select { font: inherit; color: inherit; }
   25%, 65% { box-shadow: 0 0 0 6px rgba(255, 176, 32, .75); }
 }
 .obj.is-search-highlight { animation: search-pulse .9s ease-in-out 2; z-index: 5; }
+
+/* ---------- import / export / backup / snapshots (Phase 9) ---------- */
+.export-menu-wrap { position: relative; display: inline-flex; }
+.export-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
+  display: flex; flex-direction: column; min-width: 240px; padding: 6px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(0,0,0,.5);
+}
+.export-menu-item {
+  text-align: left; background: transparent; border: none; color: var(--text);
+  padding: 9px 10px; border-radius: 8px; cursor: pointer; font-size: 13px;
+}
+.export-menu-item:hover { background: var(--panel-2); }
+.drop-overlay {
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
+  background: rgba(8, 10, 20, .62); pointer-events: none;
+}
+.drop-overlay-card {
+  border: 2px dashed var(--accent); border-radius: 18px; padding: 34px 44px;
+  background: rgba(22, 24, 36, .92); font-size: 18px; font-weight: 650;
+  box-shadow: 0 24px 64px rgba(0,0,0,.55);
+}
+.import-modal { width: min(620px, 94vw); }
+.import-line { margin: 10px 0 0; line-height: 1.55; font-size: 14px; }
+.import-errors, .import-warnings {
+  margin-top: 14px; border-radius: 10px; padding: 10px 14px; font-size: 13px; line-height: 1.5;
+}
+.import-errors { background: rgba(255, 107, 122, .12); border: 1px solid var(--danger); }
+.import-warnings { background: rgba(255, 176, 32, .1); border: 1px solid #ffb020; }
+.import-errors ul, .import-warnings ul { margin: 6px 0 2px; padding-left: 18px; }
+.import-actions { flex-wrap: wrap; }
+.library-section-head {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+  margin-top: 22px; border-top: 1px solid var(--border); padding-top: 16px;
+}
+.library-section-head h3 { margin: 0; font-size: 15px; }
+.library-section-head .muted { font-size: 12px; }
+.library-backup-footer { justify-content: flex-start; }
+.muted { color: var(--muted); }

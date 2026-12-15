@@ -1,3 +1,4 @@
+import type { LibraryBackup } from './backup';
 import type { Project } from './types';
 
 /**
@@ -65,6 +66,12 @@ export interface LibrarySearchResult {
   matches: LibrarySearchMatch[];
 }
 
+export interface RestoreResult {
+  created: Array<{ id: string; name: string; copiedFrom?: string }>;
+  skipped: number;
+  errors: string[];
+}
+
 export interface ApiClient {
   baseUrl: string;
   health(): Promise<boolean>;
@@ -75,6 +82,10 @@ export interface ApiClient {
   deleteProject(id: string): Promise<void>;
   /** Search stored projects by name/content. Empty query rejects (400). */
   searchLibrary(query: string): Promise<LibrarySearchResult[]>;
+  /** Whole-library backup bundle (GET /backup). */
+  backupLibrary(): Promise<LibraryBackup>;
+  /** Restore a backup bundle; id collisions become copies (POST /restore). */
+  restoreLibrary(bundle: LibraryBackup): Promise<RestoreResult>;
 }
 
 export function createApiClient(options: ApiClientOptions = {}): ApiClient {
@@ -137,6 +148,9 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       request<void>(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     searchLibrary: (query) =>
       request<LibrarySearchResult[]>(`/search?q=${encodeURIComponent(query)}`),
+    backupLibrary: () => request<LibraryBackup>('/backup'),
+    restoreLibrary: (bundle) =>
+      request<RestoreResult>('/restore', { method: 'POST', body: JSON.stringify(bundle) }),
   };
 }
 

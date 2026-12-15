@@ -16,7 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -229,6 +230,154 @@ def add_object(project_id: str, payload: ObjectIn) -> dict[str, Any]:
         page.setdefault("objects", []).append(obj)
         save_project(conn, project)
     return obj
+
+
+
+# --- Backup / restore / export (Phase 9) ----------------------------------
+# A library backup is one JSON bundle:
+#   {"kind": "ves-library-backup", "version": 1, "exportedAt": ..., "projects": [...]}
+# The frontend speaks the same format, so a bundle downloaded from either
+# side restores on the other. Restore never overwrites: id collisions get a
+# fresh id (and a " (copy)" name), and per-project failures are reported
+# instead of aborting the whole restore.
+
+BACKUP_KIND = "ves-library-backup"
+BACKUP_VERSION = 1
+RESTORE_MAX_PROJECTS = 200
+RESTORE_MAX_BYTES = 32 * 1024 * 1024  # 32 MiB of JSON is plenty locally
+
+
+def _slugify(name: str, fallback: str = "project") -> str:
+    slug = "".join(c if c.isalnum() else "-" for c in name.lower())
+    slug = "-".join(part for part in slug.split("-") if part)[:60].strip("-")
+    return slug or fallback
+
+
+@app.get("/backup")
+def backup_library() -> dict[str, Any]:
+    """Whole-library backup bundle (all stored projects, newest first)."""
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT data FROM projects ORDER BY updated_at DESC"
+        ).fetchall()
+    projects = []
+    for row in rows:
+        try:
+            projects.append(json.loads(row["data"]))
+        except (ValueError, AttributeError):
+            continue  # a corrupt row must not break the whole backup
+    return {
+        "kind": BACKUP_KIND,
+        "version": BACKUP_VERSION,
+        "exportedAt": now(),
+        "projects": projects,
+    }
+
+
+@app.post("/restore")
+async def restore_library(request: Request) -> dict[str, Any]:
+    """Restore a backup bundle, creating copies on id collision.
+
+    Returns {"created": [{id, name, copiedFrom?}], "skipped": n,
+    "errors": [str]}. A malformed bundle (wrong kind, newer version, too
+    many/large) is a 400/413; individual bad projects are skipped and
+    reported so one rotten entry cannot block the rest.
+    """
+    body = await request.body()
+    if len(body) > RESTORE_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Backup bundle is too large")
+    try:
+        bundle = json.loads(body)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Backup bundle is not valid JSON")
+    if not isinstance(bundle, dict) or bundle.get("kind") != BACKUP_KIND:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Not a library backup bundle (expected kind '{BACKUP_KIND}')",
+        )
+    version = bundle.get("version")
+    if isinstance(version, (int, float)) and version > BACKUP_VERSION:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Backup version {version} is newer than this server supports (v{BACKUP_VERSION})",
+        )
+    entries = bundle.get("projects")
+    if not isinstance(entries, list):
+        raise HTTPException(status_code=400, detail="Backup bundle has no 'projects' array")
+    if len(entries) > RESTORE_MAX_PROJECTS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Backup bundle has too many projects (max {RESTORE_MAX_PROJECTS})",
+        )
+
+    created: list[dict[str, Any]] = []
+    errors: list[str] = []
+    skipped = 0
+    with db() as conn:
+        existing_ids = {
+            row["id"] for row in conn.execute("SELECT id FROM projects").fetchall()
+        }
+        for index, entry in enumerate(entries):
+            label = (
+                entry.get("name")
+                if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+                else f"project {index + 1}"
+            )
+            if not isinstance(entry, dict):
+                skipped += 1
+                errors.append(f"Skipped '{label}': not a project object")
+                continue
+            if entry.get("format") not in (None, "visual-explanation-studio"):
+                skipped += 1
+                errors.append(f"Skipped '{label}': wrong format '{entry.get('format')}'")
+                continue
+            entry_version = entry.get("version")
+            if isinstance(entry_version, (int, float)) and entry_version > 1:
+                skipped += 1
+                errors.append(
+                    f"Skipped '{label}': format version {entry_version} is newer than supported (v1)"
+                )
+                continue
+            if not isinstance(entry.get("pages"), list) or not entry["pages"]:
+                skipped += 1
+                errors.append(f"Skipped '{label}': project has no pages")
+                continue
+            project = dict(entry)
+            original_id = project.get("id") if isinstance(project.get("id"), str) else None
+            copied_from = None
+            if not original_id or original_id in existing_ids:
+                if original_id:
+                    copied_from = original_id
+                    name = str(project.get("name") or "Untitled Explanation")
+                    if not name.rstrip().lower().endswith("(copy)"):
+                        project["name"] = f"{name} (copy)"
+                project["id"] = f"project-{uuid.uuid4().hex[:8]}"
+            project.setdefault("format", "visual-explanation-studio")
+            project.setdefault("version", 1)
+            project.setdefault("name", "Untitled Explanation")
+            project.setdefault("createdAt", now())
+            if not project.get("activePageId"):
+                first = project["pages"][0]
+                project["activePageId"] = first.get("id") if isinstance(first, dict) else None
+            save_project(conn, project)
+            existing_ids.add(project["id"])
+            record: dict[str, Any] = {"id": project["id"], "name": project["name"]}
+            if copied_from:
+                record["copiedFrom"] = copied_from
+            created.append(record)
+    return {"created": created, "skipped": skipped, "errors": errors}
+
+
+@app.get("/projects/{project_id}/export")
+def export_project(project_id: str) -> JSONResponse:
+    """One project as a downloadable JSON file (Content-Disposition)."""
+    with db() as conn:
+        project = row_to_project(get_row(conn, project_id))
+    filename = f"{_slugify(str(project.get('name') or 'project'))}.ves.json"
+    return JSONResponse(
+        content=project,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # --- Library search -------------------------------------------------------
