@@ -29,6 +29,11 @@ interface Props {
   onToggleLocked: (id: string) => void;
   /** Play this object's animation on the canvas (editor preview). */
   onPreviewAnimation: (object: StudioObject) => void;
+  /** Open the Code Studio on this object. */
+  onEditCode: (object: StudioObject) => void;
+  /** Run this object's script in the sandbox now. */
+  onRunCode: (object: StudioObject) => void;
+  codeRunning: boolean;
 }
 
 function labelFor(page: Page, id: string): string {
@@ -385,6 +390,37 @@ export function Inspector(p: Props) {
       )}
 
       </fieldset>
+
+      <div className="section-head">
+        <span>{'</>'} Code</span>
+        {typeof o.properties.code === 'string' && o.properties.code.trim() && (
+          <span className="code-badge">Has code · {o.properties.codeTrigger ?? 'manual'}</span>
+        )}
+      </div>
+      <div className="btn-row">
+        <button className="btn" onClick={() => p.onEditCode(o)} title="Open this object's script in the Code Studio">
+          {typeof o.properties.code === 'string' && o.properties.code.trim()
+            ? 'Edit code'
+            : 'Add code'}
+        </button>
+        <button
+          className="btn"
+          disabled={
+            p.codeRunning ||
+            !(typeof o.properties.code === 'string' && o.properties.code.trim())
+          }
+          onClick={() => p.onRunCode(o)}
+          title="Run this object's script in the sandbox"
+        >
+          ▶ Run code
+        </button>
+      </div>
+      <p className="muted small">
+        Scripts run only in a sandboxed iframe and touch the project through the
+        validated <code>studio</code> API. Trigger (manual / click / step reveal)
+        is set in the Code Studio.
+      </p>
+
       <div className="section-head"><span>Connections</span></div>
       <button
         className={`btn wide ${p.connecting ? 'is-active' : ''}`}

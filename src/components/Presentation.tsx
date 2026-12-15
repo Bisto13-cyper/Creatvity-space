@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Project, StudioObject } from '../core/types';
+import type { ObjectAnimation, Project, StudioObject } from '../core/types';
 import {
   boundsOf,
   buildPresentation,
@@ -11,11 +11,25 @@ import {
 } from '../core/animation';
 import { ObjectView } from './ObjectView';
 
+export interface CodeAnimateSignal {
+  id: string;
+  animation: ObjectAnimation;
+  nonce: number;
+}
+
 interface Props {
   project: Project;
   /** Page to start on (its first step). */
   initialPageId: string;
   onExit: () => void;
+  /** Object with a click-trigger script was clicked (instead of advancing). */
+  onRunClickCode?: (object: StudioObject, pageId: string) => void;
+  /** A step was revealed; entering objects may carry present-step scripts. */
+  onStepRevealed?: (enteringIds: string[], pageId: string) => void;
+  /** One-off animation requested by a script via studio.animate(). */
+  codeAnimateSignal?: CodeAnimateSignal | null;
+  /** Short script log/error message to show over the stage. */
+  codeToast?: { text: string; level: 'log' | 'warn' | 'error' } | null;
 }
 
 const CAMERA_MS = 750;
@@ -26,7 +40,15 @@ const noop = () => {};
  * animations; the camera tweens between steps; pages flow into each other.
  * Editor state lives in App and is untouched, so exiting restores it exactly.
  */
-export function Presentation({ project, initialPageId, onExit }: Props) {
+export function Presentation({
+  project,
+  initialPageId,
+  onExit,
+  onRunClickCode,
+  onStepRevealed,
+  codeAnimateSignal,
+  codeToast,
+}: Props) {
   const frames = useMemo(() => buildPresentation(project), [project]);
   const startIndex = Math.max(
     0,
@@ -45,6 +67,12 @@ export function Presentation({ project, initialPageId, onExit }: Props) {
   const cameraTween = useRef<{ from: Camera; to: Camera; startedAt: number } | null>(null);
   /** When each object entered (for its animation clock). */
   const enteredAt = useRef(new Map<string, number>());
+  /** Script-requested one-off animations (studio.animate), by object id. */
+  const [codeAnimations, setCodeAnimations] = useState(
+    () => new Map<string, { animation: ObjectAnimation; startedAt: number }>(),
+  );
+  const onStepRevealedRef = useRef(onStepRevealed);
+  onStepRevealedRef.current = onStepRevealed;
   const [nowMs, setNowMs] = useState(() => performance.now());
   const enteredFullscreen = useRef(false);
 
@@ -108,6 +136,11 @@ export function Presentation({ project, initialPageId, onExit }: Props) {
     if (lastFrameIndex.current !== frameIndex) {
       lastFrameIndex.current = frameIndex;
       for (const id of frame.enteringIds) enteredAt.current.set(id, now);
+      // present-step scripts fire on reveal (once per frame change; stepping
+      // back and revealing again re-runs them, by design).
+      if (frame.enteringIds.length > 0) {
+        onStepRevealedRef.current?.(frame.enteringIds, frame.pageId);
+      }
     }
     const to = targetCamera();
     if (firstFrame.current) {
@@ -121,6 +154,19 @@ export function Presentation({ project, initialPageId, onExit }: Props) {
     // change or resize-settle, not every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frameIndex, stageSize.width, stageSize.height]);
+
+  /* Script-requested animation (studio.animate) lands as an override. */
+  useEffect(() => {
+    if (!codeAnimateSignal) return;
+    setCodeAnimations((cur) => {
+      const next = new Map(cur);
+      next.set(codeAnimateSignal.id, {
+        animation: codeAnimateSignal.animation,
+        startedAt: performance.now(),
+      });
+      return next;
+    });
+  }, [codeAnimateSignal]);
 
   /* Single rAF clock drives camera tween + object animations. */
   useEffect(() => {
@@ -180,7 +226,7 @@ export function Presentation({ project, initialPageId, onExit }: Props) {
         ref={stageRef}
         className="presentation-stage"
         onClick={next}
-        title="Click or press → for the next step"
+        title="Click or press → for the next step (clicking a </> code object runs its script instead)"
       >
         <div
           className="world presentation-world"
@@ -230,12 +276,17 @@ export function Presentation({ project, initialPageId, onExit }: Props) {
           {page.objects
             .filter((o) => isVisible(o) && frame.revealedIds.has(o.id))
             .map((obj) => {
-              const anim = obj.properties.animation;
-              const started = enteredAt.current.get(obj.id);
+              const override = codeAnimations.get(obj.id);
+              const anim = override?.animation ?? obj.properties.animation;
+              const started = override?.startedAt ?? enteredAt.current.get(obj.id);
               const sample =
                 anim && started !== undefined
                   ? sampleAnimation(anim, nowMs - started, obj.type)
                   : undefined;
+              const clickCode =
+                obj.properties.codeTrigger === 'click' &&
+                typeof obj.properties.code === 'string' &&
+                obj.properties.code.trim().length > 0;
               return (
                 <ObjectView
                   key={obj.id}
@@ -245,6 +296,16 @@ export function Presentation({ project, initialPageId, onExit }: Props) {
                   connectSource={false}
                   onPointerDown={noop}
                   onResizePointerDown={noop}
+                  onClick={
+                    clickCode
+                      ? (e) => {
+                          // Clicking a code object runs its script instead
+                          // of advancing the story (documented behavior).
+                          e.stopPropagation();
+                          onRunClickCode?.(obj, frame.pageId);
+                        }
+                      : undefined
+                  }
                   animationStyle={sample ? sampleToStyle(sample) : undefined}
                   drawProgress={sample?.drawProgress}
                 />
@@ -259,6 +320,16 @@ export function Presentation({ project, initialPageId, onExit }: Props) {
           style={{ width: `${((frameIndex + 1) / frames.length) * 100}%` }}
         />
       </div>
+
+      {codeToast && (
+        <div
+          className={`presentation-code-toast is-${codeToast.level}`}
+          role="status"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {codeToast.text}
+        </div>
+      )}
 
       <div className="presentation-bar" onClick={(e) => e.stopPropagation()}>
         <div className="presentation-title">

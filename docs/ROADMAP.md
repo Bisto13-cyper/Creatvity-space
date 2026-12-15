@@ -432,6 +432,12 @@ Tasks:
 
 **Deliverable:** Users can write JavaScript to add custom behavior to their projects.
 
+**Status:** Implemented (studio API v1) except CodeMirror 6 — the editor is
+a dependency-free textarea isolated in `CodeStudio.tsx` so CM6 can slot in
+later. Scripts run only in a sandboxed iframe (`allow-scripts`, no
+`allow-same-origin`, CSP-locked srcdoc, postMessage-only, validated/capped
+host mutations, 2s timeout). See README “Code Studio” and `AGENT.md`.
+
 ## Phase 7 — Plugin System
 
 **Goal:** Make the application extensible.

@@ -51,6 +51,14 @@ export interface ObjectAnimation {
   direction?: AnimationDirection;
 }
 
+/**
+ * When an object's script runs (Phase 6, Code Studio):
+ * - manual: only from the Code Studio / inspector Run button
+ * - click: clicked during presentation mode (instead of advancing)
+ * - present-step: when its story step is revealed in presentation mode
+ */
+export type CodeTrigger = 'manual' | 'click' | 'present-step';
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -86,6 +94,15 @@ export interface ObjectProperties {
   src?: string;
   /** Entrance/ambient animation played when revealed in presentation. */
   animation?: ObjectAnimation;
+  /**
+   * JavaScript source attached to this object (Phase 6). DATA, never code
+   * for the host: it only ever runs inside the sandboxed Code Studio iframe
+   * (see core/code.ts + core/useCodeRunner.ts), never in the app context.
+   * Capped at 50,000 chars on import.
+   */
+  code?: string;
+  /** When `code` runs. Default 'manual'. */
+  codeTrigger?: CodeTrigger;
   [key: string]: unknown;
 }
 
@@ -169,4 +186,10 @@ export interface Project {
   updatedAt: string;
   pages: Page[];
   activePageId: string;
+  /**
+   * Project-level JavaScript (Phase 6), run on demand from the Code Studio
+   * with the full `studio` API. Same rules as object code: data only, runs
+   * exclusively in the sandboxed iframe. Capped at 50,000 chars on import.
+   */
+  code?: string;
 }

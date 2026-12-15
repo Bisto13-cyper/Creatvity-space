@@ -11,7 +11,7 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md).
 
-## Status: Phase 0/1 MVP + Phase 2 workspace + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots)
+## Status: Phase 0/1 MVP + Phase 2 workspace + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots)
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
@@ -207,6 +207,70 @@ The frontend and backend are wired together, local-first:
   snapshotted first, so you can come back) or delete. Quota errors shed
   the oldest snapshots instead of failing.
 
+### Code Studio — sandboxed JavaScript (Phase 6)
+
+Every explanation can be *programmed*. **</> Code** (toolbar) opens a bottom
+drawer with a monospace editor (line numbers, Tab inserts spaces,
+Ctrl/Cmd+Enter runs), a target selector (**Project script** or an object's
+script), an examples menu, and a console showing logs, errors, and a change
+summary (“created 3, updated 1 — one undo step”). Objects with a script wear
+a `</>` badge on canvas and in the inspector, where **Edit code** / **▶ Run
+code** live. Try it in the sample: open **</> Code** and Run the project
+script (it builds three labeled blocks), or press **▶ Present**, advance to
+the Packets step, and **click 📦 Packets** — its click-trigger script logs a
+message and pulses. (Clicking a `</>` code object in presentation runs its
+script *instead of advancing*; click anywhere else, or use →, to move on.)
+
+Scripts get a small, versioned, async API (top-level `await` works):
+
+```js
+studio.log('hello');                       // console panel (console.log too)
+studio.self                                // this object (object scripts)
+const objs = await studio.objects.list();  // current page; {pageId} / {all:true}
+await studio.objects.get(id);
+const block = await studio.objects.create({ type: 'shape', text: 'New', x: 120, y: 200, fill: '#0ea47a' });
+await studio.objects.update(block.id, { text: 'Renamed', x: 300 });
+await studio.objects.remove(block.id);
+await studio.page.current();               // {id, name, objectCount, ...}
+await studio.pages.list();  await studio.pages.rename(pageId, 'Intro');
+await studio.selection();                  // selected object ids
+await studio.animate(block.id, 'pulse', { durationMs: 800 });
+await studio.sleep(300);
+```
+
+Object scripts have a **trigger**: `manual` (Run buttons only), `click`
+(clicked during presentation), or `present-step` (its story step is
+revealed; stepping back and revealing again re-runs it; several revealed
+together run sequentially). Scripts are stored as data in the project
+(`project.code`, `properties.code` + `properties.codeTrigger`, format v1,
+50k-char cap enforced on import with a warning) and travel with
+export/backup/sync like everything else.
+
+**Security model — the design center.** User/agent JavaScript **never runs
+in the app's page**. Each run creates a fresh hidden iframe with
+`sandbox="allow-scripts"` and deliberately **no** `allow-same-origin`
+(opaque origin: no parent DOM, no localStorage/cookies, no app state), a
+`srcdoc` bootstrap locked down by CSP (`default-src 'none'`,
+`connect-src 'none'`, `img-src 'none'`, `worker-src 'none'`, … — no
+network, images, or workers from inside), and postMessage as the only
+channel. The host accepts messages only from that exact frame, validates
+every message's shape/nonce/run id/method against an allowlist, and treats
+mutations as *requests*: each create/update/remove is validated (types,
+finite clamped coordinates, text/color/URL rules, locked objects refused,
+scripts cannot rewrite `id`/`type`/`code`) and capped (**100 mutations,
+500 API calls, 100 log lines, 2s** per run; Stop/timeout destroys the
+frame, so an infinite loop cannot wedge the app). Changes apply to a
+working copy during the run and commit as **one undo step only on
+success** — an error discards them and the console says so. Honest limits:
+the CSP needs `'unsafe-eval'` *inside the throwaway sandbox document* so
+scripts can be compiled with top-level `await` (it grants nothing outside
+that opaque-origin frame); a script can read its own bootstrap/nonce, but
+that buys nothing — every request is still validated and capped host-side;
+and a tight synchronous loop relies on the host timer + frame removal,
+which browsers isolate well but which is ultimately the browser's sandbox
+doing the work. The editor is a dependency-free textarea for now, isolated
+in `CodeStudio.tsx` so CodeMirror 6 can slot in later.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -220,7 +284,8 @@ The frontend and backend are wired together, local-first:
 | Double-click group · Esc | Enter group · exit / clear |
 | Ctrl/Cmd+D | Duplicate selection |
 | P · Esc | Toggle draw mode · exit draw/connect/group/step-preview |
-| ▶ Present: ←/→/Space · Home/End · Esc | Prev/next step · first/last · exit presentation |
+| ▶ Present: ←/→/Space · Home/End · Esc | Prev/next step · first/last · exit (clicking a `</>` object runs its script instead of advancing) |
+| Code Studio: Ctrl/Cmd+Enter · Tab | Run script in sandbox · insert spaces |
 | Delete / Backspace | Delete selection (locked objects are kept) |
 | Space+drag / drag background · scroll | Pan · zoom |
 
@@ -240,6 +305,8 @@ src/
     search.ts    In-project search index, ranking, snippets
     backup.ts    Backup bundles, filenames, snapshot rotation (pure logic)
     exportPage.ts Page → standalone SVG (PNG renders from the SVG)
+    code.ts      Code Studio: protocol, mutation validation, sandbox srcdoc, examples
+    useCodeRunner.ts Sandboxed-iframe runner (timeout, caps, transactional commit)
     useSnapshots.ts Rotating local snapshots in localStorage
     useBackendSync.ts Local-first autosync, conflict state, library ops
   components/
@@ -247,7 +314,8 @@ src/
     Inspector.tsx  Single-object properties / multi-selection bulk actions
     LayersPanel.tsx Layers: reorder, visibility, lock, groups
     StepsPanel.tsx  Story steps: add/rename/note/reorder/preview
-    Presentation.tsx Read-only story mode: reveal, camera tween, controls
+    Presentation.tsx Read-only story mode: reveal, camera tween, controls, code triggers
+    CodeStudio.tsx  Code drawer: editor (textarea; CM6 later), examples, console
     LibraryModal.tsx Library: open/delete/save-copy/new, backup/restore, snapshots
     ImportModal.tsx Import validation report / restore summary
     ObjectView.tsx DOM renderer for one object (isolated rendering layer)
@@ -326,8 +394,10 @@ Projects are versioned JSON documents. Stable ids, no embedded binaries
 ```
 
 Pages may also carry `steps` (story beats: `{id, title, objectIds, camera?, note?}`),
-and objects may carry `properties.animation` (`{preset, delayMs, durationMs,
-easing, repeat, direction?}`). Both are additive/optional.
+objects may carry `properties.animation` (`{preset, delayMs, durationMs,
+easing, repeat, direction?}`), and code lives in `project.code` /
+`properties.code` (+ `properties.codeTrigger`: `manual`|`click`|`present-step`).
+All are additive/optional; code is inert data until run in the sandbox.
 
 Object types: `text`, `shape` (`rect`/`circle`), `note` (Markdown source in
 `properties.text`), `image`, `container`, `drawing` (`properties.points`
@@ -355,7 +425,7 @@ stores an explicit camera.
 3. Basic objects & content — drawing ✓, markdown notes ✓; asset management next.
 4. Connections & advanced structures — flowcharts, composite structures, custom nodes.
 5. Animation & interactive explanation — presets + story/presentation mode ✓ (rAF runtime; GSAP/keyframe timeline later).
-6. Code Studio — sandboxed JavaScript per object/project.
+6. Code Studio — sandboxed JavaScript per object/project ✓ (studio API v1; CodeMirror editor upgrade later).
 7. Plugin system — manifest, permissions, isolated runtime.
 8. Agent integration — permissions, OpenAPI, MCP evaluation.
 9. Import/export & reliability — migrations, backups, tests.
@@ -363,7 +433,8 @@ stores an explicit camera.
 ## Intentionally deferred
 
 Konva/React Flow renderers, Tailwind, GSAP (runtime is a small rAF sampler
-behind the same animation model), CodeMirror, plugins,
+behind the same animation model), CodeMirror (Code Studio uses a textarea
+for now), plugins,
 authentication, cloud/multi-user/PostgreSQL, real-time sync, 3D, and a plugin
 marketplace. Each waits until the core it depends on is stable — per the
 roadmap's guideline: *build a small, stable core first; add capabilities one

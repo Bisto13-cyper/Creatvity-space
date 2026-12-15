@@ -23,13 +23,15 @@ interface Props {
   dimmed?: boolean;
   /** Brief pulse after a search jump. */
   highlighted?: boolean;
+  /** Extra click handler (presentation code-trigger objects). */
+  onClick?: (e: MouseEvent, object: StudioObject) => void;
 }
 
 /**
  * DOM renderer for one object. Rendering is isolated behind this component so
  * a Konva/canvas renderer can replace it later without touching the model.
  */
-export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted }: Props) {
+export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick }: Props) {
   const p = object.properties;
   const style: React.CSSProperties = {
     left: object.position.x,
@@ -133,12 +135,17 @@ export function ObjectView({ object, selected, connectSource, showResize, locked
     if (box && onToggleTask && !locked) {
       e.stopPropagation();
       onToggleTask(object, Number(box.dataset.mdLine));
+      return;
     }
+    onClick?.(e, object);
   };
+
+  const hasCode = typeof p.code === 'string' && p.code.trim().length > 0;
+  const clickTrigger = hasCode && p.codeTrigger === 'click';
 
   return (
     <div
-      className={`obj obj-${object.type} ${selected ? 'is-selected' : ''} ${connectSource ? 'is-connect-source' : ''} ${locked ? 'is-locked' : ''} ${highlighted ? 'is-search-highlight' : ''}`}
+      className={`obj obj-${object.type} ${selected ? 'is-selected' : ''} ${connectSource ? 'is-connect-source' : ''} ${locked ? 'is-locked' : ''} ${highlighted ? 'is-search-highlight' : ''} ${clickTrigger ? 'has-code-trigger' : ''}`}
       style={style}
       onPointerDown={handlePointerDown}
       onClick={handleClick}
@@ -146,6 +153,14 @@ export function ObjectView({ object, selected, connectSource, showResize, locked
       data-object-id={object.id}
     >
       {body}
+      {hasCode && (
+        <span
+          className="obj-code-badge"
+          title={`Has a script (${p.codeTrigger ?? 'manual'} trigger) — open </> Code to edit`}
+        >
+          {'</>'}
+        </span>
+      )}
       {(showResize ?? selected) && (
         <div
           className="obj-resize-handle"

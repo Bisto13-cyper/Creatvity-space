@@ -11,6 +11,12 @@ import {
   type Vec2,
 } from './types';
 import { normalizeAnimation, normalizeSteps } from './animation';
+import {
+  SAMPLE_OBJECT_CODE,
+  SAMPLE_PROJECT_CODE,
+  normalizeCode,
+  normalizeCodeTrigger,
+} from './code';
 
 export function uid(prefix = 'obj'): string {
   const rand =
@@ -276,6 +282,22 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
           warnings.push(`Object “${id}” on “${pageName}” had an invalid animation; removed it.`);
         }
       }
+      // Code is data: normalize shape/length only. It is never executed by
+      // the host — only inside the sandboxed Code Studio iframe on demand.
+      if (properties.code !== undefined) {
+        const code = normalizeCode(properties.code, warnings, `code on object “${id}”`);
+        if (code) properties.code = code;
+        else delete properties.code;
+      }
+      if (properties.codeTrigger !== undefined) {
+        const trigger = normalizeCodeTrigger(
+          properties.codeTrigger,
+          warnings,
+          `codeTrigger on object “${id}”`,
+        );
+        if (trigger) properties.codeTrigger = trigger;
+        else delete properties.codeTrigger;
+      }
       objects.push({
         ...o,
         id,
@@ -418,6 +440,7 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
   }
   if (typeof p.id !== 'string' || !p.id) warnings.push('Project had no id; generated one.');
   if (typeof p.name !== 'string' || !p.name) warnings.push('Project had no name; called it “Imported Project”.');
+  const projectCode = normalizeCode(p.code, warnings, 'project code');
   return {
     project: {
       format: PROJECT_FORMAT,
@@ -430,6 +453,7 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
       updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : now(),
       pages,
       activePageId,
+      ...(projectCode ? { code: projectCode } : {}),
     },
     errors,
     warnings,
@@ -468,7 +492,13 @@ export function sampleProject(): Project {
     properties: { text: '🖥️ Web Server', shape: 'rect', fill: '#0ea47a', color: '#fff', fontSize: 19, animation: { preset: 'slide-in', delayMs: 0, durationMs: 700, easing: 'ease-out', repeat: 1, direction: 'right' } },
   });
   const packets = createObject('shape', { x: 360, y: 400 }, {
-    properties: { text: '📦 Packets', shape: 'circle', fill: '#f59e0b', color: '#231600', fontSize: 18, animation: { preset: 'float', delayMs: 0, durationMs: 2600, easing: 'ease-in-out', repeat: 'infinite' } },
+    properties: {
+      text: '📦 Packets', shape: 'circle', fill: '#f59e0b', color: '#231600', fontSize: 18,
+      animation: { preset: 'float', delayMs: 0, durationMs: 2600, easing: 'ease-in-out', repeat: 'infinite' },
+      // Code Studio showcase: click Packets while presenting.
+      code: SAMPLE_OBJECT_CODE,
+      codeTrigger: 'click',
+    },
     size: { width: 170, height: 170 },
   });
   const note = createObject('note', { x: 680, y: 400 }, {
@@ -576,5 +606,7 @@ export function sampleProject(): Project {
     }),
   ];
   project.pages.push(page2);
+  // Code Studio showcase: a project script that builds with the studio API.
+  project.code = SAMPLE_PROJECT_CODE;
   return project;
 }

@@ -3,7 +3,9 @@ import { Sidebar } from './components/Sidebar';
 import { Inspector } from './components/Inspector';
 import { LayersPanel } from './components/LayersPanel';
 import { StepsPanel } from './components/StepsPanel';
-import { Presentation } from './components/Presentation';
+import { Presentation, type CodeAnimateSignal } from './components/Presentation';
+import { CodeStudio, type CodeTarget } from './components/CodeStudio';
+import { useCodeRunner, type CodeRunRequest } from './core/useCodeRunner';
 import { LibraryModal } from './components/LibraryModal';
 import { ImportModal, type ImportReport } from './components/ImportModal';
 import { SearchOverlay } from './components/SearchOverlay';
@@ -48,7 +50,16 @@ import {
   sampleAnimation,
   sampleToStyle,
 } from './core/animation';
-import type { Group, ObjectType, Page, Project, StudioObject, Vec2 } from './core/types';
+import type {
+  CodeTrigger,
+  Group,
+  ObjectAnimation,
+  ObjectType,
+  Page,
+  Project,
+  StudioObject,
+  Vec2,
+} from './core/types';
 
 const PEN_COLORS = ['#ffb020', '#ff6b7a', '#4f6df5', '#0ea47a', '#f4f4f8', '#7c5cff'];
 
@@ -101,8 +112,24 @@ export default function App() {
   const [draftStroke, setDraftStroke] = useState<Vec2[] | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
   const [presenting, setPresenting] = useState(false);
-  /** Editor animation playback: objects animating since startedAt (ms). */
-  const [playback, setPlayback] = useState<{ ids: string[]; startedAt: number } | null>(null);
+  /** Editor animation playback: objects animating since startedAt (ms).
+   *  `overrides` carries script-requested animations (studio.animate). */
+  const [playback, setPlayback] = useState<{
+    ids: string[];
+    startedAt: number;
+    overrides?: Record<string, ObjectAnimation>;
+  } | null>(null);
+  /* ---------- Code Studio ---------- */
+  const [codeStudioOpen, setCodeStudioOpen] = useState(false);
+  const [codeTarget, setCodeTarget] = useState<CodeTarget>({ kind: 'project' });
+  const [codeToast, setCodeToast] = useState<{
+    text: string;
+    level: 'log' | 'warn' | 'error';
+  } | null>(null);
+  const codeToastTimer = useRef<number | null>(null);
+  const [codeAnimateSignal, setCodeAnimateSignal] = useState<CodeAnimateSignal | null>(null);
+  const presentingRef = useRef(false);
+  presentingRef.current = presenting;
   const [previewStepIndex, setPreviewStepIndex] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(0);
   const viewTween = useRef<number | null>(null);
@@ -492,6 +519,179 @@ export default function App() {
     [startPlayback],
   );
 
+  /* ---------- Code Studio runner + triggers ---------- */
+
+  const showCodeToast = useCallback((text: string, level: 'log' | 'warn' | 'error') => {
+    setCodeToast({ text, level });
+    if (codeToastTimer.current) window.clearTimeout(codeToastTimer.current);
+    codeToastTimer.current = window.setTimeout(() => setCodeToast(null), 4200);
+  }, []);
+
+  const codeRunner = useCodeRunner({
+    getProject: () => project,
+    commit: (next) => store.commit(next),
+    onAnimate: (id, _pageId, animation) => {
+      if (presentingRef.current) {
+        setCodeAnimateSignal({ id, animation, nonce: Date.now() + Math.random() });
+      } else {
+        const startedAt = performance.now();
+        setNowMs(startedAt);
+        setPlayback((cur) => ({
+          ids: [...new Set([...(cur?.ids ?? []), id])],
+          startedAt,
+          overrides: { ...(cur?.overrides ?? {}), [id]: animation },
+        }));
+      }
+    },
+    onToast: (text, level) => {
+      if (presentingRef.current) showCodeToast(text, level);
+    },
+  });
+
+  const objectLabel = (obj: StudioObject) =>
+    (obj.properties.text ?? '').split('\n')[0].slice(0, 32) || obj.type;
+
+  const findObjectAnywhere = useCallback(
+    (id: string): { object: StudioObject; page: Page } | null => {
+      for (const pg of project.pages) {
+        const object = pg.objects.find((o) => o.id === id);
+        if (object) return { object, page: pg };
+      }
+      return null;
+    },
+    [project],
+  );
+
+  const codeTargetObject =
+    codeTarget.kind === 'object' ? (findObjectAnywhere(codeTarget.id)?.object ?? null) : null;
+
+  const runObjectCode = useCallback(
+    (obj: StudioObject, pageId: string) =>
+      codeRunner.runCode({
+        code: obj.properties.code ?? '',
+        label: objectLabel(obj),
+        selfId: obj.id,
+        pageId,
+        selectionIds: selectedIds,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [codeRunner.runCode, selectedIds],
+  );
+
+  /** Trigger runs queue sequentially so step reveals never collide. */
+  const triggerQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const queueTriggerRun = useCallback((request: CodeRunRequest) => {
+    triggerQueue.current = triggerQueue.current
+      .catch(() => undefined)
+      .then(() => codeRunner.runCode(request));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codeRunner.runCode]);
+
+  const handlePresentationClickCode = useCallback(
+    (obj: StudioObject, pageId: string) => {
+      queueTriggerRun({
+        code: obj.properties.code ?? '',
+        label: objectLabel(obj),
+        selfId: obj.id,
+        pageId,
+        selectionIds: [],
+      });
+    },
+    [queueTriggerRun],
+  );
+
+  const handleStepRevealed = useCallback(
+    (enteringIds: string[], pageId: string) => {
+      const pg = project.pages.find((x) => x.id === pageId);
+      if (!pg) return;
+      for (const id of enteringIds) {
+        const obj = pg.objects.find((o) => o.id === id);
+        if (
+          obj &&
+          obj.properties.codeTrigger === 'present-step' &&
+          typeof obj.properties.code === 'string' &&
+          obj.properties.code.trim()
+        ) {
+          queueTriggerRun({
+            code: obj.properties.code,
+            label: objectLabel(obj),
+            selfId: obj.id,
+            pageId,
+            selectionIds: [],
+          });
+        }
+      }
+    },
+    [project, queueTriggerRun],
+  );
+
+  const runCodeStudioTarget = useCallback(() => {
+    if (codeTarget.kind === 'project') {
+      void codeRunner.runCode({
+        code: project.code ?? '',
+        label: 'Project script',
+        selfId: null,
+        pageId: page.id,
+        selectionIds: selectedIds,
+      });
+      return;
+    }
+    const found = findObjectAnywhere(codeTarget.id);
+    if (!found) return;
+    void runObjectCode(found.object, found.page.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codeTarget, project.code, page.id, selectedIds, findObjectAnywhere, runObjectCode]);
+
+  const editCode = useCallback((target: CodeTarget, code: string) => {
+    if (target.kind === 'project') {
+      store.commit({ ...project, code: code || undefined }, 'project-code');
+      return;
+    }
+    const found = findObjectAnywhere(target.id);
+    if (!found) return;
+    const nextObject: StudioObject = {
+      ...found.object,
+      properties: { ...found.object.properties, code: code || undefined },
+    };
+    store.commit(
+      {
+        ...project,
+        pages: project.pages.map((pg) =>
+          pg.id === found.page.id
+            ? { ...pg, objects: pg.objects.map((o) => (o.id === nextObject.id ? nextObject : o)) }
+            : pg,
+        ),
+      },
+      `object-code-${target.id}`,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, store, findObjectAnywhere]);
+
+  const setObjectCodeTrigger = useCallback(
+    (objectId: string, trigger: CodeTrigger) => {
+      const found = findObjectAnywhere(objectId);
+      if (!found) return;
+      const nextObject: StudioObject = {
+        ...found.object,
+        properties: { ...found.object.properties, codeTrigger: trigger },
+      };
+      store.commit({
+        ...project,
+        pages: project.pages.map((pg) =>
+          pg.id === found.page.id
+            ? { ...pg, objects: pg.objects.map((o) => (o.id === nextObject.id ? nextObject : o)) }
+            : pg,
+        ),
+      });
+    },
+    [project, store, findObjectAnywhere],
+  );
+
+  const openCodeStudioFor = useCallback((obj: StudioObject) => {
+    setCodeTarget({ kind: 'object', id: obj.id });
+    setCodeStudioOpen(true);
+  }, []);
+
   const previewStep = useCallback(
     (stepIndex: number) => {
       const steps = page.steps ?? [];
@@ -707,7 +907,11 @@ export default function App() {
       const now = performance.now();
       setNowMs(now);
       const totals = playback.ids
-        .map((id) => page.objects.find((o) => o.id === id)?.properties.animation)
+        .map(
+          (id) =>
+            playback.overrides?.[id] ??
+            page.objects.find((o) => o.id === id)?.properties.animation,
+        )
         .filter(Boolean)
         .map((anim) => animationTotalMs(anim!));
       const finiteEnd = totals.length > 0 && totals.every(Number.isFinite)
@@ -1434,6 +1638,10 @@ export default function App() {
         project={project}
         initialPageId={page.id}
         onExit={() => setPresenting(false)}
+        onRunClickCode={handlePresentationClickCode}
+        onStepRevealed={handleStepRevealed}
+        codeAnimateSignal={codeAnimateSignal}
+        codeToast={codeToast}
       />
     );
   }
@@ -1536,6 +1744,13 @@ export default function App() {
               title="Search this project and the library (Ctrl+K)"
             >
               🔍 Search
+            </button>
+            <button
+              className={`btn ${codeStudioOpen ? 'is-active' : ''}`}
+              onClick={() => setCodeStudioOpen((cur) => !cur)}
+              title="Code Studio — write sandboxed JavaScript that builds and animates this explanation"
+            >
+              {'</>'} Code
             </button>
             <button
               className="btn present-btn"
@@ -1729,7 +1944,7 @@ export default function App() {
               })}
             </svg>
             {page.objects.filter(isVisible).map((obj) => {
-              const anim = obj.properties.animation;
+              const anim = playback?.overrides?.[obj.id] ?? obj.properties.animation;
               const sample =
                 playback && anim && playback.ids.includes(obj.id)
                   ? sampleAnimation(anim, nowMs - playback.startedAt, obj.type)
@@ -1785,10 +2000,29 @@ export default function App() {
           <span>{page.connections.length} connections</span>
           <span>{selectedIds.length} selected</span>
           <span className="muted">
-            Ctrl+K search · P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group/note · ▶ Present tells the story
+            Ctrl+K search · P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group/note · {'</>'} Code scripts it · ▶ Present tells the story
           </span>
           <span className="muted">{sync.statusLabel} · format v{project.version}</span>
         </footer>
+
+        {codeStudioOpen && (
+          <CodeStudio
+            project={project}
+            target={codeTarget}
+            targetObject={codeTargetObject}
+            selectedObject={selectedObjects.length === 1 ? selectedObjects[0] : null}
+            onTargetChange={setCodeTarget}
+            onCodeChange={editCode}
+            onTriggerChange={setObjectCodeTrigger}
+            onRun={runCodeStudioTarget}
+            onStop={codeRunner.stop}
+            running={codeRunner.running}
+            runningLabel={codeRunner.runningLabel}
+            consoleEntries={codeRunner.consoleEntries}
+            onClearConsole={codeRunner.clearConsole}
+            onClose={() => setCodeStudioOpen(false)}
+          />
+        )}
       </main>
 
       <div className="right-panel">
@@ -1845,6 +2079,9 @@ export default function App() {
           onToggleVisible={toggleObjectVisible}
           onToggleLocked={toggleObjectLocked}
           onPreviewAnimation={previewAnimation}
+          onEditCode={openCodeStudioFor}
+          onRunCode={(obj) => void runObjectCode(obj, page.id)}
+          codeRunning={codeRunner.running}
         />
       </div>
 
