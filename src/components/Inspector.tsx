@@ -9,6 +9,7 @@ import type {
 import { ANIMATION_PRESETS, EASING_NAMES, defaultAnimation } from '../core/animation';
 import { ancestorsOf, depthFirstPages, pageDepth, pagePathLabel } from '../core/pages';
 import type { Project } from '../core/types';
+import { IMAGE_FILE_ACCEPT, parseAssetRef } from '../core/assets';
 import { markdownPreview } from '../core/markdown';
 import { CodeEditor } from './CodeEditor';
 
@@ -45,6 +46,10 @@ interface Props {
   /** Run this object's script in the sandbox now. */
   onRunCode: (object: StudioObject) => void;
   codeRunning: boolean;
+  /** Replace this image by uploading a file (becomes an asset: reference). */
+  onReplaceImageUpload: (object: StudioObject, file: File) => void;
+  /** Replace this image by picking from the asset library. */
+  onPickAssetForImage: (object: StudioObject) => void;
 }
 
 function labelFor(page: Page, id: string): string {
@@ -55,7 +60,7 @@ function labelFor(page: Page, id: string): string {
     const raw = (o.properties.text ?? '').split('\n')[0].slice(0, 24);
     return raw || o.properties.pluginTitle || 'Plugin card';
   }
-  const raw = o.properties.text ?? '';
+  const raw = o.properties.text || (o.type === 'image' ? o.properties.alt ?? '' : '');
   const text = o.type === 'note' ? markdownPreview(raw, 24) : raw.split('\n')[0].slice(0, 24);
   return text || o.type;
 }
@@ -194,13 +199,47 @@ export function Inspector(p: Props) {
       )}
       {o.type === 'image' && (
         <>
-          <label className="field-label">Image URL</label>
+          <label className="field-label">Image source</label>
           <input
             className="text-input"
-            placeholder="https://…"
+            placeholder="asset:asset-… or https://…"
             value={o.properties.src ?? ''}
             onChange={(e) => setProp({ src: e.target.value }, `src-${o.id}`)}
           />
+          <p className="muted small">
+            {parseAssetRef(o.properties.src)
+              ? 'Uploaded asset from the backend library (🖼 Assets). It travels inside library backups.'
+              : 'An asset: reference, an http(s) URL, a relative path, or a data:image/ URL.'}
+          </p>
+          <label className="field-label">Alt text</label>
+          <input
+            className="text-input"
+            placeholder="Describe the image"
+            value={o.properties.alt ?? ''}
+            onChange={(e) => setProp({ alt: e.target.value }, `alt-${o.id}`)}
+          />
+          <div className="btn-row">
+            <label className="btn" title="Upload a replacement image (PNG/JPEG/GIF/WebP, max 10 MiB)">
+              ⬆ Replace by upload
+              <input
+                type="file"
+                accept={IMAGE_FILE_ACCEPT}
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) p.onReplaceImageUpload(o, f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            <button
+              className="btn"
+              onClick={() => p.onPickAssetForImage(o)}
+              title="Choose a replacement from the uploaded asset library"
+            >
+              🖼 Choose from assets
+            </button>
+          </div>
         </>
       )}
 

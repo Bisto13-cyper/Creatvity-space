@@ -122,6 +122,7 @@ export interface ObjectSnapshot {
   fontSize?: number;
   shape?: ShapeKind;
   src?: string;
+  alt?: string;
   visible: boolean;
   locked: boolean;
   groupId: string | null;
@@ -163,6 +164,7 @@ export function snapshotObject(object: StudioObject, pageId: string): ObjectSnap
     ...(typeof p.fontSize === 'number' ? { fontSize: p.fontSize } : {}),
     ...(p.shape ? { shape: p.shape } : {}),
     ...(typeof p.src === 'string' ? { src: p.src } : {}),
+    ...(typeof p.alt === 'string' ? { alt: p.alt } : {}),
     visible: object.visible !== false,
     locked: object.locked === true,
     groupId: object.groupId ?? null,
@@ -227,6 +229,7 @@ export interface ObjectPatch {
   fontSize?: number;
   shape?: ShapeKind;
   src?: string;
+  alt?: string;
   stroke?: string;
   strokeWidth?: number;
   points?: Array<{ x: number; y: number }>;
@@ -306,8 +309,19 @@ function validateSrc(value: unknown): string {
   if (src.length > 2048) throw new CodeApiError('"src" URL is too long (max 2048 chars).');
   if (/[\u0000-\u0020]/.test(src)) throw new CodeApiError('"src" must not contain spaces or controls.');
   const scheme = src.match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase();
+  if (scheme === 'asset') {
+    // Uploaded-image reference; ids are server-generated (🖼 Assets).
+    if (!/^asset:asset-[0-9a-f]{16}$/.test(src)) {
+      throw new CodeApiError(
+        '"src" asset references must look like "asset:asset-<16 hex chars>" (see 🖼 Assets).',
+      );
+    }
+    return src;
+  }
   if (scheme && scheme !== 'http' && scheme !== 'https' && scheme !== 'data') {
-    throw new CodeApiError(`"src" scheme "${scheme}:" is not allowed (use http/https or a relative path).`);
+    throw new CodeApiError(
+      `"src" scheme "${scheme}:" is not allowed (use http/https, an asset:<id> reference, or a relative path).`,
+    );
   }
   if (scheme === 'data' && !/^data:image\//i.test(src)) {
     throw new CodeApiError('Only data:image/ URLs are allowed for "src".');
@@ -342,7 +356,7 @@ function validateAnimationPatch(value: unknown): ObjectAnimation | null {
 
 const PATCH_KEYS = new Set([
   'text', 'x', 'y', 'width', 'height', 'position', 'size', 'fill', 'color',
-  'fontSize', 'shape', 'src', 'stroke', 'strokeWidth', 'points', 'visible',
+  'fontSize', 'shape', 'src', 'alt', 'stroke', 'strokeWidth', 'points', 'visible',
   'locked', 'animation',
 ]);
 
@@ -393,6 +407,7 @@ export function validateObjectPatch(raw: unknown, current?: StudioObject): Objec
     patch.shape = raw.shape;
   }
   if (raw.src !== undefined) patch.src = validateSrc(raw.src);
+  if (raw.alt !== undefined) patch.alt = validateText(raw.alt, 'alt');
   if (raw.points !== undefined) patch.points = validatePoints(raw.points);
   if (raw.visible !== undefined) {
     if (typeof raw.visible !== 'boolean') throw new CodeApiError('"visible" must be true or false.');
@@ -425,7 +440,7 @@ const CREATE_DEFAULTS: Record<ObjectType, { size: { width: number; height: numbe
   text: { size: { width: 260, height: 64 }, properties: { text: 'Text', fontSize: 24, color: '#f4f4f8' } },
   shape: { size: { width: 200, height: 120 }, properties: { text: 'Block', shape: 'rect', fill: '#4f6df5', color: '#ffffff', fontSize: 18 } },
   note: { size: { width: 220, height: 150 }, properties: { text: '## Note', fill: '#f7d774', color: '#3a2f10', fontSize: 16 } },
-  image: { size: { width: 300, height: 200 }, properties: { src: '', text: '' } },
+  image: { size: { width: 300, height: 200 }, properties: { src: '', text: '', alt: '' } },
   container: { size: { width: 420, height: 300 }, properties: { text: 'Container', fill: 'rgba(124, 92, 255, 0.08)', color: '#c9bcff', fontSize: 16 } },
   drawing: { size: { width: 200, height: 120 }, properties: { points: [], stroke: '#ffb020', strokeWidth: 3 } },
   plugin: { size: { width: 220, height: 150 }, properties: { text: 'Plugin card', fill: '#2a2e45', color: '#f4f4f8', fontSize: 16 } },

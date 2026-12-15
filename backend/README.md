@@ -3,8 +3,9 @@
 Local FastAPI + SQLite service. Stores projects as versioned JSON with
 queryable metadata, and exposes agent-friendly endpoints over pages/objects.
 The same library is also served to AI agents over MCP (`mcp_server.py`,
-below); both front doors share `app/store.py` (persistence/search/backup)
-and `app/objects.py` (validation/batch logic).
+below); both front doors share `app/store.py` (persistence/search/backup),
+`app/objects.py` (validation/batch logic), and `app/assets.py`
+(image asset storage/validation).
 
 ## Run
 
@@ -21,6 +22,11 @@ http://localhost:8000/health.
 
 The SQLite database is created automatically at `backend/studio.db`
 (override with the `VES_DB_PATH` environment variable). It is git-ignored.
+Uploaded image assets are stored as content-addressed files in
+`backend/assets/` (override with `VES_ASSETS_DIR`; by default an
+`assets/` folder beside the database, so a custom `VES_DB_PATH` keeps
+its assets next to its library) with metadata in the `assets` table.
+That directory is git-ignored too.
 
 ## Endpoints
 
@@ -37,8 +43,12 @@ The SQLite database is created automatically at `backend/studio.db`
 | GET | `/projects/{id}/objects` | All objects flattened across pages, each with `pageId`/`pageName`/`pagePath` (agent read view) |
 | POST | `/projects/{id}/objects` | Add one object to a page: `{"page_id": "...", "object": {...}}` |
 | GET | `/projects/{id}/export` | Download one project JSON (`Content-Disposition` filename) |
-| GET | `/backup` | Whole-library backup bundle (`ves-library-backup` v1 JSON) |
-| POST | `/restore` | Restore a backup bundle; collisions become copies, bad entries skipped/reported; malformed bundle 400, >200 projects / >32 MiB 413 |
+| POST | `/assets` | Upload an image (multipart `file`): PNG/JPEG/GIF/WebP ≤10 MiB, magic-byte sniffed vs declared type, dimensions from header, deduped by sha256; returns metadata + `asset:` ref. SVG rejected (scriptable XML — convert or use a URL); per-client rate limit |
+| GET | `/assets` | Asset metadata + reference counts across stored projects |
+| GET | `/assets/{id}` | Image bytes (sniffed type, `nosniff`, `sandbox` CSP, immutable cache, ETag/304) |
+| DELETE | `/assets/{id}` | Delete asset file + row (204) |
+| GET | `/backup` | Whole-library backup bundle (`ves-library-backup` v1 JSON, incl. base64 `assets`) |
+| POST | `/restore` | Restore a backup bundle; project collisions become copies, asset ids preserved/remapped with reference rewriting, bad entries skipped/reported; malformed bundle 400, >200 projects/assets / >96 MiB 413 |
 
 CORS allows the Vite dev server (`http://localhost:5173`) and preview
 (`http://localhost:4173`), on both `localhost` and `127.0.0.1`.
@@ -52,8 +62,9 @@ for divergence detection.
 
 - **Authentication/authorization** — intentionally absent in the local-first
   MVP. Add before any hosted or multi-user deployment.
-- File/asset storage, FTS search indexing, migrations — later phases
-  (see `../docs/ROADMAP.md`).
+- FTS search indexing, migrations — later phases
+  (see `../docs/ROADMAP.md`). (File/asset storage landed: see `/assets`
+  above and `app/assets.py`.)
 
 Search parses stored project JSON and substring-matches extracted text
 (object text, page names, step titles/notes, connection labels, group
@@ -62,18 +73,23 @@ projects grow large.
 
 
 Backup bundles are plain JSON (`{kind: "ves-library-backup", version: 1,
-exportedAt, projects: [...]}`) — the same format the frontend downloads and
-restores, so bundles move freely between the app, this API, and machines.
-Restore never overwrites: a project whose id already exists is created as a
-copy with a fresh id and a “ (copy)” name, and the response reports
-`{created, skipped, errors}`.
+exportedAt, projects: [...], assets: [...]}`) — the same format the
+frontend downloads and restores, so bundles move freely between the app,
+this API, and machines. Asset entries carry base64 bytes + sha256 and are
+optional (older bundles restore without them). Restore never overwrites:
+a project whose id already exists is created as a copy with a fresh id
+and a “ (copy)” name; assets keep their ids when free, dedupe on
+identical bytes, and remap + rewrite references on id collision. The
+response reports `{created, skipped, errors, assetsCreated,
+assetsDeduped, assetsSkipped, assetIdMap}`.
 
 ## MCP server (agents)
 
 `mcp_server.py` exposes the library to AI agents over the Model Context
-Protocol (official `mcp` SDK): 34 tools (projects, nested pages,
+Protocol (official `mcp` SDK): 37 tools (projects, nested pages,
 objects, atomic batch/diagram creation incl. story steps + groups,
-step/group management, connections, search, export, backup/restore)
+step/group management, connections, search, export, backup/restore,
+assets: `list_assets`/`upload_asset`/`delete_asset`)
 plus `studio://guide` and `studio://projects` resources. Destructive
 tools require `confirm=true` and the `admin` scope; writes are
 validated with the app's own rules; project/plugin code is never
@@ -91,8 +107,8 @@ python mcp_server.py --transport http      # 127.0.0.1:8765
 ```
 
 Scopes are hierarchical (`read` < `write` < `admin`): read = list/get/
-search/export/backup, write = create/update/reorder/ungroup, admin =
-deletes + restore. Single-token shortcut: `VES_MCP_TOKEN` +
+search/export/backup/`list_assets`, write = create/update/reorder/
+ungroup/`upload_asset`, admin = deletes (incl. `delete_asset`) + restore. Single-token shortcut: `VES_MCP_TOKEN` +
 `VES_MCP_SCOPES`. HTTP refuses to start without tokens unless
 `--allow-unauthenticated-localhost` is passed with a loopback bind.
 Per-token rate limiting (`VES_MCP_RATE_LIMIT`/min, default 300),

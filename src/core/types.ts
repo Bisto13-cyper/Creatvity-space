@@ -90,8 +90,14 @@ export interface ObjectProperties {
   fontSize?: number;
   /** For type === 'shape'. */
   shape?: ShapeKind;
-  /** For type === 'image'. A URL or relative asset path — never a binary. */
+  /**
+   * For type === 'image'. An `asset:<id>` reference to an uploaded image
+   * (backend asset library, see core/assets.ts), an http(s) URL, a relative
+   * path, or a data:image/ URL — never raw binary in the project file.
+   */
   src?: string;
+  /** For type === 'image': alt text (falls back to `text` when absent). */
+  alt?: string;
   /** Entrance/ambient animation played when revealed in presentation. */
   animation?: ObjectAnimation;
   /**

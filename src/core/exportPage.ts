@@ -1,3 +1,4 @@
+import { parseAssetRef } from './assets';
 import { strokePath } from './drawing';
 import type { Page, Project, StudioObject } from './types';
 
@@ -9,6 +10,8 @@ import type { Page, Project, StudioObject } from './types';
  * canvas. Text wrapping is approximate (character-count based, no font
  * metrics) and Markdown notes export as plain text with markers stripped —
  * this is a shareable picture of the page, not a pixel-perfect render.
+ * Images embed as data URIs when the caller supplies fetched bytes via
+ * imageSrcOverrides (core/assets.ts embedPageImages).
  * Hidden objects (or objects in hidden groups) are omitted, as on canvas.
  */
 
@@ -108,7 +111,11 @@ function textBlock(
   return `<text font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="${num(fontSize)}" fill="${escapeXml(color)}" text-anchor="${anchor}"${options.bold ? ' font-weight="650"' : ''}>${tspans}</text>`;
 }
 
-function objectSvg(obj: StudioObject, pageNameById?: Map<string, string>): string {
+function objectSvg(
+  obj: StudioObject,
+  pageNameById?: Map<string, string>,
+  imageSrcOverrides?: Map<string, string>,
+): string {
   const { x, y } = obj.position;
   const { width: w, height: h } = obj.size;
   const p = obj.properties;
@@ -141,15 +148,27 @@ function objectSvg(obj: StudioObject, pageNameById?: Map<string, string>): strin
       );
     }
     case 'image': {
-      const src = typeof p.src === 'string' ? p.src : '';
-      if (!src) {
-        return (
-          `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="10" fill="#1d2033" stroke="#2a2e45"/>` +
-          textBlock('🖼️ No image URL yet', x, y, w, h, 14, '#9aa0b8', { anchor: 'middle' })
-        );
+      const src = typeof p.src === 'string' ? p.src.trim() : '';
+      const alt = typeof p.alt === 'string' && p.alt ? p.alt : text;
+      const placeholder = (label: string, detail?: string) =>
+        `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="10" fill="#1d2033" stroke="#2a2e45"/>` +
+        (detail ? `<title>${escapeXml(detail)}</title>` : '') +
+        textBlock(label, x, y, w, detail ? Math.max(24, h - 26) : h, 14, '#9aa0b8', {
+          anchor: 'middle',
+        }) +
+        (detail
+          ? textBlock(detail, x, y + h - 26, w, 26, 10, '#6b7194', { anchor: 'middle' })
+          : '');
+      if (!src) return placeholder('🖼️ No image yet');
+      // Embedded bytes (data URI) when the caller fetched them; external
+      // references stay references. An unresolved asset: reference is not
+      // a valid href anywhere, so it exports as a labeled placeholder.
+      const resolved = imageSrcOverrides?.get(src) ?? src;
+      const assetId = parseAssetRef(resolved);
+      if (assetId) {
+        return placeholder(`🖼️ ${alt || 'Image unavailable'}`, `${assetId} unavailable`);
       }
-      // External references stay references (never embedded binaries).
-      return `<image href="${escapeXml(src)}" x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" preserveAspectRatio="xMidYMid slice"/>`;
+      return `<image href="${escapeXml(resolved)}" x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" preserveAspectRatio="xMidYMid slice"/>`;
     }
     case 'drawing': {
       const points = Array.isArray(p.points) ? p.points : [];
@@ -178,6 +197,12 @@ function objectSvg(obj: StudioObject, pageNameById?: Map<string, string>): strin
 export interface PageSvgOptions {
   background?: string;
   padding?: number;
+  /**
+   * src -> replacement href for export, typically data URIs embedding the
+   * image bytes (see embedPageImages in core/assets.ts). Asset references
+   * without an override export as labeled placeholders.
+   */
+  imageSrcOverrides?: Map<string, string>;
 }
 
 /** Serialize one page to a standalone SVG document string. */
@@ -226,7 +251,9 @@ export function pageToSvg(project: Project, page: Page, options: PageSvgOptions 
     .join('\n');
 
   const pageNameById = new Map(project.pages.map((pg) => [pg.id, pg.name]));
-  const objects = visible.map((o) => objectSvg(o, pageNameById)).join('\n');
+  const objects = visible
+    .map((o) => objectSvg(o, pageNameById, options.imageSrcOverrides))
+    .join('\n');
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="http://www.w3.org/2000/svg" width="${num(viewW)}" height="${num(viewH)}" viewBox="${num(viewX)} ${num(viewY)} ${num(viewW)} ${num(viewH)}">`,

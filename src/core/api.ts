@@ -1,3 +1,4 @@
+import { assetUrl, type AssetMetadata } from './assets';
 import type { LibraryBackup } from './backup';
 import type { Project } from './types';
 
@@ -72,6 +73,10 @@ export interface RestoreResult {
   created: Array<{ id: string; name: string; copiedFrom?: string }>;
   skipped: number;
   errors: string[];
+  assetsCreated?: number;
+  assetsDeduped?: number;
+  assetsSkipped?: number;
+  assetIdMap?: Record<string, string>;
 }
 
 export interface ApiClient {
@@ -88,6 +93,14 @@ export interface ApiClient {
   backupLibrary(): Promise<LibraryBackup>;
   /** Restore a backup bundle; id collisions become copies (POST /restore). */
   restoreLibrary(bundle: LibraryBackup): Promise<RestoreResult>;
+  /** Uploaded image assets with reference counts (GET /assets). */
+  listAssets(): Promise<AssetMetadata[]>;
+  /** Upload one image file; dedupes by content (POST /assets). */
+  uploadAsset(file: Blob, filename: string): Promise<AssetMetadata>;
+  /** Delete an asset file + metadata (DELETE /assets/{id}). */
+  deleteAsset(id: string): Promise<void>;
+  /** URL serving an asset's bytes (for <img> / fetch). */
+  assetUrl(id: string): string;
 }
 
 export function createApiClient(options: ApiClientOptions = {}): ApiClient {
@@ -95,19 +108,28 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   const fetchFn = options.fetchFn ?? fetch;
   const timeoutMs = options.timeoutMs ?? 4000;
 
-  async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async function request<T>(
+    path: string,
+    init: RequestInit = {},
+    timeoutOverrideMs?: number,
+  ): Promise<T> {
+    const limit = timeoutOverrideMs ?? timeoutMs;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), limit);
     let res: Response;
     try {
+      const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
       res = await fetchFn(`${baseUrl}${path}`, {
         ...init,
         signal: controller.signal,
-        headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
+        // FormData sets its own multipart Content-Type (with boundary).
+        headers: isFormData
+          ? { ...(init.headers ?? {}) }
+          : { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
       });
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
-        throw new ApiError('timeout', `Backend at ${baseUrl} did not respond in ${timeoutMs}ms`);
+        throw new ApiError('timeout', `Backend at ${baseUrl} did not respond in ${limit}ms`);
       }
       throw new ApiError('offline', `Backend at ${baseUrl} is unreachable`);
     } finally {
@@ -153,6 +175,16 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     backupLibrary: () => request<LibraryBackup>('/backup'),
     restoreLibrary: (bundle) =>
       request<RestoreResult>('/restore', { method: 'POST', body: JSON.stringify(bundle) }),
+    listAssets: () => request<AssetMetadata[]>('/assets'),
+    uploadAsset: (file, filename) => {
+      const form = new FormData();
+      form.append('file', file, filename);
+      // Uploads can be 10 MiB: give them longer than the default timeout.
+      return request<AssetMetadata>('/assets', { method: 'POST', body: form }, 60_000);
+    },
+    deleteAsset: (id) =>
+      request<void>(`/assets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    assetUrl: (id) => assetUrl(id, baseUrl),
   };
 }
 

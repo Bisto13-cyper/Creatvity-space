@@ -30,7 +30,9 @@ PROJECT_FORMAT_VERSION = 1
 BACKUP_KIND = "ves-library-backup"
 BACKUP_VERSION = 1
 RESTORE_MAX_PROJECTS = 200
-RESTORE_MAX_BYTES = 32 * 1024 * 1024  # 32 MiB of JSON is plenty locally
+# Bundles embed asset bytes (base64), so the cap is generous; per-asset and
+# total-asset caps in app.assets bound the decoded payload.
+RESTORE_MAX_BYTES = 96 * 1024 * 1024
 
 SEARCH_MAX_PROJECTS = 20
 SEARCH_MAX_MATCHES_PER_PROJECT = 5
@@ -184,15 +186,22 @@ def slugify(name: str, fallback: str = "project") -> str:
 
 # --- Backup / restore ------------------------------------------------------
 # A library backup is one JSON bundle:
-#   {"kind": "ves-library-backup", "version": 1, "exportedAt": ..., "projects": [...]}
-# The frontend speaks the same format, so a bundle downloaded from either
-# side restores on the other. Restore never overwrites: id collisions get a
-# fresh id (and a " (copy)" name), and per-project failures are reported
-# instead of aborting the whole restore.
+#   {"kind": "ves-library-backup", "version": 1, "exportedAt": ...,
+#    "projects": [...], "assets": [...]}
+# The optional "assets" array embeds uploaded image bytes (base64) so
+# asset:<id> references in projects resolve after restoring elsewhere;
+# older v1 bundles without it still restore. The frontend speaks the same
+# format, so a bundle downloaded from either side restores on the other.
+# Restore never overwrites: project id collisions get a fresh id (and a
+# " (copy)" name), asset id collisions get a fresh id with project
+# references rewritten, and per-entry failures are reported instead of
+# aborting the whole restore.
 
 
 def backup_bundle(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Whole-library backup bundle (all stored projects, newest first)."""
+    """Whole-library backup bundle (projects newest first, plus assets)."""
+    from . import assets as asset_store  # lazy: assets imports this module
+
     rows = conn.execute("SELECT data FROM projects ORDER BY updated_at DESC").fetchall()
     projects = []
     for row in rows:
@@ -205,17 +214,22 @@ def backup_bundle(conn: sqlite3.Connection) -> dict[str, Any]:
         "version": BACKUP_VERSION,
         "exportedAt": now(),
         "projects": projects,
+        "assets": asset_store.bundle_assets(conn),
     }
 
 
 def restore_bundle(conn: sqlite3.Connection, bundle: Any) -> dict[str, Any]:
     """Restore a backup bundle, creating copies on id collision.
 
-    Returns {"created": [{id, name, copiedFrom?}], "skipped": n,
-    "errors": [str]}. A malformed bundle (wrong kind, newer version, too
-    many projects) raises StudioError; individual bad projects are skipped
-    and reported so one rotten entry cannot block the rest.
+    Assets restore first (ids preserved when free, remapped on collision
+    with project references rewritten). Returns {"created": [{id, name,
+    copiedFrom?}], "skipped": n, "errors": [str], "assetsCreated": n,
+    "assetsDeduped": n, "assetsSkipped": n, "assetIdMap": {...}}. A
+    malformed bundle (wrong kind, newer version, too many projects/assets)
+    raises StudioError; individual bad entries are skipped and reported so
+    one rotten entry cannot block the rest.
     """
+    from . import assets as asset_store  # lazy: assets imports this module
     if not isinstance(bundle, dict) or bundle.get("kind") != BACKUP_KIND:
         raise StudioError(
             f"Not a library backup bundle (expected kind '{BACKUP_KIND}')",
@@ -236,8 +250,11 @@ def restore_bundle(conn: sqlite3.Connection, bundle: Any) -> dict[str, Any]:
             status_code=413,
         )
 
+    asset_result = asset_store.restore_assets(conn, bundle.get("assets"))
+    asset_id_map: dict[str, str] = asset_result["idMap"]
+
     created: list[dict[str, Any]] = []
-    errors: list[str] = []
+    errors: list[str] = list(asset_result["errors"])
     skipped = 0
     existing_ids = {row["id"] for row in conn.execute("SELECT id FROM projects").fetchall()}
     for index, entry in enumerate(entries):
@@ -270,7 +287,11 @@ def restore_bundle(conn: sqlite3.Connection, bundle: Any) -> dict[str, Any]:
             skipped += 1
             errors.append(f"Skipped '{label}': project has no pages")
             continue
-        project = dict(entry)
+        # Deep-copy when references may be rewritten so the caller's bundle
+        # dict is never mutated.
+        project = json.loads(json.dumps(entry)) if asset_id_map else dict(entry)
+        if asset_id_map:
+            asset_store.rewrite_asset_references(project, asset_id_map)
         original_id = project.get("id") if isinstance(project.get("id"), str) else None
         copied_from = None
         if not original_id or original_id in existing_ids:
@@ -293,7 +314,15 @@ def restore_bundle(conn: sqlite3.Connection, bundle: Any) -> dict[str, Any]:
         if copied_from:
             record["copiedFrom"] = copied_from
         created.append(record)
-    return {"created": created, "skipped": skipped, "errors": errors}
+    return {
+        "created": created,
+        "skipped": skipped,
+        "errors": errors,
+        "assetsCreated": asset_result["created"],
+        "assetsDeduped": asset_result["deduped"],
+        "assetsSkipped": asset_result["skipped"],
+        "assetIdMap": asset_id_map,
+    }
 
 
 # --- Library search --------------------------------------------------------
@@ -349,7 +378,9 @@ def _project_search_matches(project: dict[str, Any], terms: list[str]) -> list[d
 
         def obj_text(o: dict[str, Any]) -> str:
             props = o.get("properties") or {}
-            return str(props.get("text") or "")
+            # Image alt text + src (incl. asset:<id> refs) are searchable.
+            parts = [props.get("text"), props.get("alt"), props.get("src")]
+            return "\n".join(str(part) for part in parts if part)
 
         if _matches(terms, page_name):
             add("page", page, page_name)

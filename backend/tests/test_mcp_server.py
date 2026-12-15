@@ -34,6 +34,7 @@ EXPECTED_TOOLS = {
     "list_steps", "create_step", "update_step", "delete_step",
     "reorder_steps", "list_groups", "create_group", "rename_group",
     "update_group", "ungroup",
+    "list_assets", "upload_asset", "delete_asset",
 }
 
 
@@ -546,6 +547,97 @@ def test_stdio_read_only_scope(tmp_path: Path) -> None:
         msg = await call_error(
             session, "delete_project",
             {"project_id": "project-x", "confirm": True},
+        )
+        assert 'requires the "admin" scope' in msg
+
+    run_scenario(tmp_path, scenario, extra_env={"VES_MCP_SCOPE": "read"})
+
+
+PNG_1X1_B64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1s"
+    "AAAAASUVORK5CYII="
+)
+
+
+def test_asset_tools_round_trip(tmp_path: Path) -> None:
+    async def scenario(session: ClientSession) -> None:
+        assert (await call(session, "list_assets"))["count"] == 0
+
+        asset = await call(
+            session,
+            "upload_asset",
+            {"data_base64": PNG_1X1_B64, "filename": "pixel.png",
+             "mime_type": "image/png"},
+        )
+        assert asset["ref"] == f"asset:{asset['id']}"
+        assert asset["width"] == 1 and asset["height"] == 1
+        assert asset["deduped"] is False
+
+        # Same bytes dedupe to the same asset.
+        again = await call(
+            session, "upload_asset",
+            {"data_base64": PNG_1X1_B64, "filename": "pixel-again.png"},
+        )
+        assert again["id"] == asset["id"] and again["deduped"] is True
+        assert (await call(session, "list_assets"))["count"] == 1
+
+        # Agents can place the asset as an image object.
+        project = await call(session, "create_project", {"name": "With Image"})
+        pid, page_id = project["id"], project["pages"][0]["id"]
+        obj = await call(
+            session,
+            "create_object",
+            {"project_id": pid, "page_id": page_id, "type": "image",
+             "src": asset["ref"], "alt": "One pixel", "x": 80, "y": 80},
+        )
+        assert obj["properties"]["src"] == asset["ref"]
+        assert obj["properties"]["alt"] == "One pixel"
+
+        listed = await call(session, "list_assets")
+        assert listed["assets"][0]["referenceCount"] == 1
+
+        # Malformed asset refs and SVG bytes are refused with guidance.
+        msg = await call_error(
+            session, "create_object",
+            {"project_id": pid, "page_id": page_id, "type": "image",
+             "src": "asset:../../etc/passwd"},
+        )
+        assert "asset:" in msg
+        import base64 as _b64
+        svg_b64 = _b64.b64encode(
+            b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+        ).decode()
+        msg = await call_error(
+            session, "upload_asset",
+            {"data_base64": svg_b64, "filename": "evil.svg",
+             "mime_type": "image/svg+xml"},
+        )
+        assert "SVG" in msg
+
+        # Delete is confirm-gated and reports references first.
+        refused = await call(session, "delete_asset", {"asset_id": asset["id"]})
+        assert refused["performed"] is False
+        assert refused["requiresConfirmation"] is True
+        assert (await call(session, "list_assets"))["count"] == 1
+        deleted = await call(
+            session, "delete_asset", {"asset_id": asset["id"], "confirm": True}
+        )
+        assert deleted["performed"] is True
+        assert (await call(session, "list_assets"))["count"] == 0
+
+    run_scenario(tmp_path, scenario)
+
+
+def test_asset_tools_scope_gating(tmp_path: Path) -> None:
+    async def scenario(session: ClientSession) -> None:
+        assert (await call(session, "list_assets"))["count"] == 0
+        msg = await call_error(
+            session, "upload_asset", {"data_base64": PNG_1X1_B64}
+        )
+        assert 'requires the "write" scope' in msg
+        msg = await call_error(
+            session, "delete_asset",
+            {"asset_id": "asset-0123456789abcdef", "confirm": True},
         )
         assert 'requires the "admin" scope' in msg
 

@@ -65,7 +65,7 @@ export function objectSearchTitle(o: StudioObject): string {
     const raw = (o.properties.text ?? '').split('\n')[0].trim().slice(0, 80);
     return raw || o.properties.pluginTitle || 'Plugin card';
   }
-  const raw = o.properties.text ?? '';
+  const raw = o.properties.text || (o.type === 'image' ? o.properties.alt ?? '' : '');
   const text = o.type === 'note' ? markdownPreview(raw) : raw.split('\n')[0].trim().slice(0, 80);
   return text || o.type;
 }
@@ -73,7 +73,10 @@ export function objectSearchTitle(o: StudioObject): string {
 function objectBody(o: StudioObject): string {
   const parts = [o.properties.text ?? '', o.type];
   if (o.type === 'shape' && o.properties.shape) parts.push(o.properties.shape);
-  if (o.type === 'image' && o.properties.src) parts.push(o.properties.src);
+  if (o.type === 'image') {
+    if (o.properties.src) parts.push(o.properties.src);
+    if (o.properties.alt) parts.push(o.properties.alt);
+  }
   if (o.type === 'plugin') {
     parts.push(o.properties.pluginTitle ?? '', o.properties.pluginId ?? '', o.properties.pluginType ?? '');
   }

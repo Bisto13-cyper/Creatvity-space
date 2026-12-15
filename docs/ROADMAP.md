@@ -394,6 +394,15 @@ Tasks:
 
 **Deliverable:** Users can create basic visual explanations using text, images, shapes, and drawings.
 
+**Status:** Implemented. Text/shape/container/note (Markdown subset)/
+drawing objects, and image + asset management: drag-drop/paste/picker
+upload to a backend asset library (content-addressed files + SQLite
+metadata, sha256 dedupe, PNG/JPEG/GIF/WebP with magic-byte sniffing;
+SVG uploads rejected as scriptable XML), `asset:<id>` references in
+project JSON, 🖼 Assets manager (thumbnails, reference counts, insert/
+copy/delete), inspector replace + alt text, graceful placeholder when
+an asset is missing/offline. See README “Images & assets”.
+
 ## Phase 4 — Connections & Advanced Structures
 
 **Goal:** Allow objects to represent more complex ideas and relationships.
@@ -499,10 +508,11 @@ Tasks:
 
 **Status:** Implemented. `AGENT.md` agent specification; REST/OpenAPI
 backend (`/docs`); library search; and an MCP server
-(`backend/mcp_server.py`, official `mcp` SDK) with 34 tools —
+(`backend/mcp_server.py`, official `mcp` SDK) with 37 tools —
 projects, nested pages, objects, atomic batch/diagram creation (temp-id
 connections, story steps, and groups in one call), story-step and group
-management, search, export, backup/restore — plus `studio://guide` /
+management, search, export, backup/restore, and asset tools
+(`list_assets`/`upload_asset`/`delete_asset`) — plus `studio://guide` /
 `studio://projects` resources. Sensitive operations are confirm-gated
 (`confirm=true`), writes reuse the app's validation rules, and
 project/plugin code is never executed server-side. The MCP server and
@@ -533,6 +543,14 @@ Tasks:
 - Documentation for plugin development and integrations.
 
 **Deliverable:** A more reliable local application with portable projects and backup support.
+
+**Status:** Largely implemented. Validated import with repair report,
+project JSON + page SVG/PNG export (images embedded as data URIs when
+fetchable, labeled placeholders otherwise), library backup bundles
+including base64 asset bytes with id-preserving/remapping restore,
+rotating local snapshots, in-project + library search, viewport
+culling/layers virtualization. Remaining: format-version migrations
+(still v1) and FTS indexing if library scale demands it.
 
 ---
 

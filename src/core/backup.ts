@@ -1,3 +1,4 @@
+import { MAX_BUNDLE_ASSETS, isAssetId, type BackupAsset } from './assets';
 import { cloneProject, uid, validateProjectDetailed } from './project';
 import type { Project } from './types';
 
@@ -5,9 +6,12 @@ import type { Project } from './types';
  * Backup bundles + local snapshots (Phase 9).
  *
  * A library backup is a single JSON file:
- *   { kind: 'ves-library-backup', version: 1, exportedAt, projects: [...] }
- * No zip: projects are JSON already and images are URL references, so one
- * portable file is the whole backup. The backend speaks the same format
+ *   { kind: 'ves-library-backup', version: 1, exportedAt, projects: [...],
+ *     assets: [...] }
+ * No zip: projects are JSON already, and uploaded images travel as
+ * base64-embedded asset entries so `asset:<id>` references resolve after a
+ * restore anywhere. The assets array is optional — older v1 bundles
+ * without it still restore. The backend speaks the same format
  * (GET /backup, POST /restore).
  */
 
@@ -19,6 +23,7 @@ export interface LibraryBackup {
   version: number;
   exportedAt: string;
   projects: Project[];
+  assets?: BackupAsset[];
 }
 
 export interface BackupValidation {
@@ -40,13 +45,61 @@ export function isLibraryBackup(raw: unknown): boolean {
 export function makeLibraryBackup(
   projects: Project[],
   exportedAt = new Date().toISOString(),
+  assets?: BackupAsset[],
 ): LibraryBackup {
   return {
     kind: BACKUP_KIND,
     version: BACKUP_VERSION,
     exportedAt,
     projects: projects.map(cloneProject),
+    ...(assets && assets.length > 0 ? { assets: assets.map((a) => ({ ...a })) } : {}),
   };
+}
+
+/** Validate bundle asset entries; invalid ones are skipped + reported.
+ *  Byte-level validation (magic bytes, hash) happens server-side on
+ *  restore — here we check shape and caps so the report is honest. */
+function validateBackupAssets(
+  raw: unknown,
+  warnings: string[],
+): BackupAsset[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    warnings.push('Bundle "assets" was not an array; asset entries were ignored.');
+    return undefined;
+  }
+  if (raw.length > MAX_BUNDLE_ASSETS) {
+    warnings.push(
+      `Bundle holds ${raw.length} assets; only the first ${MAX_BUNDLE_ASSETS} will be restored.`,
+    );
+  }
+  const assets: BackupAsset[] = [];
+  raw.slice(0, MAX_BUNDLE_ASSETS).forEach((entry, i) => {
+    const e = entry as Partial<BackupAsset> | null;
+    const label =
+      e && typeof e.filename === 'string' ? e.filename : `asset ${i + 1}`;
+    if (
+      !e ||
+      typeof e !== 'object' ||
+      !isAssetId(e.id) ||
+      typeof e.dataBase64 !== 'string' ||
+      e.dataBase64.length === 0
+    ) {
+      warnings.push(`Skipped asset “${label}”: missing id or dataBase64.`);
+      return;
+    }
+    assets.push({
+      id: e.id,
+      filename: typeof e.filename === 'string' ? e.filename : 'image',
+      mime: typeof e.mime === 'string' ? e.mime : 'application/octet-stream',
+      size: typeof e.size === 'number' ? e.size : 0,
+      width: typeof e.width === 'number' ? e.width : null,
+      height: typeof e.height === 'number' ? e.height : null,
+      sha256: typeof e.sha256 === 'string' ? e.sha256 : '',
+      dataBase64: e.dataBase64,
+    });
+  });
+  return assets.length > 0 ? assets : undefined;
 }
 
 /**
@@ -87,12 +140,14 @@ export function validateLibraryBackup(raw: unknown): BackupValidation {
       for (const e of result.errors) errors.push(`Skipped “${label}”: ${e}`);
     }
   });
+  const assets = validateBackupAssets(b.assets, warnings);
   return {
     backup: {
       kind: BACKUP_KIND,
       version: typeof b.version === 'number' ? b.version : BACKUP_VERSION,
       exportedAt: typeof b.exportedAt === 'string' ? b.exportedAt : new Date().toISOString(),
       projects,
+      ...(assets ? { assets } : {}),
     },
     errors,
     warnings,

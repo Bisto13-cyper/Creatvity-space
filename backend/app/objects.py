@@ -65,7 +65,10 @@ _TYPE_DEFAULTS: dict[str, dict[str, Any]] = {
         "size": {"width": 220, "height": 150},
         "properties": {"text": "## Note", "fill": "#f7d774", "color": "#3a2f10", "fontSize": 16},
     },
-    "image": {"size": {"width": 300, "height": 200}, "properties": {"src": "", "text": ""}},
+    "image": {
+        "size": {"width": 300, "height": 200},
+        "properties": {"src": "", "text": "", "alt": ""},
+    },
     "container": {
         "size": {"width": 420, "height": 300},
         "properties": {
@@ -92,7 +95,7 @@ _SPEC_ALIASES = {
     "linked_page_id": "linkedPageId",
 }
 _SPEC_KEYS = {
-    "text", "x", "y", "width", "height", "position", "size", "fill", "color",
+    "text", "alt", "x", "y", "width", "height", "position", "size", "fill", "color",
     "fontSize", "shape", "src", "stroke", "strokeWidth", "points", "visible",
     "locked", "animation", "code", "codeTrigger", "linkedPageId",
 }
@@ -143,6 +146,9 @@ def validate_name(value: Any, field: str = "name") -> str:
     return name
 
 
+_ASSET_REF_RE = re.compile(r"^asset:asset-[0-9a-f]{16}$")
+
+
 def _validate_src(value: Any) -> str:
     if not isinstance(value, str):
         raise ValidationError('"src" must be a string URL.')
@@ -153,9 +159,18 @@ def _validate_src(value: Any) -> str:
         raise ValidationError('"src" must not contain spaces or controls.')
     scheme_match = re.match(r"^([a-z][a-z0-9+.-]*):", src, re.IGNORECASE)
     scheme = scheme_match.group(1).lower() if scheme_match else None
+    if scheme == "asset":
+        # Uploaded-image reference; ids are server-generated (list_assets).
+        if not _ASSET_REF_RE.match(src):
+            raise ValidationError(
+                '"src" asset references must look like "asset:asset-<16 hex chars>" '
+                "(see list_assets / upload_asset)."
+            )
+        return src
     if scheme and scheme not in ("http", "https", "data"):
         raise ValidationError(
-            f'"src" scheme "{scheme}:" is not allowed (use http/https or a relative path).'
+            f'"src" scheme "{scheme}:" is not allowed (use http/https, an '
+            "asset:<id> reference, or a relative path)."
         )
     if scheme == "data" and not re.match(r"^data:image/", src, re.IGNORECASE):
         raise ValidationError('Only data:image/ URLs are allowed for "src".')
@@ -280,6 +295,8 @@ def _spec_properties(spec: dict[str, Any]) -> dict[str, Any]:
     props: dict[str, Any] = {}
     if "text" in spec:
         props["text"] = _validate_text(spec["text"])
+    if "alt" in spec:
+        props["alt"] = _validate_text(spec["alt"], "alt")
     for field in ("fill", "color", "stroke"):
         if field in spec:
             props[field] = _validate_color(spec[field], field)

@@ -45,6 +45,8 @@ SDK). See README.md / AGENT.md for client configuration examples.
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import ipaddress
 import json
 import os
@@ -67,6 +69,7 @@ except ImportError:  # mcp SDK 1.x (FastMCP was renamed to MCPServer in 2.0)
 
 from mcp.types import ToolAnnotations  # noqa: E402
 
+from app import assets as asset_store  # noqa: E402
 from app import mcp_auth  # noqa: E402
 from app import objects as domain  # noqa: E402
 from app import store  # noqa: E402
@@ -86,7 +89,9 @@ in the app dives into that page (never its own page or an ancestor).
 - `text` — title/label (default 260x64, fontSize 24)
 - `shape` — diagram block, `shape`: "rect" | "circle" (default 200x120)
 - `note` — Markdown in `text` (headings, lists, - [ ] tasks; raw HTML is escaped)
-- `image` — `src` is an http(s) URL, relative path, or data:image/ URL; never binary
+- `image` — `src` is an `asset:<id>` reference to an uploaded image
+  (see `list_assets` / `upload_asset`), an http(s) URL, a relative path, or
+  a data:image/ URL; never raw binary in the project. Set `alt` text.
 - `container` — frame / portal doorway (default 420x300)
 - `drawing` — freehand stroke: `points` are {x, y} relative to position
 Existing `plugin` objects are host-stamped cards: preserve them, you cannot
@@ -157,6 +162,7 @@ PageId = Annotated[str, Field(description="Page id within the project (see list_
 ObjectId = Annotated[str, Field(description="Object id within the project (see list_objects).")]
 StepId = Annotated[str, Field(description="Story step id on the page (see list_steps).")]
 GroupId = Annotated[str, Field(description="Group id on the page (see list_groups).")]
+AssetId = Annotated[str, Field(description="Asset id, e.g. 'asset-1a2b3c4d5e6f7a8b' (see list_assets).")]
 Confirm = Annotated[
     bool,
     Field(
@@ -436,7 +442,8 @@ def delete_page(project_id: ProjectId, page_id: PageId, confirm: Confirm = False
 _OBJECT_PARAMS_DOC = (
     "Object properties: text (Markdown for notes), x/y position (top-left), "
     "width/height, fill/color CSS colors, font_size, shape rect|circle, "
-    "src for images, stroke/stroke_width/points for drawings, animation "
+    "src + alt for images (src may be an asset:<id> reference), "
+    "stroke/stroke_width/points for drawings, animation "
     "preset name or object, code + code_trigger for a Code Studio script "
     "(inert data), linked_page_id to make a container a portal."
 )
@@ -499,6 +506,7 @@ def create_object(
         Field(description="Object type: text, shape, note, image, container, or drawing."),
     ],
     text: str | None = None,
+    alt: str | None = None,
     x: float | None = None,
     y: float | None = None,
     width: float | None = None,
@@ -521,7 +529,7 @@ def create_object(
     _require_scope("write", "create_object")
     spec = _object_spec(
         {
-            "type": type, "text": text, "x": x, "y": y, "width": width,
+            "type": type, "text": text, "alt": alt, "x": x, "y": y, "width": width,
             "height": height, "fill": fill, "color": color,
             "fontSize": font_size, "shape": shape, "src": src,
             "stroke": stroke, "strokeWidth": stroke_width, "points": points,
@@ -553,6 +561,7 @@ def update_object(
     project_id: ProjectId,
     object_id: ObjectId,
     text: str | None = None,
+    alt: str | None = None,
     x: float | None = None,
     y: float | None = None,
     width: float | None = None,
@@ -578,7 +587,7 @@ def update_object(
     _require_scope("write", "update_object")
     spec = _object_spec(
         {
-            "text": text, "x": x, "y": y, "width": width, "height": height,
+            "text": text, "alt": alt, "x": x, "y": y, "width": width, "height": height,
             "fill": fill, "color": color, "fontSize": font_size,
             "shape": shape, "src": src, "stroke": stroke,
             "strokeWidth": stroke_width, "points": points,
@@ -1098,6 +1107,93 @@ def ungroup(project_id: ProjectId, page_id: PageId, group_id: GroupId) -> dict[s
     return _mutate(project_id, work)
 
 
+# --- image assets -----------------------------------------------------------
+
+
+@server.tool(annotations=READ_ONLY)
+def list_assets() -> dict[str, Any]:
+    """List uploaded image assets with metadata and reference counts.
+
+    Reference an asset from an image object with src "asset:<id>" (the
+    `ref` field). Assets are shared library-wide and travel inside backup
+    bundles.
+    """
+    _require_scope("read", "list_assets")
+    with store.connect() as conn:
+        assets = asset_store.list_assets(conn)
+    return {"assets": assets, "count": len(assets)}
+
+
+@server.tool(annotations=WRITE)
+def upload_asset(
+    data_base64: Annotated[
+        str,
+        Field(description="Base64-encoded image bytes (PNG, JPEG, GIF, or WebP; max 10 MiB). SVG is rejected."),
+    ],
+    filename: Annotated[
+        str | None,
+        Field(description="Original filename for display, e.g. 'diagram.png'. Sanitized server-side."),
+    ] = None,
+    mime_type: Annotated[
+        str | None,
+        Field(description="Declared MIME type, e.g. 'image/png'. Must match the actual bytes."),
+    ] = None,
+) -> dict[str, Any]:
+    """Upload an image asset from base64 bytes; dedupes identical content.
+
+    The format is sniffed from the bytes (PNG/JPEG/GIF/WebP only, SVG
+    rejected). Returns metadata including `ref` ("asset:<id>") to use as an
+    image object's src, and `deduped` when the image already existed.
+    """
+    _require_scope("write", "upload_asset")
+
+    def work() -> dict[str, Any]:
+        if len(data_base64) > (asset_store.MAX_ASSET_BYTES * 4 // 3) + 1024:
+            raise ToolError("Image is too large (max 10 MiB).")
+        try:
+            data = base64.b64decode(data_base64, validate=True)
+        except (binascii.Error, ValueError):
+            raise ToolError("data_base64 is not valid base64.") from None
+        with store.connect() as conn:
+            return asset_store.upload_asset(conn, data, filename, mime_type)
+
+    return _run(work)
+
+
+@server.tool(annotations=DESTRUCTIVE)
+def delete_asset(asset_id: AssetId, confirm: Confirm = False) -> dict[str, Any]:
+    """Delete an uploaded image asset. Requires admin scope + confirm=true.
+
+    Objects referencing it keep their asset: src and render as placeholders
+    until replaced. Without confirm, reports reference counts and does
+    nothing.
+    """
+    _require_scope("admin", "delete_asset")
+
+    def work() -> dict[str, Any]:
+        with store.connect() as conn:
+            meta, _path = asset_store.get_asset(conn, asset_id)
+            counts = asset_store.reference_counts(conn).get(
+                asset_id, {"objects": 0, "projects": 0}
+            )
+            if not confirm:
+                return _confirm_needed(
+                    f'deleting asset "{meta["filename"]}" ({asset_id})',
+                    f"It is referenced by {counts['objects']} object(s) in "
+                    f"{counts['projects']} project(s); those will show "
+                    "placeholders until replaced.",
+                )
+            deleted = asset_store.delete_asset(conn, asset_id)
+        return {
+            "performed": True,
+            "deletedAssetId": asset_id,
+            "filename": deleted["filename"],
+            "wasReferencedBy": counts,
+        }
+
+    return _run(work)
+
+
 # --- search / export / backup ----------------------------------------------
 
 
@@ -1179,7 +1275,9 @@ def restore_backup(
     def work() -> dict[str, Any]:
         encoded = json.dumps(bundle)
         if len(encoded.encode("utf-8")) > store.RESTORE_MAX_BYTES:
-            raise ToolError("Backup bundle is too large (max 32 MiB).")
+            raise ToolError(
+                f"Backup bundle is too large (max {store.RESTORE_MAX_BYTES // 1024 // 1024} MiB)."
+            )
         with store.connect() as conn:
             return {"performed": True, **store.restore_bundle(conn, bundle)}
 
@@ -1230,12 +1328,12 @@ def _http_app(records: list[mcp_auth.TokenRecord], host: str) -> Any:
     Stateless mode: every request authenticates independently, so the
     principal contextvar always matches the presented token (a stateful
     session could otherwise outlive a token change). Body cap matches the
-    32 MiB restore-bundle limit.
+    restore-bundle limit (bundles embed asset bytes).
     """
     kwargs: dict[str, Any] = {
         "streamable_http_path": "/mcp",
         "stateless_http": True,
-        "max_request_body_size": 34 * 1024 * 1024,
+        "max_request_body_size": store.RESTORE_MAX_BYTES + 2 * 1024 * 1024,
         "host": host,
     }
     allowed_hosts = [

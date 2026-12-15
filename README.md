@@ -11,7 +11,7 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md).
 
-## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server (stdio + authenticated HTTP, story/group tools) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots)
+## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server (stdio + authenticated HTTP, story/group tools) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots) + image upload & asset management
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
@@ -225,8 +225,9 @@ Pages form a **tree**: any page can contain nested pages, up to 8 levels deep.
   **⬇ Backup library**.
 - **Library backup bundle:** one JSON file
   (`ves-library-backup-YYYY-MM-DD.json`,
-  `{kind: "ves-library-backup", version: 1, exportedAt, projects: [...]}` —
-  no zip needed, projects are JSON and images are URL references). With
+  `{kind: "ves-library-backup", version: 1, exportedAt, projects: [...],
+  assets: [...]}` — no zip needed; uploaded images travel inside as
+  base64 asset entries, see below). With
   the backend running it contains every library project, merging in your
   current project's latest local edits; offline it contains just the
   current project and says so. **Restore** by importing the bundle (or
@@ -242,6 +243,57 @@ Pages form a **tree**: any page can contain nested pages, up to 8 levels deep.
   in 📚 Library → **🕐 Local snapshots**: restore (current state is
   snapshotted first, so you can come back) or delete. Quota errors shed
   the oldest snapshots instead of failing.
+
+### Images & assets
+
+Images are first-class library assets, not just URLs:
+
+- **Add an image** three ways: **drag-and-drop** image files onto the
+  canvas (the object lands at the drop point, sized to the natural aspect
+  ratio, capped), **paste** from the clipboard (Ctrl/Cmd+V when not
+  typing), or the palette **Image** button / toolbar **🖼 Assets**, which
+  open the asset manager (upload, insert from the library, or use a URL).
+  Multiple files insert as a cascade in one undo step.
+- **🖼 Assets manager:** thumbnail grid with filename, dimensions, size,
+  upload date, and how many objects/projects reference each asset.
+  Insert into the page, copy the `asset:<id>` reference, upload more, or
+  delete (with a warning when projects still reference it). The image
+  **inspector** can replace an image by upload/pick/URL and edit its
+  **alt text**.
+- **Storage:** bytes live backend-side as content-addressed files
+  (`backend/assets/<sha256>.<ext>`, or `$VES_ASSETS_DIR`; by default an
+  `assets/` folder beside the SQLite DB) with a metadata table
+  (id, filename, mime, size, width/height, sha256, created_at).
+  Uploading the same image twice dedupes to one asset. Projects store
+  only the reference — `properties.src: "asset:asset-<16 hex>"` — so
+  project JSON stays small and portable within the library; the app
+  resolves it to `GET /assets/<id>` at render time. If the backend is
+  offline or the asset was deleted, the object shows a labeled
+  placeholder with its alt text and asset id instead of a broken icon.
+- **Validation & security:** PNG/JPEG/GIF/WebP only, 10 MiB cap,
+  magic-byte sniffing (the declared type must match the bytes),
+  dimensions parsed from the file header (20,000 px/side and
+  100-megapixel caps), filenames sanitized, ids generated server-side so
+  path traversal is impossible, and bytes are served with the sniffed
+  content type, `X-Content-Type-Options: nosniff`, a `sandbox` CSP, and
+  immutable caching (ETag = sha256). **SVG uploads are rejected**: SVG is
+  scriptable XML, and sanitizing it honestly needs a real XML sanitizer —
+  convert to PNG/WebP, or reference a hosted SVG by URL (rendered via
+  `<img>`, where scripts don't run). Uploads are rate-limited per client;
+  the REST API itself remains local-first/unauthenticated, so don't
+  expose it beyond your machine (MCP asset deletion requires the admin
+  scope + confirm).
+- **Portability:** page **SVG/PNG export embeds** asset (and fetchable
+  external) images as data URIs, so exports are self-contained; anything
+  unfetchable exports as a labeled placeholder/reference with a note.
+  Project JSON export keeps `asset:` references (small, library-scoped);
+  the **library backup bundle includes the asset bytes** (optional
+  `assets` array, base64 — older bundles without it still restore).
+  Restore preserves asset ids when free; if an id is taken by different
+  content, the asset is re-minted and the restored projects' references
+  are rewritten. Caps: 200 assets / 64 MiB of asset bytes per bundle.
+  Code Studio scripts, plugins, and MCP agents can all create image
+  objects with `asset:` references (validated format; see AGENT.md).
 
 ### Code Studio — sandboxed JavaScript (Phase 6)
 
@@ -432,7 +484,7 @@ an agent edits it you get the usual conflict banner instead of a silent
 overwrite. Two transports: **stdio** (default, trusted local) and
 **streamable HTTP** (bearer-token auth with scopes).
 
-**34 tools**, grouped: guide (`get_studio_guide`), projects
+**37 tools**, grouped: guide (`get_studio_guide`), projects
 (list/get/create/rename/delete), pages (list/create/rename/delete,
 nesting included), objects (list/get/create/update/delete), batch
 building (`create_objects`, and `create_diagram` — objects + connections
@@ -442,7 +494,10 @@ steps (`list_steps`/`create_step`/`update_step`/`delete_step`/
 `reorder_steps`), groups (`list_groups`/`create_group`/`rename_group`/
 `update_group`/`ungroup` — grouping merges existing groups like the app;
 ungroup is non-destructive, no confirm), `search_library`,
-`export_project`, `backup_library`, `restore_backup`. Resources:
+`export_project`, `backup_library`, `restore_backup`, and assets
+(`list_assets`, `upload_asset` — base64 in, same validation/dedupe as
+the UI; `delete_asset` — admin + confirm, reports references first).
+Resources:
 `studio://guide`, `studio://projects`, `studio://projects/{id}`.
 `get_project` summaries include step/group counts.
 
@@ -690,7 +745,7 @@ stores an explicit camera.
 0. **Prototype** — validate concepts/rendering (this MVP's SVG/DOM hybrid).
 1. **Foundation & Project Core** — object model, format, state, history, FastAPI/SQLite. ← *this codebase*
 2. Workspace engine — grouping ✓, layers panel ✓, multi-select ✓, nested pages/workspaces (page tree + portals) ✓; performance next.
-3. Basic objects & content — drawing ✓, markdown notes ✓; asset management next.
+3. Basic objects & content — drawing ✓, markdown notes ✓, image upload & asset management ✓.
 4. Connections & advanced structures — flowcharts, composite structures, custom nodes.
 5. Animation & interactive explanation — presets + story/presentation mode ✓ (rAF runtime; GSAP/keyframe timeline later).
 6. Code Studio — sandboxed JavaScript per object/project ✓ (studio API v1; CodeMirror 6 editor, lazy chunk).

@@ -1,5 +1,7 @@
-import { memo, type MouseEvent, type PointerEvent } from 'react';
+import { memo, useState, type MouseEvent, type PointerEvent } from 'react';
 import type { StudioObject } from '../core/types';
+import { API_BASE_URL } from '../core/api';
+import { parseAssetRef, resolveImageSrc } from '../core/assets';
 import { renderMarkdown } from '../core/markdown';
 import { strokePath } from '../core/drawing';
 
@@ -41,6 +43,8 @@ interface Props {
  */
 export const ObjectView = memo(function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, portalLabel, pluginActive }: Props) {
   const p = object.properties;
+  // Broken-image state, keyed by src so replacing the image retries.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const style: React.CSSProperties = {
     left: object.position.x,
     top: object.position.y,
@@ -55,11 +59,38 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
 
   let body: React.ReactNode = null;
   if (object.type === 'image') {
-    body = p.src ? (
-      <img src={p.src} alt={p.text ?? ''} draggable={false} />
-    ) : (
-      <div className="obj-image-empty">🖼️ No image URL yet — set one in the inspector</div>
-    );
+    const src = typeof p.src === 'string' ? p.src.trim() : '';
+    const alt = (typeof p.alt === 'string' && p.alt) || p.text || '';
+    const assetId = parseAssetRef(src);
+    if (!src) {
+      body = (
+        <div className="obj-image-empty">
+          🖼️ No image yet — drop one here, paste, or pick from 🖼 Assets
+        </div>
+      );
+    } else if (failedSrc === src) {
+      // Backend offline / asset deleted / URL dead: graceful placeholder
+      // that still says what belongs here (alt text + asset id).
+      body = (
+        <div className="obj-image-empty is-broken" title={src}>
+          🖼️ {alt || 'Image unavailable'}
+          <span className="obj-image-broken-detail">
+            {assetId
+              ? `asset ${assetId} — backend offline or asset deleted`
+              : 'image failed to load'}
+          </span>
+        </div>
+      );
+    } else {
+      body = (
+        <img
+          src={resolveImageSrc(src, API_BASE_URL)}
+          alt={alt}
+          draggable={false}
+          onError={() => setFailedSrc(src)}
+        />
+      );
+    }
   } else if (object.type === 'shape') {
     body = (
       <div

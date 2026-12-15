@@ -10,6 +10,17 @@ import { LibraryModal } from './components/LibraryModal';
 import { ImportModal, type ImportReport } from './components/ImportModal';
 import { SearchOverlay } from './components/SearchOverlay';
 import { PluginsModal } from './components/PluginsModal';
+import { AssetsModal } from './components/AssetsModal';
+import { api, ApiError } from './core/api';
+import {
+  embedPageImages,
+  fitImageSize,
+  imageFileProblem,
+  isImageFile,
+  projectAssetReferenceCounts,
+  referencedAssetIds,
+  type AssetMetadata,
+} from './core/assets';
 import { usePlugins } from './core/usePlugins';
 import type { PluginObjectTypeRegistration, PluginToolRegistration } from './core/plugins';
 import type { SearchResult } from './core/search';
@@ -111,6 +122,12 @@ export default function App() {
   const [importBusy, setImportBusy] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
+  /** Assets manager: closed, inserting a new image, or replacing one. */
+  const [assetsMode, setAssetsMode] = useState<
+    | { kind: 'insert' }
+    | { kind: 'replace'; objectId: string }
+    | null
+  >(null);
   const [highlightIds, setHighlightIds] = useState<string[]>([]);
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const highlightTimer = useRef<number | null>(null);
@@ -132,6 +149,9 @@ export default function App() {
   const pageCameras = useRef(new Map<string, Viewport>());
   const viewRef = useRef(view);
   viewRef.current = view;
+  /** Latest project for async completions (image uploads). */
+  const projectRef = useRef(project);
+  projectRef.current = project;
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const [drawMode, setDrawMode] = useState(false);
   const [penColor, setPenColor] = useState(PEN_COLORS[0]);
@@ -343,6 +363,11 @@ export default function App() {
   /* ---------- object actions ---------- */
 
   const addObject = (type: ObjectType, shape?: 'rect' | 'circle') => {
+    if (type === 'image') {
+      // Upload / pick from the asset library / paste a URL there.
+      setAssetsMode({ kind: 'insert' });
+      return;
+    }
     const rect = canvasRef.current?.getBoundingClientRect();
     const cx = rect ? (rect.width / 2 - view.x) / view.scale : 200;
     const cy = rect ? (rect.height / 2 - view.y) / view.scale : 200;
@@ -350,16 +375,182 @@ export default function App() {
     if (type === 'shape' && shape) {
       obj = { ...obj, properties: { ...obj.properties, shape, text: shape === 'circle' ? 'Idea' : 'Block' } };
     }
-    if (type === 'image') {
-      const src = window.prompt('Image URL (leave empty to set it later in the inspector):', '');
-      if (src === null) return;
-      obj = { ...obj, properties: { ...obj.properties, src } };
-    }
     updatePage({ ...page, objects: [...page.objects, obj] });
     setSelectedIds([obj.id]);
     setEnteredGroupId(null);
     setDrawMode(false);
   };
+
+  /* ---------- image assets ---------- */
+
+  /** Build an image object for an uploaded asset at a world position. */
+  const imageObjectForAsset = useCallback(
+    (asset: AssetMetadata, center: Vec2): StudioObject => {
+      const size = fitImageSize(asset.width, asset.height);
+      const alt = asset.filename.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+      return createObject(
+        'image',
+        { x: center.x - size.width / 2, y: center.y - size.height / 2 },
+        { size, properties: { src: asset.ref, text: '', alt } },
+      );
+    },
+    [],
+  );
+
+  /** Append image objects to the active page in one undo step + select. */
+  const insertImageObjects = useCallback(
+    (objects: StudioObject[]) => {
+      if (objects.length === 0) return;
+      const current = projectRef.current;
+      const active =
+        current.pages.find((pg) => pg.id === current.activePageId) ?? current.pages[0];
+      store.commit({
+        ...current,
+        pages: current.pages.map((pg) =>
+          pg.id === active.id ? { ...pg, objects: [...pg.objects, ...objects] } : pg,
+        ),
+      });
+      setSelectedIds(objects.map((o) => o.id));
+      setEnteredGroupId(null);
+      setDrawMode(false);
+    },
+    [store],
+  );
+
+  const canvasCenterWorld = useCallback((): Vec2 => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const v = viewRef.current;
+    return rect
+      ? { x: (rect.width / 2 - v.x) / v.scale, y: (rect.height / 2 - v.y) / v.scale }
+      : { x: 300, y: 220 };
+  }, []);
+
+  /**
+   * Upload image files to the asset library and insert them at `center`
+   * (cascading when several). Validation is by content on the backend;
+   * problems are reported, successes still land.
+   */
+  const uploadAndInsertImages = useCallback(
+    async (files: File[], center: Vec2) => {
+      const objects: StudioObject[] = [];
+      const problems: string[] = [];
+      for (const [index, file] of files.entries()) {
+        const problem = imageFileProblem(file);
+        if (problem) {
+          problems.push(problem);
+          continue;
+        }
+        try {
+          const asset = await api.uploadAsset(file, file.name);
+          objects.push(
+            imageObjectForAsset(asset, {
+              x: center.x + index * 28,
+              y: center.y + index * 28,
+            }),
+          );
+        } catch (err) {
+          problems.push(
+            err instanceof ApiError && err.isOffline
+              ? 'Backend offline — start it to upload images (they live in the backend library).'
+              : `“${file.name}”: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      insertImageObjects(objects);
+      if (problems.length > 0) {
+        setSearchNote(
+          `${objects.length > 0 ? `Added ${objects.length} image(s). ` : ''}${problems.join(' ')}`,
+        );
+      }
+    },
+    [imageObjectForAsset, insertImageObjects],
+  );
+
+  /** Swap an image object's source for an asset, keeping its frame width
+   *  and adjusting height to the new aspect ratio. */
+  const replaceImageWithAsset = useCallback(
+    (objectId: string, asset: AssetMetadata) => {
+      const current = projectRef.current;
+      const pages = current.pages.map((pg) => ({
+        ...pg,
+        objects: pg.objects.map((o) => {
+          if (o.id !== objectId) return o;
+          const aspect =
+            asset.width && asset.height ? asset.height / asset.width : null;
+          const height = aspect
+            ? Math.min(900, Math.max(24, Math.round(o.size.width * aspect)))
+            : o.size.height;
+          return {
+            ...o,
+            size: { width: o.size.width, height },
+            properties: {
+              ...o.properties,
+              src: asset.ref,
+              alt:
+                o.properties.alt ||
+                asset.filename.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim(),
+            },
+          };
+        }),
+      }));
+      store.commit({ ...current, pages });
+    },
+    [store],
+  );
+
+  const insertImageUrl = useCallback(
+    (url: string) => {
+      const center = canvasCenterWorld();
+      const obj = createObject(
+        'image',
+        { x: center.x - 150, y: center.y - 100 },
+        { properties: { src: url, text: '', alt: '' } },
+      );
+      insertImageObjects([obj]);
+    },
+    [canvasCenterWorld, insertImageObjects],
+  );
+
+  const replaceImageWithUrl = useCallback(
+    (objectId: string, url: string) => {
+      const current = projectRef.current;
+      store.commit({
+        ...current,
+        pages: current.pages.map((pg) => ({
+          ...pg,
+          objects: pg.objects.map((o) =>
+            o.id === objectId
+              ? { ...o, properties: { ...o.properties, src: url } }
+              : o,
+          ),
+        })),
+      });
+    },
+    [store],
+  );
+
+  const replaceImageByUpload = useCallback(
+    async (object: StudioObject, file: File) => {
+      const problem = imageFileProblem(file);
+      if (problem) {
+        window.alert(problem);
+        return;
+      }
+      try {
+        const asset = await api.uploadAsset(file, file.name);
+        replaceImageWithAsset(object.id, asset);
+      } catch (err) {
+        window.alert(
+          err instanceof ApiError && err.isOffline
+            ? 'Backend offline — start it to upload images.'
+            : err instanceof Error
+              ? err.message
+              : String(err),
+        );
+      }
+    },
+    [replaceImageWithAsset],
+  );
 
   /** Remove groups left with <2 members; clear their members' groupId. */
   const pruneGroups = (objects: StudioObject[], groups: Group[]): { objects: StudioObject[]; groups: Group[] } => {
@@ -1489,17 +1680,29 @@ export default function App() {
     );
   };
 
-  const exportPageSvg = () => {
+  /** Page SVG with image bytes embedded (assets + fetchable URLs) so the
+   *  file is self-contained; failures export as labeled placeholders. */
+  const buildExportSvg = async (): Promise<string> => {
+    const { overrides, failures } = await embedPageImages(page, api.baseUrl);
+    if (failures.length > 0) {
+      setSearchNote(
+        `Export note: ${failures.length} image(s) could not be embedded (backend offline or blocked by the image host) and exported as placeholders/references.`,
+      );
+    }
+    return pageToSvg(project, page, { imageSrcOverrides: overrides });
+  };
+
+  const exportPageSvg = async () => {
     setExportMenuOpen(false);
     downloadBlob(
-      new Blob([pageToSvg(project, page)], { type: 'image/svg+xml' }),
+      new Blob([await buildExportSvg()], { type: 'image/svg+xml' }),
       pageExportFilename(project, page.name, 'svg'),
     );
   };
 
-  const exportPagePng = () => {
+  const exportPagePng = async () => {
     setExportMenuOpen(false);
-    const svg = pageToSvg(project, page);
+    const svg = await buildExportSvg();
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
     const img = new Image();
     img.onload = () => {
@@ -1559,19 +1762,25 @@ export default function App() {
       bundle.exportedAt = new Date().toISOString();
     } catch {
       bundle = makeLibraryBackup([project]);
+      const refs = referencedAssetIds(project).length;
       note =
-        'Backend offline, so this backup contains only your current local project. Start the backend and back up again for the whole library.';
+        'Backend offline, so this backup contains only your current local project' +
+        (refs > 0
+          ? ` and none of its ${refs} uploaded image asset(s) — asset: references will need the backend library (or a backup made while it is running) to resolve.`
+          : '.') +
+        ' Start the backend and back up again for the whole library.';
     }
     downloadBlob(
       new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }),
       backupFilename(),
     );
+    const assetCount = bundle.assets?.length ?? 0;
     setImportReport({
       title: '⬇ Library backup downloaded',
       lines: [
-        `${bundle.projects.length} project${bundle.projects.length === 1 ? '' : 's'} in ${backupFilename()}.`,
+        `${bundle.projects.length} project${bundle.projects.length === 1 ? '' : 's'}${assetCount ? ` and ${assetCount} image asset${assetCount === 1 ? '' : 's'} (bytes embedded)` : ''} in ${backupFilename()}.`,
         note,
-        'Restore it any time with Import (or 📚 Library → Restore backup…). Restoring never overwrites: id collisions become copies.',
+        'Restore it any time with Import (or 📚 Library → Restore backup…). Restoring never overwrites: project id collisions become copies, asset collisions are remapped with references rewritten.',
       ],
       warnings: [],
       errors: [],
@@ -1600,10 +1809,16 @@ export default function App() {
     try {
       const result = await sync.restoreLibrary(bundle);
       const copies = result.created.filter((c) => c.copiedFrom).length;
+      const remapped = Object.keys(result.assetIdMap ?? {}).length;
       setImportReport({
         title: '⬆ Backup restored',
         lines: [
           `Created ${result.created.length} project${result.created.length === 1 ? '' : 's'} in the library${copies ? ` (${copies} as copies because their ids already existed)` : ''}.`,
+          ...((result.assetsCreated ?? 0) + (result.assetsDeduped ?? 0) > 0
+            ? [
+                `Image assets: ${result.assetsCreated ?? 0} restored, ${result.assetsDeduped ?? 0} already present${remapped ? `, ${remapped} remapped to new ids with project references rewritten` : ''}.`,
+              ]
+            : []),
           result.skipped > 0
             ? `Skipped ${result.skipped} project${result.skipped === 1 ? '' : 's'} — see problems below.`
             : 'Nothing was skipped, and nothing existing was overwritten.',
@@ -1686,8 +1901,8 @@ export default function App() {
       setImportReport({
         title: '⬆ Restore library backup?',
         lines: [
-          `“${file.name}” holds ${backup.projects.length} project${backup.projects.length === 1 ? '' : 's'} (exported ${new Date(backup.exportedAt).toLocaleString()}).`,
-          'Restoring creates them in the library; any whose id already exists become copies. Nothing existing is overwritten.',
+          `“${file.name}” holds ${backup.projects.length} project${backup.projects.length === 1 ? '' : 's'}${backup.assets?.length ? ` and ${backup.assets.length} embedded image asset${backup.assets.length === 1 ? '' : 's'}` : ''} (exported ${new Date(backup.exportedAt).toLocaleString()}).`,
+          'Restoring creates them in the library; any whose id already exists become copies, and colliding assets are remapped with references rewritten. Nothing existing is overwritten.',
         ],
         warnings,
         errors,
@@ -1757,7 +1972,8 @@ export default function App() {
     });
   };
 
-  // Drag-and-drop import anywhere on the app (not while presenting).
+  // Drag-and-drop anywhere on the app (not while presenting): image files
+  // upload + land at the drop point; project/backup JSON imports.
   useEffect(() => {
     let depth = 0;
     const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
@@ -1781,8 +1997,26 @@ export default function App() {
       depth = 0;
       setDragOver(false);
       if (presenting) return;
-      const file = e.dataTransfer?.files?.[0];
-      if (file) void importFile(file);
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      const images = files.filter((f) => isImageFile(f));
+      const others = files.filter((f) => !isImageFile(f));
+      if (images.length > 0) {
+        const rect = canvasRef.current?.getBoundingClientRect();
+        const v = viewRef.current;
+        const center =
+          rect &&
+          e.clientX >= rect.left &&
+          e.clientX <= rect.right &&
+          e.clientY >= rect.top &&
+          e.clientY <= rect.bottom
+            ? {
+                x: (e.clientX - rect.left - v.x) / v.scale,
+                y: (e.clientY - rect.top - v.y) / v.scale,
+              }
+            : canvasCenterWorld();
+        void uploadAndInsertImages(images, center);
+      }
+      if (others.length > 0) void importFile(others[0]);
     };
     window.addEventListener('dragenter', onDragEnter);
     window.addEventListener('dragover', onDragOver);
@@ -1796,7 +2030,29 @@ export default function App() {
     };
     // importFile closes over current project/sync; rebind when they change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, sync, presenting]);
+  }, [project, sync, presenting, uploadAndInsertImages, canvasCenterWorld]);
+
+  // Paste an image from the clipboard (Ctrl/Cmd+V when not typing).
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (presenting) return;
+      const el = document.activeElement;
+      if (
+        el instanceof HTMLInputElement ||
+        el instanceof HTMLTextAreaElement ||
+        el instanceof HTMLSelectElement ||
+        (el instanceof HTMLElement && el.isContentEditable)
+      ) {
+        return;
+      }
+      const files = Array.from(e.clipboardData?.files ?? []).filter((f) => isImageFile(f));
+      if (files.length === 0) return;
+      e.preventDefault();
+      void uploadAndInsertImages(files, canvasCenterWorld());
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [presenting, uploadAndInsertImages, canvasCenterWorld]);
 
   const restoreSnapshot = (snapshot: ProjectSnapshot) => {
     snapshots.takeSnapshot('before-restore');
@@ -2115,6 +2371,13 @@ export default function App() {
               🧩 Plugins{plugins.tools.length > 0 ? ` (${plugins.tools.length})` : ''}
             </button>
             <button
+              className={`btn ${assetsMode ? 'is-active' : ''}`}
+              onClick={() => setAssetsMode({ kind: 'insert' })}
+              title="Image assets — upload, insert, and manage library images (or drop/paste onto the canvas)"
+            >
+              🖼 Assets
+            </button>
+            <button
               className="btn present-btn"
               onClick={() => {
                 exitStepPreview();
@@ -2150,10 +2413,10 @@ export default function App() {
                   <button className="export-menu-item" onClick={exportJson}>
                     Project JSON (.ves.json)
                   </button>
-                  <button className="export-menu-item" onClick={exportPageSvg}>
+                  <button className="export-menu-item" onClick={() => void exportPageSvg()}>
                     Current page as SVG
                   </button>
-                  <button className="export-menu-item" onClick={exportPagePng}>
+                  <button className="export-menu-item" onClick={() => void exportPagePng()}>
                     Current page as PNG
                   </button>
                   <button className="export-menu-item" onClick={() => void backupLibrary()}>
@@ -2536,6 +2799,8 @@ export default function App() {
           onEditCode={openCodeStudioFor}
           onRunCode={(obj) => void runObjectCode(obj, page.id)}
           codeRunning={codeRunner.running}
+          onReplaceImageUpload={(obj, file) => void replaceImageByUpload(obj, file)}
+          onPickAssetForImage={(obj) => setAssetsMode({ kind: 'replace', objectId: obj.id })}
         />
       </div>
 
@@ -2578,6 +2843,30 @@ export default function App() {
         />
       )}
 
+      {assetsMode && (
+        <AssetsModal
+          mode={assetsMode.kind}
+          currentProjectRefs={projectAssetReferenceCounts(project)}
+          onClose={() => setAssetsMode(null)}
+          onPick={(asset) => {
+            if (assetsMode.kind === 'replace') {
+              replaceImageWithAsset(assetsMode.objectId, asset);
+            } else {
+              insertImageObjects([imageObjectForAsset(asset, canvasCenterWorld())]);
+            }
+            setAssetsMode(null);
+          }}
+          onPickUrl={(url) => {
+            if (assetsMode.kind === 'replace') {
+              replaceImageWithUrl(assetsMode.objectId, url);
+            } else {
+              insertImageUrl(url);
+            }
+            setAssetsMode(null);
+          }}
+        />
+      )}
+
       {pluginsOpen && (
         <PluginsModal
           installed={plugins.installed}
@@ -2603,7 +2892,8 @@ export default function App() {
       {dragOver && (
         <div className="drop-overlay" aria-hidden="true">
           <div className="drop-overlay-card">
-            ⬆ Drop a project (.ves.json) or library backup to import it
+            ⬆ Drop images to add them here, or a project (.ves.json) / library
+            backup to import it
           </div>
         </div>
       )}

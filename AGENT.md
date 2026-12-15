@@ -59,7 +59,12 @@ are in workspace units; `position` is the object's top-left corner.
     "color": "#ffffff",          // text color
     "fontSize": 19,
     "shape": "rect",             // shape only: "rect" | "circle"
-    "src": "https://…",          // image only: URL or asset path, NEVER binary/base64
+    "src": "asset:asset-0123456789abcdef",
+                                 // image only: asset:<id> reference (preferred),
+                                 // https/http URL, relative path, or data:image/ URL.
+                                 // NEVER raw binary in the project file
+    "alt": "A diagram of DNS",   // image only: alt text (accessibility, search,
+                                 // broken-image placeholder, export label)
     "animation": {               // optional; played when revealed presenting
       "preset": "slide-in",      // fade-in|slide-in|pop|pulse|float|spin|draw-on
       "delayMs": 150,            // 0..60000, stagger after reveal
@@ -107,6 +112,26 @@ are in workspace units; `position` is the object's top-left corner.
 - When creating a nested explanation, prefer: create the child page with
   `parentPageId` set, then add/link a container portal on the parent page
   whose text invites the dive (e.g. "⤵ Dive inside DNS").
+
+### Images & assets
+
+Uploaded images live in the backend asset library, not in the project
+file. An image object references one as `properties.src:
+"asset:asset-<16 lowercase hex>"` (the id is server-generated; validate
+the format, never invent one — upload first, then use the returned
+`ref`). Bytes are stored content-addressed (`backend/assets/<sha256>.<ext>`
+or `$VES_ASSETS_DIR`) with SQLite metadata; identical uploads dedupe to
+one asset. PNG/JPEG/GIF/WebP only, ≤10 MiB, magic-byte sniffed against
+the declared type, dimensions read from the header. **SVG uploads are
+rejected** (scriptable XML; no honest stdlib sanitizer) — convert to
+PNG/WebP or reference a hosted SVG by URL. Serving is
+`GET /assets/{id}` with the sniffed content type, `nosniff`, a `sandbox`
+CSP, and immutable caching. If the asset is missing/offline the app
+renders a placeholder with the alt text + asset id — so always set
+`alt`. Page SVG/PNG export embeds asset bytes as data URIs when
+fetchable; project JSON keeps the reference; library backups carry the
+bytes (below). Code Studio/plugin image creation accepts `asset:` refs
+under the same format validation.
 
 ### Connection
 
@@ -315,14 +340,15 @@ identity as data to keep, not delete (import normalizes it to
 If you are connected through the studio's MCP server
 (`backend/mcp_server.py` — stdio, or streamable HTTP at `/mcp`), use its
 tools instead of hand-editing JSON: they enforce every rule in this file
-server-side. 34 tools; `get_project` summaries carry step/group counts.
+server-side. 37 tools; `get_project` summaries carry step/group counts.
 
 - Start with `get_studio_guide` (or the `studio://guide` resource) if you
   have not seen the object model.
 - Read (`read` scope): `list_projects`, `get_project` (summary or
   `full=true`), `list_pages`, `list_objects`, `get_object`,
   `list_connections`, `list_steps`, `list_groups`, `search_library`,
-  `export_project`, `backup_library`. `studio://projects/{id}` serves the
+  `export_project`, `backup_library`, `list_assets` (metadata +
+  reference counts). `studio://projects/{id}` serves the
   full document.
 - Build (`write` scope): `create_project` (`blank`/`starter`),
   `create_page` (nest with `parent_page_id`, then add a portal
@@ -332,7 +358,10 @@ server-side. 34 tools; `get_project` summaries carry step/group counts.
   ({name, object_temp_ids/object_ids}) referencing them, validated
   all-or-nothing (≤100 objects / ≤200 connections / ≤50 steps / ≤50
   groups per call). One call can ship a full presentation.
-  `create_objects` is the connection-free batch.
+  `create_objects` is the connection-free batch. `upload_asset`
+  (base64 bytes + optional filename/mime) stores an image and returns
+  its `asset:` ref for image objects — same validation/dedupe as the
+  UI; set `alt` on the object you create with it.
 - Story steps (`write`): `create_step` appends a presentation beat
   (members must be on the page; empty member list = title beat),
   `update_step` patches title/note/members (camera preserved),
@@ -348,7 +377,9 @@ server-side. 34 tools; `get_project` summaries carry step/group counts.
   regrouped.
 - Destructive tools (`admin` scope: `delete_project`, `delete_page`,
   `delete_object`, `delete_connection`, `delete_step`,
-  `restore_backup`) do nothing without `confirm=true`. Ask the user
+  `restore_backup`, `delete_asset`) do nothing without `confirm=true`.
+  `delete_asset` without confirm reports how many objects/projects
+  still reference the asset — relay that to the user before confirming. Ask the user
   first; suggest `backup_library` before large deletions. Page deletion
   reparents nested pages up and unlinks portals; object deletion prunes
   connections/steps and dissolves groups left under 2 members; locked
@@ -385,8 +416,12 @@ server-side. 34 tools; `get_project` summaries carry step/group counts.
 | GET | `/projects/{id}/objects` | All objects flattened, each with `pageId`/`pageName`/`pagePath` — best first read |
 | POST | `/projects/{id}/objects` | Add one object: `{"page_id": "…", "object": {…}}` (id auto-generated if omitted; duplicate ids rejected with 409) |
 | GET | `/projects/{id}/export` | One project as a downloadable JSON file (`Content-Disposition: attachment; filename="<slug>.ves.json"`) |
-| GET | `/backup` | Whole-library backup bundle: `{kind: "ves-library-backup", version: 1, exportedAt, projects: [...]}` (newest first) |
-| POST | `/restore` | Restore a backup bundle. Never overwrites: id collisions are created as copies (new id, “ (copy)” name, `copiedFrom` set). Returns `{created: [{id, name, copiedFrom?}], skipped, errors}`; bad entries are skipped/reported, malformed bundles are 400, >200 projects or >32 MiB is 413 |
+| POST | `/assets` | Upload an image (multipart `file`): PNG/JPEG/GIF/WebP, ≤10 MiB, magic-byte sniffed, deduped by sha256. Returns metadata + `ref` (`asset:<id>`). SVG → 422 with guidance; oversize → 413; rate-limited |
+| GET | `/assets` | Asset metadata list, each with `referenceCount`/`projectReferenceCount` across stored projects |
+| GET | `/assets/{id}` | Image bytes: sniffed content type, `nosniff`, `sandbox` CSP, immutable cache, ETag = sha256 (304 on `If-None-Match`) |
+| DELETE | `/assets/{id}` | Delete file + metadata row (204). Confirm with the user first — referencing objects become placeholders |
+| GET | `/backup` | Whole-library backup bundle: `{kind: "ves-library-backup", version: 1, exportedAt, projects: [...], assets: [...]}` (projects newest first; assets carry base64 bytes) |
+| POST | `/restore` | Restore a backup bundle. Never overwrites: id collisions are created as copies (new id, “ (copy)” name, `copiedFrom` set). Assets restore first: ids preserved when free, collisions with different content remapped + project references rewritten. Returns `{created: [{id, name, copiedFrom?}], skipped, errors, assetsCreated, assetsDeduped, assetsSkipped, assetIdMap}`; bad entries are skipped/reported, malformed bundles are 400, >200 projects/assets or >96 MiB is 413 |
 
 Create/update return the full project document including `id` and the
 server-stamped `updatedAt`. Note the frontend autosyncs to this API: if you
@@ -410,7 +445,15 @@ delete/replace operations as requiring user confirmation.
 ## Backup bundles & import validation
 
 - A **library backup** is a single JSON file:
-  `{kind: "ves-library-backup", version: 1, exportedAt, projects: [Project, ...]}`.
+  `{kind: "ves-library-backup", version: 1, exportedAt, projects: [Project, ...],
+  assets: [{id, filename, mime, size, width, height, sha256, dataBase64}, ...]}`.
+  The `assets` array is optional (older bundles restore fine; their
+  `asset:` references may placeholder until the assets exist). Restore
+  validates each asset like an upload (plus sha256 match), preserves ids
+  when free, dedupes identical bytes, and — when an id is taken by
+  different content — mints a new id and rewrites the restored projects'
+  references (`assetIdMap` in the result). Caps: 200 assets, 10 MiB each,
+  64 MiB total decoded asset bytes.
   The frontend downloads/restores the same format the backend serves, so a
   bundle from `GET /backup` can be dropped onto the app, and an app-downloaded
   bundle can be `POST`ed to `/restore`. Restoring never overwrites existing

@@ -50,7 +50,7 @@ export function objectLabel(o: StudioObject): string {
     const raw = (o.properties.text ?? '').split('\n')[0].trim().slice(0, 28);
     return raw || o.properties.pluginTitle || 'Plugin card';
   }
-  const raw = o.properties.text ?? '';
+  const raw = o.properties.text || (o.type === 'image' ? o.properties.alt ?? '' : '');
   const text = o.type === 'note'
     ? markdownPreview(raw)
     : raw.split('\n')[0].trim().slice(0, 28);

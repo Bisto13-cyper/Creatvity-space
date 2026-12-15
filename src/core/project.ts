@@ -55,7 +55,7 @@ export function createObject(
     },
     image: {
       size: { width: 300, height: 200 },
-      properties: { src: '', text: '' },
+      properties: { src: '', text: '', alt: '' },
     },
     container: {
       size: { width: 420, height: 300 },

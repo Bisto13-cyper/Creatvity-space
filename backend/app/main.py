@@ -13,14 +13,17 @@ this module is only the HTTP front door.
 from __future__ import annotations
 
 import json
+import time
 import uuid
+from collections import defaultdict, deque
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from . import assets as asset_store
 from . import store
 from .store import StudioError
 
@@ -235,6 +238,91 @@ def export_project(project_id: str) -> JSONResponse:
         content=project,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# --- Image assets ---------------------------------------------------------
+# Uploads are validated by content in app.assets (PNG/JPEG/GIF/WebP only;
+# SVG is rejected as scriptable). REST is local-first without auth (see
+# module docstring), so uploads additionally get a simple per-client rate
+# cap; the MCP front door gates asset deletion behind the admin scope.
+
+_UPLOAD_RATE_LIMIT = 120  # uploads per client per minute
+_upload_log: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _check_upload_rate(request: Request) -> None:
+    client = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    log = _upload_log[client]
+    while log and log[0] < now - 60:
+        log.popleft()
+    if len(log) >= _UPLOAD_RATE_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many uploads; wait a minute and try again.",
+            headers={"Retry-After": "60"},
+        )
+    log.append(now)
+
+
+@app.post("/assets", status_code=201)
+async def upload_asset(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
+    """Upload one image (multipart field ``file``); dedupes by content.
+
+    Returns asset metadata including ``ref`` ("asset:<id>") for use as an
+    image object's src, plus ``deduped`` when identical bytes existed.
+    """
+    _check_upload_rate(request)
+    data = await file.read(asset_store.MAX_ASSET_BYTES + 1)
+    with db() as conn:
+        try:
+            return asset_store.upload_asset(conn, data, file.filename, file.content_type)
+        except StudioError as err:
+            raise _http(err) from err
+
+
+@app.get("/assets")
+def list_assets() -> list[dict[str, Any]]:
+    """Asset metadata (newest first) with library reference counts."""
+    with db() as conn:
+        return asset_store.list_assets(conn)
+
+
+@app.get("/assets/{asset_id}")
+def get_asset(asset_id: str, request: Request) -> Response:
+    """Serve asset bytes. Ids are server-generated; anything else 404s.
+
+    Content is immutable per id, so responses cache hard (private: this is
+    a local library, not a CDN). nosniff + a sandbox CSP keep even a
+    hypothetical sniffing browser from treating bytes as active content.
+    """
+    with db() as conn:
+        try:
+            meta, path = asset_store.get_asset(conn, asset_id)
+        except StudioError as err:
+            raise _http(err) from err
+    etag = f'"{meta["sha256"]}"'
+    headers = {
+        "ETag": etag,
+        "Cache-Control": "private, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox",
+        "Content-Disposition": f'inline; filename="{meta["filename"]}"',
+    }
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return FileResponse(path, media_type=meta["mime"], headers=headers)
+
+
+@app.delete("/assets/{asset_id}", status_code=204)
+def delete_asset(asset_id: str) -> None:
+    """Delete an asset file + metadata. Referencing objects keep their
+    asset: reference and render as placeholders until replaced."""
+    with db() as conn:
+        try:
+            asset_store.delete_asset(conn, asset_id)
+        except StudioError as err:
+            raise _http(err) from err
 
 
 # --- Library search -------------------------------------------------------
