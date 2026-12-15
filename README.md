@@ -308,8 +308,20 @@ doing the work. The editor is **CodeMirror 6** (JavaScript highlighting,
 line numbers, bracket matching/closing, in-editor search with Ctrl/Cmd+F,
 Ctrl/Cmd+Enter to run, Tab indent), lazy-loaded as its own chunk so the
 main bundle stays lean, with a plain-textarea fallback if the chunk fails
-to load. The same editor (Markdown mode) edits notes in the inspector,
-and a read-only instance shows plugin source in the plugin manager.
+to load. It knows the `studio` API: typing `studio.` (or Ctrl/Cmd+Space)
+opens autocomplete with signatures and docs for every method, context-aware
+property completion inside `objects.create({…})` / `update` / `animate`
+option literals (already-present keys and type-irrelevant properties are
+filtered out), enum values for object types, shapes and animation presets,
+and snippets (`createShape`, `forObjects`, `createRow`, …) with tab stops.
+Hovering a `studio.*` call shows its documentation. The same editor
+(Markdown mode) edits notes in the inspector, and a read-only instance
+shows plugin source in the plugin manager — there, hover docs cover the
+`plugin` API too (the editor takes an `apiMode: 'studio' | 'plugin' |
+'none'` prop; plugin-entry autocomplete activates wherever that mode is
+used in an editable editor). API metadata lives in `src/core/apiDocs.ts`
+as the single source for completion/hover, tested against the sandbox
+bootstraps so it can't silently drift from the implementation.
 
 ### Plugins — sandboxed extensions (Phase 7)
 

@@ -148,11 +148,12 @@ export function CodeStudio(p: Props) {
           <CodeEditor
             value={code}
             language="javascript"
+            apiMode="studio"
             maxLength={MAX_CODE_LENGTH}
             ariaLabel={isProject ? 'Project script' : 'Object script'}
             placeholder={
               isProject
-                ? '// Project script — press Run, or pick an example above.\n// studio.log("hello");'
+                ? '// Project script — press Run, or pick an example above.\n// Type studio. for autocomplete (Ctrl+Space for snippets).'
                 : '// Object script — studio.self is this object.\n// studio.log(studio.self.text);'
             }
             onChange={(next) => p.onCodeChange(p.target, next)}

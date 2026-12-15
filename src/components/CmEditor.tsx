@@ -28,12 +28,14 @@ import { javascript } from '@codemirror/lang-javascript';
 import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { oneDark } from '@codemirror/theme-one-dark';
 import type { CodeEditorProps } from './CodeEditor';
+import { apiEditorExtensions } from './apiCompletion';
 
 /**
  * CodeMirror 6 implementation, lazy-loaded via CodeEditor.tsx (separate
  * chunk). Modular imports only — no `codemirror` meta-package/basicSetup —
  * so we ship exactly: state/view/commands/language/search, JS + Markdown
- * grammars, bracket closing, and the One Dark theme.
+ * grammars, bracket closing, studio/plugin API autocomplete + hover
+ * docs (./apiCompletion, metadata in core/apiDocs), and One Dark.
  *
  * Controlled-value contract: the view owns the document while typing;
  * `onChange` fires per edit (the store coalesces commits by key, as it
@@ -87,6 +89,7 @@ export function CmEditor(props: CodeEditorProps) {
   onRunRef.current = props.onRun;
   const readOnlyCompartment = useRef(new Compartment());
   const languageCompartment = useRef(new Compartment());
+  const apiCompartment = useRef(new Compartment());
 
   // Create the view once; compartments handle language/readOnly changes.
   useEffect(() => {
@@ -95,6 +98,10 @@ export function CmEditor(props: CodeEditorProps) {
     // own sub-chunk on demand; JavaScript is the primary editor language.
     const langExtension = (lang: CodeEditorProps['language']) =>
       lang === 'markdown' ? [] : javascript();
+    const apiExtension = () =>
+      props.language === 'javascript' && props.apiMode !== 'none'
+        ? apiEditorExtensions(props.apiMode ?? 'studio', !!props.readOnly)
+        : [];
     const state = EditorState.create({
       doc: props.value,
       extensions: [
@@ -112,6 +119,7 @@ export function CmEditor(props: CodeEditorProps) {
         search({ top: true }),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         languageCompartment.current.of(langExtension(props.language)),
+        apiCompartment.current.of(apiExtension()),
         readOnlyCompartment.current.of([
           EditorState.readOnly.of(!!props.readOnly),
           EditorView.editable.of(!props.readOnly),
@@ -219,6 +227,19 @@ export function CmEditor(props: CodeEditorProps) {
       ]),
     });
   }, [props.readOnly]);
+
+  // API autocomplete/hover follows language + mode + readOnly.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: apiCompartment.current.reconfigure(
+        props.language === 'javascript' && props.apiMode !== 'none'
+          ? apiEditorExtensions(props.apiMode ?? 'studio', !!props.readOnly)
+          : [],
+      ),
+    });
+  }, [props.language, props.apiMode, props.readOnly]);
 
   return (
     <div

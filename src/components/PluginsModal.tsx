@@ -147,7 +147,7 @@ export function PluginsModal(p: Props) {
                   )}
                   {state?.error && <span className="library-error">Failed to load: {state.error}</span>}
                   {showSourceId === m.id && (
-                    <CodeEditor className="plugin-source" language="javascript" readOnly ariaLabel={`Source of ${m.name}`} value={m.entry} />
+                    <CodeEditor className="plugin-source" language="javascript" apiMode="plugin" readOnly ariaLabel={`Source of ${m.name}`} value={m.entry} />
                   )}
                 </div>
                 <div className="library-item-actions">
@@ -218,7 +218,7 @@ export function PluginsModal(p: Props) {
                     {already ? 'Reinstall' : 'Install & enable'}
                   </button>
                 </div>
-                {showSourceId === m.id && <CodeEditor className="plugin-source" language="javascript" readOnly ariaLabel={`Source of ${m.name}`} value={m.entry} />}
+                {showSourceId === m.id && <CodeEditor className="plugin-source" language="javascript" apiMode="plugin" readOnly ariaLabel={`Source of ${m.name}`} value={m.entry} />}
               </li>
             );
           })}

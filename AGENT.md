@@ -170,7 +170,9 @@ when the user runs it or a trigger fires. **Agents must treat code the same
 way: never `eval` project/object code in your own context, and never write
 code that assumes host access** — inside the sandbox there is no DOM,
 localStorage, cookies, or network; the only channel is the async `studio`
-API (top-level `await` works):
+API (top-level `await` works; the Code Studio editor autocompletes it from
+`src/core/apiDocs.ts`, the metadata source of truth — update it with any
+API change):
 
 ```js
 studio.version                       // 1
@@ -191,12 +193,13 @@ await studio.animate(id, preset, opts?)  // one-off animation playback
 await studio.sleep(ms)               // capped at 2000
 ```
 
-Snapshots are `{id, pageId, type, text, x, y, width, height, fill, color,
-fontSize, shape, src, visible, locked, groupId, hasCode, codeTrigger,
-linkedPageId?, animation}` (`linkedPageId` present only on portal
-containers; scripts cannot create/change portals — the key is rejected in
-create/update). Page snapshots are `{id, name, parentPageId, path, depth,
-objectCount, stepCount}` where `path` is the breadcrumb label
+Snapshots are `{id, pageId, type, text, position: {x, y}, size: {width,
+height}, fill?, color?, fontSize?, shape?, src?, visible, locked, groupId,
+hasCode, codeTrigger, linkedPageId?, pluginId?, pluginType?, animation?}`
+(`linkedPageId` present only on portal containers; scripts cannot
+create/change portals — the key is rejected in create/update). Page
+snapshots are `{id, name, parentPageId, path, depth, objectCount,
+connectionCount, stepCount}` where `path` is the breadcrumb label
 (`"Journey / Inside DNS"`) and top-level `depth` is 1 — note they expose `hasCode`, never the code source. Create
 `spec`: `{type, pageId?, text?, x?, y?, width?, height?, fill?, color?,
 fontSize?, shape?, src?, stroke?, strokeWidth?, points?, visible?,

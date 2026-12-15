@@ -4,6 +4,13 @@ export interface CodeEditorProps {
   value: string;
   onChange?: (value: string) => void;
   language: 'javascript' | 'markdown';
+  /**
+   * Which API autocomplete/hover docs to offer (JavaScript only):
+   * 'studio' for Code Studio scripts, 'plugin' for plugin entry code
+   * (adds the plugin API; read-only viewers get hover docs), 'none' to
+   * disable. Defaults to 'studio'.
+   */
+  apiMode?: 'studio' | 'plugin' | 'none';
   readOnly?: boolean;
   placeholder?: string;
   ariaLabel: string;
