@@ -50,6 +50,10 @@ function labelFor(page: Page, id: string): string {
   const o = page.objects.find((x) => x.id === id);
   if (!o) return '(deleted)';
   if (o.type === 'drawing') return 'Drawing';
+  if (o.type === 'plugin') {
+    const raw = (o.properties.text ?? '').split('\n')[0].slice(0, 24);
+    return raw || o.properties.pluginTitle || 'Plugin card';
+  }
   const raw = o.properties.text ?? '';
   const text = o.type === 'note' ? markdownPreview(raw, 24) : raw.split('\n')[0].slice(0, 24);
   return text || o.type;
@@ -161,6 +165,14 @@ export function Inspector(p: Props) {
             </p>
           )}
         </>
+      )}
+      {o.type === 'plugin' && (
+        <p className="muted small">
+          🧩 Plugin card “{o.properties.pluginTitle ?? o.properties.pluginType ?? 'card'}” from{' '}
+          <code>{o.properties.pluginId ?? 'unknown'}</code>. The host renders this card from data;
+          the plugin supplies no DOM. It stays readable and editable even if the plugin is
+          disabled or uninstalled — manage plugins via 🧩 Plugins in the toolbar.
+        </p>
       )}
       {o.type === 'drawing' && (
         <p className="muted small">

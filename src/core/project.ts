@@ -12,6 +12,7 @@ import {
 } from './types';
 import { normalizeAnimation, normalizeSteps } from './animation';
 import { normalizePageHierarchy } from './pages';
+import { normalizePluginObjectProps } from './plugins';
 import {
   SAMPLE_OBJECT_CODE,
   SAMPLE_PROJECT_CODE,
@@ -63,6 +64,19 @@ export function createObject(
     drawing: {
       size: { width: 200, height: 120 },
       properties: { points: [], stroke: '#ffb020', strokeWidth: 3 },
+    },
+    plugin: {
+      size: { width: 220, height: 150 },
+      properties: {
+        text: 'Plugin card',
+        fill: '#2a2e45',
+        color: '#f4f4f8',
+        fontSize: 16,
+        pluginId: 'unknown',
+        pluginType: 'card',
+        pluginTitle: 'Plugin card',
+        pluginIcon: '🧩',
+      },
     },
   };
   const base = defaults[type];
@@ -159,6 +173,7 @@ const KNOWN_OBJECT_TYPES = new Set<ObjectType>([
   'image',
   'container',
   'drawing',
+  'plugin',
 ]);
 
 /**
@@ -290,6 +305,10 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
           delete properties.animation;
           warnings.push(`Object “${id}” on “${pageName}” had an invalid animation; removed it.`);
         }
+      }
+      if (o.type === 'plugin') {
+        // Identity only; a missing/disabled plugin never drops the card.
+        normalizePluginObjectProps(properties, warnings, `plugin object “${id}”`);
       }
       // Code is data: normalize shape/length only. It is never executed by
       // the host — only inside the sandboxed Code Studio iframe on demand.

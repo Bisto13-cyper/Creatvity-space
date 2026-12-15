@@ -9,7 +9,7 @@
 export const PROJECT_FORMAT = 'visual-explanation-studio';
 export const PROJECT_FORMAT_VERSION = 1;
 
-export type ObjectType = 'text' | 'shape' | 'note' | 'image' | 'container' | 'drawing';
+export type ObjectType = 'text' | 'shape' | 'note' | 'image' | 'container' | 'drawing' | 'plugin';
 export type ShapeKind = 'rect' | 'circle';
 
 /** Entrance/ambient animation presets (Phase 5). See core/animation.ts. */
@@ -111,6 +111,17 @@ export interface ObjectProperties {
    * See core/pages.ts.
    */
   linkedPageId?: string;
+  /**
+   * For type === 'plugin' (Phase 7): identity of the plugin object type
+   * this card came from. The host renders the card from data (icon/title/
+   * text/colors) — plugins never supply DOM/HTML. If the plugin is
+   * disabled or uninstalled the card remains readable, labeled with
+   * pluginId. See core/plugins.ts.
+   */
+  pluginId?: string;
+  pluginType?: string;
+  pluginTitle?: string;
+  pluginIcon?: string;
   [key: string]: unknown;
 }
 

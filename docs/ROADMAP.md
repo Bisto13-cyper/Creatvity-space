@@ -463,6 +463,17 @@ Tasks:
 
 **Deliverable:** An initial plugin system that developers can extend safely.
 
+**Status:** Implemented (plugin API v1). Single-file `.vesplugin.json`
+manifests with strict validation and explicit install approval; stateless
+sandboxed execution (fresh opaque-origin iframe per registration/tool run,
+no persistent frames); per-method permission gating over the Code Studio
+`studio` API plus host-held `plugin.storage`; custom tools and host-rendered
+custom object types (`type: 'plugin'`, graceful labeled cards when the
+plugin is absent); enable/disable/uninstall; three built-in examples.
+Deliberately not yet: custom plugin interfaces beyond host-rendered cards,
+backend/marketplace plugin storage (plugins are per-browser localStorage),
+signing. See README “Plugins” and `AGENT.md`.
+
 ## Phase 8 — Agent Integration
 
 **Goal:** Make projects understandable and manageable through compatible AI Agents.

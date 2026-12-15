@@ -59,7 +59,7 @@ export const CODE_TRIGGERS: Array<{ value: CodeTrigger; label: string }> = [
 ];
 
 const TRIGGER_SET = new Set<string>(CODE_TRIGGERS.map((t) => t.value));
-const OBJECT_TYPES = new Set<string>(['text', 'shape', 'note', 'image', 'container', 'drawing']);
+const OBJECT_TYPES = new Set<string>(['text', 'shape', 'note', 'image', 'container', 'drawing', 'plugin']);
 const ANIMATION_PRESET_SET = new Set<string>([
   'fade-in',
   'slide-in',
@@ -129,6 +129,9 @@ export interface ObjectSnapshot {
   codeTrigger: CodeTrigger;
   /** Portal target page id (containers only), when linked. */
   linkedPageId?: string;
+  /** Plugin identity (type 'plugin' only). */
+  pluginId?: string;
+  pluginType?: string;
   animation?: ObjectAnimation;
 }
 
@@ -166,6 +169,8 @@ export function snapshotObject(object: StudioObject, pageId: string): ObjectSnap
     hasCode: typeof p.code === 'string' && p.code.trim().length > 0,
     codeTrigger: p.codeTrigger ?? 'manual',
     ...(typeof p.linkedPageId === 'string' ? { linkedPageId: p.linkedPageId } : {}),
+    ...(typeof p.pluginId === 'string' ? { pluginId: p.pluginId } : {}),
+    ...(typeof p.pluginType === 'string' ? { pluginType: p.pluginType } : {}),
     ...(p.animation ? { animation: { ...p.animation } } : {}),
   };
 }
@@ -242,6 +247,20 @@ export interface MutationContext {
   currentPageId: string;
   /** Host id generator (kept injectable for tests). */
   makeId: (prefix: string) => string;
+  /**
+   * Set only for plugin invocations: allows creating type 'plugin' objects
+   * and stamps this plugin id on them (a plugin cannot spoof another
+   * plugin's identity — any pluginId in the spec is ignored). Code Studio
+   * scripts leave this unset and cannot create plugin objects.
+   */
+  pluginId?: string;
+  /** Registered object types of the invoking plugin, for defaults/title. */
+  pluginObjectTypes?: Array<{
+    id: string;
+    title: string;
+    icon: string;
+    defaults: { text: string; fill: string; color: string; fontSize: number; width: number; height: number };
+  }>;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -409,6 +428,7 @@ const CREATE_DEFAULTS: Record<ObjectType, { size: { width: number; height: numbe
   image: { size: { width: 300, height: 200 }, properties: { src: '', text: '' } },
   container: { size: { width: 420, height: 300 }, properties: { text: 'Container', fill: 'rgba(124, 92, 255, 0.08)', color: '#c9bcff', fontSize: 16 } },
   drawing: { size: { width: 200, height: 120 }, properties: { points: [], stroke: '#ffb020', strokeWidth: 3 } },
+  plugin: { size: { width: 220, height: 150 }, properties: { text: 'Plugin card', fill: '#2a2e45', color: '#f4f4f8', fontSize: 16 } },
 };
 
 function mapPage(project: Project, pageId: string, fn: (page: Page) => Page): Project {
@@ -500,10 +520,24 @@ export function applyCodeMutation(
     case 'objects.create': {
       const spec = Array.isArray(request.args) ? request.args[0] : request.args;
       if (!isRecord(spec)) throw new CodeApiError('objects.create expects a spec object.');
-      const { type, pageId: rawPageId, ...rest } = spec;
+      const { type, pageId: rawPageId, pluginType: rawPluginType, pluginId: _spoofed, ...rest } = spec;
       if (typeof type !== 'string' || !OBJECT_TYPES.has(type)) {
         throw new CodeApiError(
           `"type" must be one of: ${[...OBJECT_TYPES].join(', ')}.`,
+        );
+      }
+      if (type === 'plugin' && !ctx.pluginId) {
+        throw new CodeApiError(
+          'Only plugins can create plugin objects (type "plugin"); Code Studio scripts cannot.',
+        );
+      }
+      const pluginTypeDef =
+        type === 'plugin'
+          ? ctx.pluginObjectTypes?.find((t) => t.id === rawPluginType)
+          : undefined;
+      if (type === 'plugin' && !pluginTypeDef) {
+        throw new CodeApiError(
+          `"pluginType" must be one of this plugin's registered object types (${(ctx.pluginObjectTypes ?? []).map((t) => t.id).join(', ') || 'none registered'}).`,
         );
       }
       const pageId = rawPageId === undefined ? ctx.currentPageId : rawPageId;
@@ -513,6 +547,17 @@ export function applyCodeMutation(
       const objectType = type as ObjectType;
       const defaults = CREATE_DEFAULTS[objectType];
       const patch = validateObjectPatch(rest);
+      if (pluginTypeDef) {
+        // Registered defaults fill anything the create spec left unset.
+        patch.text ??= pluginTypeDef.defaults.text;
+        patch.fill ??= pluginTypeDef.defaults.fill;
+        patch.color ??= pluginTypeDef.defaults.color;
+        patch.fontSize ??= pluginTypeDef.defaults.fontSize;
+        patch.size ??= {
+          width: pluginTypeDef.defaults.width,
+          height: pluginTypeDef.defaults.height,
+        };
+      }
       const base: StudioObject = {
         id: ctx.makeId(objectType),
         type: objectType,
@@ -526,6 +571,15 @@ export function applyCodeMutation(
         locked: false,
       };
       const object = applyPatch(base, patch);
+      if (pluginTypeDef && ctx.pluginId) {
+        object.properties = {
+          ...object.properties,
+          pluginId: ctx.pluginId,
+          pluginType: pluginTypeDef.id,
+          pluginTitle: pluginTypeDef.title,
+          pluginIcon: pluginTypeDef.icon,
+        };
+      }
       const op: CodeMutationOp = { kind: 'create', pageId, object };
       const applied = applyCodeMutationOp(project, op);
       if (!applied.applied) throw new CodeApiError(applied.reason ?? 'Create failed.');

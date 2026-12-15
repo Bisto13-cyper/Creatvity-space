@@ -24,10 +24,15 @@ const TYPE_ICON: Record<StudioObject['type'], string> = {
   image: '🖼',
   container: '▦',
   drawing: '✏️',
+  plugin: '🧩',
 };
 
 export function objectLabel(o: StudioObject): string {
   if (o.type === 'drawing') return 'Drawing';
+  if (o.type === 'plugin') {
+    const raw = (o.properties.text ?? '').split('\n')[0].trim().slice(0, 28);
+    return raw || o.properties.pluginTitle || 'Plugin card';
+  }
   const raw = o.properties.text ?? '';
   const text = o.type === 'note'
     ? markdownPreview(raw)
@@ -160,7 +165,7 @@ export function LayersPanel(p: Props) {
         }
         title={`${o.type} · ${o.id}${effLocked ? ' · locked' : ''}`}
       >
-        <span className="layer-icon">{TYPE_ICON[o.type]}</span>
+        <span className="layer-icon">{o.type === 'plugin' ? (o.properties.pluginIcon ?? TYPE_ICON.plugin) : TYPE_ICON[o.type]}</span>
         <span className="layer-name">{objectLabel(o)}</span>
         {nudge(o.id)}
         {eyeLock(

@@ -25,6 +25,9 @@ interface Props {
   highlighted?: boolean;
   /** Name of the nested page this container portals into, if linked. */
   portalLabel?: string;
+  /** For plugin cards: whether its plugin is installed+enabled right now.
+   *  Inactive cards stay readable, labeled as such. Default true. */
+  pluginActive?: boolean;
   /** Extra click handler (presentation code-trigger objects). */
   onClick?: (e: MouseEvent, object: StudioObject) => void;
 }
@@ -33,7 +36,7 @@ interface Props {
  * DOM renderer for one object. Rendering is isolated behind this component so
  * a Konva/canvas renderer can replace it later without touching the model.
  */
-export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, portalLabel }: Props) {
+export function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, portalLabel, pluginActive }: Props) {
   const p = object.properties;
   const style: React.CSSProperties = {
     left: object.position.x,
@@ -109,6 +112,24 @@ export function ObjectView({ object, selected, connectSource, showResize, locked
             : {})}
         />
       </svg>
+    );
+  } else if (object.type === 'plugin') {
+    // Host-rendered card from data only — plugins never supply DOM/HTML.
+    body = (
+      <div
+        className={`obj-plugin ${pluginActive === false ? 'is-inactive' : ''}`}
+        style={{ background: p.fill ?? '#2a2e45' }}
+      >
+        <div className="obj-plugin-head">
+          <span className="obj-plugin-icon">{p.pluginIcon ?? '🧩'}</span>
+          <span className="obj-plugin-title">{p.pluginTitle ?? p.pluginType ?? 'Plugin card'}</span>
+        </div>
+        <div className="obj-plugin-text">{p.text}</div>
+        <div className="obj-plugin-foot">
+          🧩 {p.pluginId ?? 'unknown'}
+          {pluginActive === false ? ' · plugin not enabled' : ''}
+        </div>
+      </div>
     );
   } else if (object.type === 'container') {
     body = (

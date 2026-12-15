@@ -56,10 +56,15 @@ const TYPE_ICON: Record<StudioObject['type'], string> = {
   image: '🖼',
   container: '▦',
   drawing: '✏️',
+  plugin: '🧩',
 };
 
 export function objectSearchTitle(o: StudioObject): string {
   if (o.type === 'drawing') return 'Drawing';
+  if (o.type === 'plugin') {
+    const raw = (o.properties.text ?? '').split('\n')[0].trim().slice(0, 80);
+    return raw || o.properties.pluginTitle || 'Plugin card';
+  }
   const raw = o.properties.text ?? '';
   const text = o.type === 'note' ? markdownPreview(raw) : raw.split('\n')[0].trim().slice(0, 80);
   return text || o.type;
@@ -69,6 +74,9 @@ function objectBody(o: StudioObject): string {
   const parts = [o.properties.text ?? '', o.type];
   if (o.type === 'shape' && o.properties.shape) parts.push(o.properties.shape);
   if (o.type === 'image' && o.properties.src) parts.push(o.properties.src);
+  if (o.type === 'plugin') {
+    parts.push(o.properties.pluginTitle ?? '', o.properties.pluginId ?? '', o.properties.pluginType ?? '');
+  }
   return parts.join('\n');
 }
 
@@ -104,7 +112,7 @@ export function buildSearchIndex(project: Project): SearchEntry[] {
         groupId: o.groupId ?? undefined,
         title: objectSearchTitle(o),
         body: o.properties.linkedPageId ? `${objectBody(o)}\nportal ⤵ ${path}` : objectBody(o),
-        icon: TYPE_ICON[o.type],
+        icon: o.type === 'plugin' ? (o.properties.pluginIcon ?? TYPE_ICON.plugin) : TYPE_ICON[o.type],
         hidden: o.visible === false || group?.visible === false,
         locked: o.locked === true || group?.locked === true,
       });

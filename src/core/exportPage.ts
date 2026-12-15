@@ -159,6 +159,16 @@ function objectSvg(obj: StudioObject, pageNameById?: Map<string, string>): strin
       const d = strokePath(points);
       return `<g transform="translate(${num(x)} ${num(y)})"><path d="${escapeXml(d)}" fill="none" stroke="${escapeXml(String(p.stroke ?? '#ffb020'))}" stroke-width="${num(typeof p.strokeWidth === 'number' ? p.strokeWidth : 3)}" stroke-linecap="round" stroke-linejoin="round"/></g>`;
     }
+    case 'plugin': {
+      const title = `${typeof p.pluginIcon === 'string' ? p.pluginIcon : '🧩'} ${typeof p.pluginTitle === 'string' ? p.pluginTitle : 'Plugin card'}`;
+      const footer = `🧩 ${typeof p.pluginId === 'string' ? p.pluginId : 'unknown'}`;
+      return (
+        `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="14" fill="${escapeXml(String(p.fill ?? '#2a2e45'))}" stroke="#7c5cff"/>` +
+        textBlock(title, x, y, w, Math.min(h, fontSize * 2.2), Math.max(12, fontSize - 2), color, { bold: true }) +
+        textBlock(text, x, y + fontSize * 1.9, w, Math.max(20, h - fontSize * 3.4), fontSize, color) +
+        textBlock(footer, x, y + h - 30, w, 30, 11, '#9aa0b8')
+      );
+    }
     case 'text':
     default:
       return textBlock(text, x, y, w, h, fontSize, color, { bold: true, pad: 4 });

@@ -30,6 +30,8 @@ interface Props {
   codeAnimateSignal?: CodeAnimateSignal | null;
   /** Short script log/error message to show over the stage. */
   codeToast?: { text: string; level: 'log' | 'warn' | 'error' } | null;
+  /** Installed+enabled plugin ids, for labeling inactive plugin cards. */
+  enabledPluginIds?: ReadonlySet<string>;
 }
 
 const CAMERA_MS = 750;
@@ -48,6 +50,7 @@ export function Presentation({
   onStepRevealed,
   codeAnimateSignal,
   codeToast,
+  enabledPluginIds,
 }: Props) {
   const frames = useMemo(() => buildPresentation(project), [project]);
   const startIndex = Math.max(
@@ -301,6 +304,10 @@ export function Presentation({
                   onPointerDown={noop}
                   onResizePointerDown={noop}
                   portalLabel={portalTarget?.name}
+                  pluginActive={
+                    obj.type !== 'plugin' ||
+                    (enabledPluginIds?.has(obj.properties.pluginId ?? '') ?? false)
+                  }
                   onClick={
                     clickCode
                       ? (e) => {

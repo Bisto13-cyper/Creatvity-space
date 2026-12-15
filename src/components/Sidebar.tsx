@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ObjectType, Project } from '../core/types';
 import { buildPageTree, MAX_PAGE_DEPTH, type PageNode } from '../core/pages';
+import type { PluginObjectTypeRegistration, PluginToolRegistration } from '../core/plugins';
 
 interface Props {
   project: Project;
@@ -16,6 +17,13 @@ interface Props {
   onRenamePage: (pageId: string, name: string) => void;
   onDeletePage: (pageId: string) => void;
   onAddObject: (type: ObjectType, shape?: 'rect' | 'circle') => void;
+  /** Enabled plugins' tools + custom object types (Phase 7). */
+  pluginTools: PluginToolRegistration[];
+  pluginObjectTypes: PluginObjectTypeRegistration[];
+  pluginNames: Record<string, string>;
+  onPluginTool: (tool: PluginToolRegistration) => void;
+  onAddPluginObject: (type: PluginObjectTypeRegistration) => void;
+  onOpenPlugins: () => void;
 }
 
 const PALETTE: Array<{ label: string; icon: string; type: ObjectType; shape?: 'rect' | 'circle' }> = [
@@ -173,6 +181,39 @@ export function Sidebar(p: Props) {
           </button>
         ))}
       </div>
+
+      {(p.pluginTools.length > 0 || p.pluginObjectTypes.length > 0) && (
+        <>
+          <div className="section-head">
+            <span>🧩 Plugin tools</span>
+            <button className="icon-btn" title="Manage plugins" onClick={p.onOpenPlugins}>⚙</button>
+          </div>
+          <div className="palette">
+            {p.pluginTools.map((tool) => (
+              <button
+                key={`${tool.pluginId}:${tool.id}`}
+                className="palette-btn plugin-tool-btn"
+                title={`${tool.title} — from ${p.pluginNames[tool.pluginId] ?? tool.pluginId}`}
+                onClick={() => p.onPluginTool(tool)}
+              >
+                <span className="palette-icon">{tool.icon}</span>
+                {tool.title}
+              </button>
+            ))}
+            {p.pluginObjectTypes.map((type) => (
+              <button
+                key={`${type.pluginId}:${type.id}`}
+                className="palette-btn plugin-type-btn"
+                title={`Add ${type.title} — from ${p.pluginNames[type.pluginId] ?? type.pluginId}`}
+                onClick={() => p.onAddPluginObject(type)}
+              >
+                <span className="palette-icon">{type.icon}</span>
+                {type.title}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
 
       <div className="sidebar-foot">
         Everything is an object.

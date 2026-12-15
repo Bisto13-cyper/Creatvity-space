@@ -11,7 +11,7 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md).
 
-## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots)
+## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots)
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
@@ -307,6 +307,104 @@ which browsers isolate well but which is ultimately the browser's sandbox
 doing the work. The editor is a dependency-free textarea for now, isolated
 in `CodeStudio.tsx` so CodeMirror 6 can slot in later.
 
+### Plugins — sandboxed extensions (Phase 7)
+
+**🧩 Plugins** (toolbar) opens the plugin manager: installed plugins with
+permission badges, enable/disable, uninstall, one-click examples, install
+from a `.vesplugin.json` file or pasted JSON, and a plugin console.
+Installing is two-step: the manifest is validated and shown with its
+requested permissions, and nothing runs until you click **Install &
+enable**. Enabled plugins add their tools and custom object types to the
+sidebar palette (labeled by plugin; disabled plugins' tools/types vanish).
+
+**Execution model — stateless re-runs.** A plugin never gets a persistent
+frame. Enabling/installing runs its entry once in a fresh sandbox to
+collect tool/object-type registrations; clicking a tool creates another
+fresh sandbox, re-runs the entry so handlers register, then invokes the
+handler with `{toolId, selection, pageId}`. Tradeoff: top-level code
+re-runs per click and in-memory state does not survive between clicks (use
+`plugin.storage`), in exchange for no idle frames, no accumulated state,
+and crash isolation — every run is time-capped (2s registration, 5s tool)
+and the frame is destroyed afterwards. Registration is declaration-only:
+data APIs are refused at top level; do work inside tool handlers.
+
+**Security model.** Plugins are untrusted code and reuse the Code Studio
+isolation exactly: hidden iframe, `sandbox="allow-scripts"` with **no**
+`allow-same-origin` (opaque origin), CSP-locked `srcdoc`
+(`default-src 'none'`, `connect-src 'none'`, …), postMessage only, host
+checks `event.source` and validates every message's nonce/run id/method
+against an allowlist. On top of that, every API call is **permission-gated
+against the manifest** — a denied call returns an error to the plugin and
+a warning in the plugin console. Mutations go through the same validation
+and caps as Code Studio (100 mutations, 500 API calls, 100 log lines per
+run; locked objects refused) and commit as **one undo step only on
+success**. Plugins never receive DOM, network, or browser-storage access,
+and custom object types are rendered by the **host** as a styled card from
+data (icon + title + text) — a plugin can never supply DOM or HTML.
+Plugin identity is host-stamped: a plugin can only create its own
+registered types, and identity fields cannot be patched afterwards.
+
+**Plugin format** — one JSON file, `.vesplugin.json`:
+
+```json
+{
+  "kind": "ves-plugin",
+  "manifestVersion": 1,
+  "id": "my-plugin",
+  "name": "My Plugin",
+  "version": "1.0.0",
+  "author": "Ada",
+  "description": "What it does, in one line.",
+  "permissions": ["objects:read", "objects:write", "log"],
+  "entry": "<JavaScript source string, max 100k chars>"
+}
+```
+
+Manifest validation is strict (kebab-case id, semver-ish version, known
+permissions only, entry cap); invalid files install nothing and list every
+problem. Permissions: `objects:read` (list/get/selection), `objects:write`
+(create/update/remove), `pages:read` (current/list), `pages:write`
+(rename), `animate`, `storage` (host-held key-value, JSON only, ~64KB /
+100 keys per plugin), `log` (always allowed; declared for transparency).
+
+**Plugin API** (inside `entry`; top-level `await` works in handlers):
+
+```js
+plugin.id; plugin.version;                  // identity, API version
+plugin.log('hi'); plugin.warn('…');         // plugin console + toast
+plugin.registerTool({ id: 'go', title: 'Go', icon: '▶',
+  async run(ctx) { /* ctx: {toolId, selection, pageId} */ } });
+plugin.registerObjectType({ id: 'card', title: 'Card', icon: '🃏',
+  defaults: { text: '…', fill: '#2a2e45', color: '#f4f4f8',
+              width: 220, height: 150, fontSize: 16 } });
+plugin.onTool(async (ctx) => { /* fallback handler */ });
+await plugin.storage.get('key');            // needs 'storage'
+await plugin.storage.set('key', { any: 'JSON' });
+await plugin.storage.remove('key');
+// plus the Code Studio `studio` API, permission-gated per method:
+const objs = await studio.objects.list({ all: true });
+await studio.objects.create({ type: 'plugin', pluginType: 'card', x: 120, y: 200 });
+await studio.animate(id, 'pop');
+```
+
+Created custom objects are `type: 'plugin'` with `pluginId` /
+`pluginType` / `pluginTitle` / `pluginIcon` properties (format v1,
+additive). **Installed plugins live in this browser's localStorage, not in
+the project file** (backend plugin storage is future work) — so a project
+opened without its plugin keeps those objects as readable, movable,
+deletable, exportable cards labeled with the plugin id and “plugin not
+enabled”, in the editor, presentation, search, layers, and SVG/PNG export.
+
+Built-in examples (install from the manager, source visible):
+**🔺 Pyramid Builder** (tool), **🟨 Sticky Note Pro** (custom object type +
+add tool), **📊 Project Stats** (read/write/pages/storage). Plugin logs and
+errors land in the manager's plugin console, with a toast in the editor.
+
+Limitations: no persistent/background plugin state, no custom plugin UI
+beyond host-rendered cards and palette buttons, no network access by
+design, plugins are per-browser, and there is no marketplace/signing yet —
+only install plugins whose permissions you accept.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -344,6 +442,8 @@ src/
     exportPage.ts Page → standalone SVG (PNG renders from the SVG)
     code.ts      Code Studio: protocol, mutation validation, sandbox srcdoc, examples
     useCodeRunner.ts Sandboxed-iframe runner (timeout, caps, transactional commit)
+    plugins.ts   Plugin manifest/permissions/registrations/storage, sandbox srcdoc, examples
+    usePlugins.ts Plugin host: registry, registration/invocation runs, gated API
     useSnapshots.ts Rotating local snapshots in localStorage
     useBackendSync.ts Local-first autosync, conflict state, library ops
   components/
@@ -353,6 +453,7 @@ src/
     StepsPanel.tsx  Story steps: add/rename/note/reorder/preview
     Presentation.tsx Read-only story mode: reveal, camera tween, controls, code triggers
     CodeStudio.tsx  Code drawer: editor (textarea; CM6 later), examples, console
+    PluginsModal.tsx Plugin manager: install review, enable/disable, console
     LibraryModal.tsx Library: open/delete/save-copy/new, backup/restore, snapshots
     ImportModal.tsx Import validation report / restore summary
     ObjectView.tsx DOM renderer for one object (isolated rendering layer)
@@ -437,7 +538,9 @@ easing, repeat, direction?}`), and code lives in `project.code` /
 All are additive/optional; code is inert data until run in the sandbox.
 
 Object types: `text`, `shape` (`rect`/`circle`), `note` (Markdown source in
-`properties.text`), `image`, `container`, `drawing` (`properties.points`
+`properties.text`), `image`, `container`, `plugin` (host-rendered card;
+`properties.pluginId`/`pluginType`/`pluginTitle`/`pluginIcon`), `drawing`
+(`properties.points`
 relative to the bounding box, plus `stroke`/`strokeWidth`). Objects may also carry `groupId` (grouping), `visible`, and
 `locked`; pages carry a `groups` array. All are additive and optional, so
 older v1 files remain valid. The model already carries `children` (nesting)

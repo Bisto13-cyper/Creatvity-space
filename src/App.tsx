@@ -9,6 +9,9 @@ import { useCodeRunner, type CodeRunRequest } from './core/useCodeRunner';
 import { LibraryModal } from './components/LibraryModal';
 import { ImportModal, type ImportReport } from './components/ImportModal';
 import { SearchOverlay } from './components/SearchOverlay';
+import { PluginsModal } from './components/PluginsModal';
+import { usePlugins } from './core/usePlugins';
+import type { PluginObjectTypeRegistration, PluginToolRegistration } from './core/plugins';
 import type { SearchResult } from './core/search';
 import type { LibrarySearchMatch } from './core/api';
 import { ObjectView } from './components/ObjectView';
@@ -106,6 +109,7 @@ export default function App() {
   const [importReport, setImportReport] = useState<ImportReport | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [pluginsOpen, setPluginsOpen] = useState(false);
   const [highlightIds, setHighlightIds] = useState<string[]>([]);
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const highlightTimer = useRef<number | null>(null);
@@ -594,10 +598,8 @@ export default function App() {
     codeToastTimer.current = window.setTimeout(() => setCodeToast(null), 4200);
   }, []);
 
-  const codeRunner = useCodeRunner({
-    getProject: () => project,
-    commit: (next) => store.commit(next),
-    onAnimate: (id, _pageId, animation) => {
+  const handleScriptAnimate = useCallback(
+    (id: string, _pageId: string, animation: ObjectAnimation) => {
       if (presentingRef.current) {
         setCodeAnimateSignal({ id, animation, nonce: Date.now() + Math.random() });
       } else {
@@ -610,10 +612,68 @@ export default function App() {
         }));
       }
     },
+    [],
+  );
+
+  const codeRunner = useCodeRunner({
+    getProject: () => project,
+    commit: (next) => store.commit(next),
+    onAnimate: handleScriptAnimate,
     onToast: (text, level) => {
       if (presentingRef.current) showCodeToast(text, level);
     },
   });
+
+  /* ---------- Plugins (Phase 7) ---------- */
+  const plugins = usePlugins({
+    getProject: () => project,
+    commit: (next) => store.commit(next),
+    onAnimate: handleScriptAnimate,
+    onToast: (text, level) => showCodeToast(text, level),
+  });
+  const pluginNames = useMemo(
+    () =>
+      Object.fromEntries(plugins.installed.map((pl) => [pl.manifest.id, pl.manifest.name])),
+    [plugins.installed],
+  );
+
+  const addPluginObject = useCallback(
+    (type: PluginObjectTypeRegistration) => {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      const cx = rect ? (rect.width / 2 - view.x) / view.scale : 200;
+      const cy = rect ? (rect.height / 2 - view.y) / view.scale : 200;
+      const obj = createObject(
+        'plugin',
+        { x: cx - type.defaults.width / 2, y: cy - type.defaults.height / 2 },
+        {
+          size: { width: type.defaults.width, height: type.defaults.height },
+          properties: {
+            text: type.defaults.text,
+            fill: type.defaults.fill,
+            color: type.defaults.color,
+            fontSize: type.defaults.fontSize,
+            pluginId: type.pluginId,
+            pluginType: type.id,
+            pluginTitle: type.title,
+            pluginIcon: type.icon,
+          },
+        },
+      );
+      updatePage({ ...page, objects: [...page.objects, obj] });
+      setSelectedIds([obj.id]);
+      setEnteredGroupId(null);
+      setDrawMode(false);
+    },
+    [page, updatePage, view],
+  );
+
+  const runPluginTool = useCallback(
+    (tool: PluginToolRegistration) => {
+      void plugins.invokeTool(tool, { pageId: page.id, selectionIds: selectedIds });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [plugins.invokeTool, page.id, selectedIds],
+  );
 
   const objectLabel = (obj: StudioObject) =>
     (obj.properties.text ?? '').split('\n')[0].slice(0, 32) || obj.type;
@@ -1725,6 +1785,7 @@ export default function App() {
         onStepRevealed={handleStepRevealed}
         codeAnimateSignal={codeAnimateSignal}
         codeToast={codeToast}
+        enabledPluginIds={plugins.enabledIds}
       />
     );
   }
@@ -1838,6 +1899,12 @@ export default function App() {
           clearSelection();
         }}
         onAddObject={addObject}
+        pluginTools={plugins.tools}
+        pluginObjectTypes={plugins.objectTypes}
+        pluginNames={pluginNames}
+        onPluginTool={runPluginTool}
+        onAddPluginObject={addPluginObject}
+        onOpenPlugins={() => setPluginsOpen(true)}
       />
 
       <main className="workspace-wrap">
@@ -1902,6 +1969,13 @@ export default function App() {
               title="Code Studio — write sandboxed JavaScript that builds and animates this explanation"
             >
               {'</>'} Code
+            </button>
+            <button
+              className={`btn ${pluginsOpen ? 'is-active' : ''}`}
+              onClick={() => setPluginsOpen(true)}
+              title="Plugins — sandboxed extensions with permission-gated access"
+            >
+              🧩 Plugins{plugins.tools.length > 0 ? ` (${plugins.tools.length})` : ''}
             </button>
             <button
               className="btn present-btn"
@@ -2154,6 +2228,10 @@ export default function App() {
                       ? project.pages.find((pg) => pg.id === obj.properties.linkedPageId)?.name
                       : undefined
                   }
+                  pluginActive={
+                    obj.type !== 'plugin' ||
+                    plugins.enabledIds.has(obj.properties.pluginId ?? '')
+                  }
                 />
               );
             })}
@@ -2189,7 +2267,7 @@ export default function App() {
           <span>{page.connections.length} connections</span>
           <span>{selectedIds.length} selected</span>
           <span className="muted">
-            Ctrl+K search · P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group/note/portal · Alt+← back · {'</>'} Code scripts it · ▶ Present tells the story
+            Ctrl+K search · P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · double-click group/note/portal · Alt+← back · {'</>'} Code scripts it · 🧩 Plugins extend it · ▶ Present tells the story
           </span>
           <span className="muted">{sync.statusLabel} · format v{project.version}</span>
         </footer>
@@ -2350,6 +2428,20 @@ export default function App() {
           snapshots={snapshots.snapshots}
           onRestoreSnapshot={restoreSnapshot}
           onDeleteSnapshot={snapshots.deleteSnapshot}
+        />
+      )}
+
+      {pluginsOpen && (
+        <PluginsModal
+          installed={plugins.installed}
+          runtime={plugins.runtime}
+          logs={plugins.logs}
+          runningLabel={plugins.runningLabel}
+          onClose={() => setPluginsOpen(false)}
+          onInstall={plugins.installPlugin}
+          onSetEnabled={plugins.setPluginEnabled}
+          onUninstall={plugins.uninstallPlugin}
+          onClearLogs={plugins.clearLogs}
         />
       )}
 
