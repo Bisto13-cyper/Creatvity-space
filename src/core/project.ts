@@ -11,6 +11,7 @@ import {
   type Vec2,
 } from './types';
 import { normalizeAnimation, normalizeKeyframes, normalizeSteps } from './animation';
+import { normalizeTriggers } from './triggers';
 import { normalizePageHierarchy } from './pages';
 import { normalizePluginObjectProps } from './plugins';
 import {
@@ -376,6 +377,21 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
       }
     }
 
+    // Event triggers: validated once every object id on the page is known,
+    // so dangling same-page targets are pruned like connections.
+    for (const o of objects) {
+      if (o.properties.triggers !== undefined) {
+        const triggers = normalizeTriggers(o.properties.triggers, {
+          validTargetIds: ids,
+          selfId: o.id,
+          warnings,
+          label: `triggers on object “${o.id}”`,
+        });
+        if (triggers) o.properties.triggers = triggers;
+        else delete o.properties.triggers;
+      }
+    }
+
     const rawGroups = Array.isArray(page.groups) ? page.groups : [];
     const groups: Group[] = [];
     const groupIds = new Set<string>();
@@ -625,6 +641,22 @@ export function sampleProject(): Project {
       fontSize: 15,
     },
   });
+  // Event-trigger showcase (presentation only): hover the browser to pulse
+  // it; once DNS is revealed, click the browser to pop DNS instead of
+  // advancing. Packets keeps its click script and the portal its dive —
+  // precedence is code > portal > animation trigger > advance.
+  browser.properties.triggers = [
+    {
+      id: 'sample-hover-browser',
+      event: 'hover',
+      action: { type: 'animate', preset: 'pulse' },
+    },
+    {
+      id: 'sample-click-browser-dns',
+      event: 'click',
+      action: { type: 'animate', targetId: dns.id, preset: 'pop' },
+    },
+  ];
   page1.objects = [title, swoosh, browser, dns, dnsPortal, server, packets, note];
   const link = (from: StudioObject, to: StudioObject, label: string): Connection => ({
     id: uid('conn'),
@@ -645,13 +677,13 @@ export function sampleProject(): Project {
       id: uid('step'),
       title: 'A click begins',
       objectIds: [title.id, swoosh.id, browser.id],
-      note: 'You type an address and hit Enter. Your browser has to find the computer that hosts the page.',
+      note: 'You type an address and hit Enter. Your browser has to find the computer that hosts the page. (Hover 🧭 Your Browser — it pulses.)',
     },
     {
       id: uid('step'),
       title: 'Ask DNS, the phone book',
       objectIds: [dns.id, dnsPortal.id],
-      note: 'DNS translates the human name (example.com) into an IP address machines can route to.',
+      note: 'DNS translates the human name (example.com) into an IP address machines can route to. (Click 🧭 Your Browser to pop DNS; click ⤵ Dive inside DNS to enter the nested page.)',
     },
     {
       id: uid('step'),

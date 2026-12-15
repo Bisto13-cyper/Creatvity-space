@@ -144,7 +144,26 @@ Page 1 also has animations and a 4-step story — hit **▶ Present**.
   draw-on into editable keyframes. The sample 📦 Packets hops on a
   keyframed loop — select it and scrub. Caps: 64 keyframes/track, 160
   total; import/script/agent writes are validated and clamped.
-- Undo/redo covers animation/keyframe edits and step add/delete/reorder/rename/note.
+- **Event-triggered animations:** inspector **⚡ Triggers** section — add up
+  to 8 triggers per object: an **event** (`click`, `hover`, `step-enter`,
+  `after-delay`), an optional delay, a **target** (itself or another object
+  on the same page), and a **motion** (a preset, custom keyframes set via
+  code/agents, or "use target's keyframes" to replay the target's own
+  motion). Objects with triggers wear a **⚡ count** badge in the editor,
+  and each trigger has a **▶ Test** button. Model:
+  `properties.triggers = [{id, event, delayMs?, action: {type: 'animate',
+  targetId?, preset?, keyframes?}}]` — additive v1; dangling targets are
+  pruned on import/delete, duplicates remap targets inside the copied set.
+  Triggers fire in **presentation mode** (hover never fires while editing):
+  click/hover replay on every click/re-enter, `step-enter` fires on reveal,
+  `after-delay` fires `delayMs` after reveal (a step change cancels a
+  pending one). Triggered playback temporarily overrides the target's
+  resting/ambient motion, then releases (ambient repeats are capped).
+  **Click precedence: code script > portal > ⚡ animation trigger >
+  advance** — an unplayable trigger (missing target / no motion to replay)
+  falls through so the story never feels stuck. Sample: hover 🧭 Your
+  Browser to pulse it; once DNS is revealed, click the browser to pop DNS.
+- Undo/redo covers animation/keyframe/trigger edits and step add/delete/reorder/rename/note.
 
 ### Backend sync & project library (local-first)
 
@@ -625,6 +644,7 @@ src/
     project.ts   Create, sample, serialize, detailed validation, import/export
     drawing.ts   Stroke thinning / length / smooth SVG path
     animation.ts Easing, animation sampling, story reveal, camera fit/tween
+    triggers.ts  Event-triggered animations: validation, resolution, precedence
     markdown.ts  Safe Markdown renderer for notes (escape-first)
     store.ts     State + undo/redo history + localStorage autosave
     api.ts       Typed backend client (offline vs HTTP errors, timeouts)
@@ -734,7 +754,8 @@ Projects are versioned JSON documents. Stable ids, no embedded binaries
 
 Pages may also carry `steps` (story beats: `{id, title, objectIds, camera?, note?}`),
 objects may carry `properties.animation` (`{preset, delayMs, durationMs,
-easing, repeat, direction?}`), and code lives in `project.code` /
+easing, repeat, direction?}`), `properties.keyframes`, and
+`properties.triggers` (event-triggered animations), and code lives in `project.code` /
 `properties.code` (+ `properties.codeTrigger`: `manual`|`click`|`present-step`).
 All are additive/optional; code is inert data until run in the sandbox.
 
@@ -756,9 +777,9 @@ per-page cameras/back history are session-only, and portals cannot link to
 the container's own page or an ancestor page (by design, to prevent loops), layer drag-reorder uses HTML5
 drag events (↑/↓ buttons are the precise alternative), drawing is one stroke
 per object (no eraser/multi-stroke objects yet), and Markdown is a safe
-subset (no raw HTML, images, tables, or nested lists), animation is
-preset-based (no keyframe timeline editor or event triggers yet — Phase 5
-continuation), and presentation auto-frames revealed objects unless a step
+subset (no raw HTML, images, tables, or nested lists), triggered
+animations target same-page objects only and are not exported to SVG/PNG
+(resting pose is), and presentation auto-frames revealed objects unless a step
 stores an explicit camera.
 
 ## Roadmap summary
@@ -768,7 +789,7 @@ stores an explicit camera.
 2. Workspace engine — grouping ✓, layers panel ✓, multi-select ✓, nested pages/workspaces (page tree + portals) ✓; performance next.
 3. Basic objects & content — drawing ✓, markdown notes ✓, image upload & asset management ✓.
 4. Connections & advanced structures — flowcharts, composite structures, custom nodes.
-5. Animation & interactive explanation — presets + keyframe timeline editor + story/presentation mode ✓ (rAF runtime; GSAP not needed).
+5. Animation & interactive explanation — presets + keyframe timeline editor + event-triggered animations + story/presentation mode ✓ (rAF runtime; GSAP not needed).
 6. Code Studio — sandboxed JavaScript per object/project ✓ (studio API v1; CodeMirror 6 editor, lazy chunk).
 7. Plugin system — manifest, permissions, isolated runtime ✓.
 8. Agent integration — AGENT.md + OpenAPI + MCP server (stdio + streamable HTTP, token scopes, story/group tools, confirm-gated destructives) ✓.

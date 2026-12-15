@@ -797,3 +797,30 @@ label.btn { display: inline-flex; align-items: center; cursor: pointer; }
   .timeline { flex-basis: 340px; }
   .timeline-labels { flex-basis: 84px; }
 }
+
+/* Event-triggered animations (⚡ triggers) */
+.obj-trigger-badge {
+  position: absolute; right: 6px; top: 6px; z-index: 3;
+  font: 700 10px/1 ui-monospace, Menlo, Consolas, monospace;
+  color: #231600; background: rgba(255, 176, 32, .94);
+  border-radius: 6px; padding: 3px 5px; pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0,0,0,.35);
+}
+/* Badge is an editor affordance; presentation gets cursor + outline. */
+.presentation-world .obj-trigger-badge { display: none; }
+.presentation-world .obj.has-click-anim-trigger,
+.presentation-world .obj.has-hover-anim-trigger { pointer-events: auto; cursor: pointer; }
+.presentation-world .obj.has-click-anim-trigger:hover,
+.presentation-world .obj.has-hover-anim-trigger:hover {
+  outline: 2px dashed rgba(255, 176, 32, .85); outline-offset: 3px;
+}
+.trigger-row {
+  display: flex; flex-direction: column; gap: 5px;
+  background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 10px; padding: 9px; margin-bottom: 8px;
+}
+.trigger-row-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: 12px; font-weight: 650;
+}
+.trigger-row .grid-2 { align-items: end; }

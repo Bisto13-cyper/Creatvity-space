@@ -55,6 +55,10 @@ KEYFRAME_TRACK_RANGES = {
 MAX_KEYFRAMES_PER_TRACK = 64
 MAX_KEYFRAMES_TOTAL = 160
 CODE_TRIGGERS = ("manual", "click", "present-step")
+# Event-triggered animations (properties.triggers); mirror core/triggers.ts.
+TRIGGER_EVENTS = ("click", "hover", "step-enter", "after-delay")
+MAX_TRIGGERS_PER_OBJECT = 8
+MAX_TRIGGER_DELAY_MS = 60_000
 
 # Same defaults as the frontend (src/core/project.ts createObject).
 _TYPE_DEFAULTS: dict[str, dict[str, Any]] = {
@@ -108,7 +112,7 @@ _SPEC_ALIASES = {
 _SPEC_KEYS = {
     "text", "alt", "x", "y", "width", "height", "position", "size", "fill", "color",
     "fontSize", "shape", "src", "stroke", "strokeWidth", "points", "visible",
-    "locked", "animation", "keyframes", "rotation", "code", "codeTrigger",
+    "locked", "animation", "keyframes", "rotation", "triggers", "code", "codeTrigger",
     "linkedPageId",
 }
 
@@ -352,6 +356,118 @@ def _validate_keyframes(value: Any) -> dict[str, Any] | None:
     return keyframes
 
 
+def _validate_triggers(
+    value: Any,
+    *,
+    valid_target_ids: set[str] | None = None,
+    self_id: str | None = None,
+    temp_ids: dict[str, str] | None = None,
+) -> list[dict[str, Any]] | None:
+    """Event-triggered animations, or None to clear.
+
+    Mirrors normalizeTriggers in src/core/triggers.ts, strict like the
+    other agent validators: unknown events/presets, dangling targets, and
+    over-cap lists are errors with fix-it messages. Targets must be
+    objects on the same page (absent targetId = the object itself);
+    ``action.target_temp_id`` resolves through ``temp_ids`` in
+    create_diagram. Omitting preset+keyframes replays the target's own
+    motion. Click precedence in presentation: code > portal > trigger >
+    advance; hover fires in presentation only.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise ValidationError(
+            '"triggers" must be an array of {id?, event, delayMs?, action: '
+            '{type: "animate", targetId?, preset?, keyframes?}} '
+            f"(max {MAX_TRIGGERS_PER_OBJECT}), or null to clear."
+        )
+    if not value:
+        return None
+    if len(value) > MAX_TRIGGERS_PER_OBJECT:
+        raise ValidationError(
+            f'"triggers" has {len(value)} entries; max {MAX_TRIGGERS_PER_OBJECT} per object.'
+        )
+    triggers: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for i, entry in enumerate(value):
+        at = f"triggers[{i}]"
+        if not isinstance(entry, dict):
+            raise ValidationError(f'"{at}" must be an object {{event, action, ...}}.')
+        event = entry.get("event")
+        if event not in TRIGGER_EVENTS:
+            raise ValidationError(
+                f'"{at}.event" must be one of: {", ".join(TRIGGER_EVENTS)}.'
+            )
+        action_raw = entry.get("action")
+        if not isinstance(action_raw, dict) or action_raw.get("type") != "animate":
+            raise ValidationError(f'"{at}.action" must be {{type: "animate", ...}}.')
+        action: dict[str, Any] = {"type": "animate"}
+        target_id = action_raw.get("targetId", action_raw.get("target_id"))
+        target_temp = action_raw.get("target_temp_id", action_raw.get("targetTempId"))
+        if target_id is not None and target_temp is not None:
+            raise ValidationError(
+                f'"{at}.action": give only one of targetId / target_temp_id.'
+            )
+        if target_temp is not None:
+            if not temp_ids or target_temp not in temp_ids:
+                raise ValidationError(
+                    f'"{at}.action.target_temp_id" \"{target_temp}\" does not match '
+                    "any object's temp_id in this diagram."
+                )
+            target_id = temp_ids[target_temp]
+        if target_id is not None:
+            if not isinstance(target_id, str) or not target_id:
+                raise ValidationError(f'"{at}.action.targetId" must be an object id string.')
+            if self_id and target_id == self_id:
+                target_id = None  # canonical self
+            elif valid_target_ids is not None and target_id not in valid_target_ids:
+                raise ValidationError(
+                    f'"{at}.action.targetId" \"{target_id}\" is not an object on '
+                    "the same page. Omit targetId to animate the object itself; "
+                    "in create_diagram use target_temp_id for new objects."
+                )
+            if target_id:
+                action["targetId"] = target_id
+        preset = action_raw.get("preset")
+        keyframes_raw = action_raw.get("keyframes")
+        if preset is not None and keyframes_raw is not None:
+            raise ValidationError(
+                f'"{at}.action": give only one of preset / keyframes '
+                "(or neither, to replay the target's own motion)."
+            )
+        if preset is not None:
+            if preset not in ANIMATION_PRESETS:
+                raise ValidationError(
+                    f'Unknown animation preset "{preset}" in {at}.action. '
+                    f'Valid presets: {", ".join(ANIMATION_PRESETS)}.'
+                )
+            action["preset"] = preset
+        if keyframes_raw is not None:
+            keyframes = _validate_keyframes(keyframes_raw)
+            if keyframes is None:
+                raise ValidationError(f'"{at}.action.keyframes" must not be null.')
+            action["keyframes"] = keyframes
+        trigger: dict[str, Any] = {"event": event, "action": action}
+        if entry.get("delayMs") is not None:
+            delay = int(
+                _clamp(_finite(entry["delayMs"], f"{at}.delayMs"), 0, MAX_TRIGGER_DELAY_MS)
+            )
+            if delay > 0:
+                trigger["delayMs"] = delay
+        trigger_id = entry.get("id")
+        if trigger_id is not None and (not isinstance(trigger_id, str) or not trigger_id):
+            raise ValidationError(f'"{at}.id" must be a non-empty string.')
+        trigger_id = trigger_id or uid("trigger")
+        if trigger_id in seen_ids:
+            raise ValidationError(f'Duplicate trigger id "{trigger_id}" in triggers.')
+        seen_ids.add(trigger_id)
+        trigger = {"id": trigger_id, **trigger}
+        triggers.append(trigger)
+    return triggers
+
+
+
 def normalize_spec(raw: Any, *, context: str = "object") -> dict[str, Any]:
     """Validate spec keys and canonicalize aliases. Values checked later."""
     if not isinstance(raw, dict):
@@ -399,7 +515,12 @@ def _spec_position_size(
     return position, size
 
 
-def _spec_properties(spec: dict[str, Any]) -> dict[str, Any]:
+def _spec_properties(
+    spec: dict[str, Any],
+    *,
+    valid_target_ids: set[str] | None = None,
+    self_id: str | None = None,
+) -> dict[str, Any]:
     """Validated property patch from a normalized spec (may include clears)."""
     props: dict[str, Any] = {}
     if "text" in spec:
@@ -425,6 +546,10 @@ def _spec_properties(spec: dict[str, Any]) -> dict[str, Any]:
         props["animation"] = _validate_animation(spec["animation"])  # None = clear
     if "keyframes" in spec:
         props["keyframes"] = _validate_keyframes(spec["keyframes"])  # None = clear
+    if "triggers" in spec:
+        props["triggers"] = _validate_triggers(
+            spec["triggers"], valid_target_ids=valid_target_ids, self_id=self_id
+        )  # None = clear
     if "rotation" in spec:
         rotation = _clamp(_finite(spec["rotation"], "rotation"), -3_600, 3_600)
         props["rotation"] = rotation if rotation != 0 else None  # 0 = clear
@@ -561,7 +686,10 @@ def build_object(
     defaults = _TYPE_DEFAULTS[obj_type]
     position, size = _spec_position_size(spec, obj_type, None)
     properties = dict(defaults["properties"])
-    for key, value in _spec_properties(spec).items():
+    page_object_ids = {
+        o.get("id") for o in page.get("objects", []) or [] if isinstance(o, dict)
+    }
+    for key, value in _spec_properties(spec, valid_target_ids=page_object_ids).items():
         if value is None:
             properties.pop(key, None)
         else:
@@ -599,7 +727,7 @@ def apply_object_patch(
 ) -> dict[str, Any]:
     """Apply a validated patch to an existing object in place.
 
-    ``clear`` names properties to remove (animation/keyframes/code/linkedPageId).
+    ``clear`` names properties to remove (animation/keyframes/triggers/code/linkedPageId).
     Locked objects refuse everything except unlocking (locked=false),
     mirroring the app.
     """
@@ -611,7 +739,12 @@ def apply_object_patch(
             "(update_object with locked=false) or leave it alone."
         )
     position, size = _spec_position_size(spec, str(obj.get("type")), obj)
-    properties = _spec_properties(spec)
+    page_object_ids = {
+        o.get("id") for o in page.get("objects", []) or [] if isinstance(o, dict)
+    }
+    properties = _spec_properties(
+        spec, valid_target_ids=page_object_ids, self_id=str(obj.get("id"))
+    )
     if "linkedPageId" in properties:
         _validate_portal(project, page, str(obj.get("type")), properties["linkedPageId"])
     if position is not None:
@@ -658,6 +791,27 @@ def delete_object(project: dict[str, Any], page: dict[str, Any], obj: dict[str, 
     for step in page.get("steps", []) or []:
         if isinstance(step, dict) and step.get("objectIds"):
             step["objectIds"] = [oid for oid in step["objectIds"] if oid != object_id]
+    # Animation triggers targeting the deleted object go too.
+    for other in page["objects"]:
+        if not isinstance(other, dict):
+            continue
+        props = other.get("properties") or {}
+        triggers = props.get("triggers")
+        if isinstance(triggers, list):
+            kept = [
+                t
+                for t in triggers
+                if not (
+                    isinstance(t, dict)
+                    and isinstance(t.get("action"), dict)
+                    and t["action"].get("targetId") == object_id
+                )
+            ]
+            if len(kept) != len(triggers):
+                if kept:
+                    props["triggers"] = kept
+                else:
+                    props.pop("triggers", None)
     _prune_groups(page)
 
 
@@ -1255,12 +1409,19 @@ def add_diagram(
     errors: list[str] = []
     built: list[dict[str, Any]] = []
     temp_ids: dict[str, str] = {}  # temp_id -> real id
+    # Triggers are validated after every object is built so
+    # action.target_temp_id can reference any object in this call.
+    pending_triggers: list[tuple[int, dict[str, Any], Any]] = []
     for i, raw in enumerate(raw_objects):
         if not isinstance(raw, dict):
             errors.append(f"objects[{i}]: expected a spec object.")
             continue
         temp_id = raw.get("temp_id", raw.get("tempId"))
-        spec = {k: v for k, v in raw.items() if k not in ("temp_id", "tempId")}
+        spec = {
+            k: v
+            for k, v in raw.items()
+            if k not in ("temp_id", "tempId", "triggers")
+        }
         try:
             obj = build_object(project, page, spec, context=f"objects[{i}]")
         except ValidationError as err:
@@ -1275,10 +1436,27 @@ def add_diagram(
                 continue
             temp_ids[temp_id] = obj["id"]
         built.append(obj)
+        if raw.get("triggers") is not None:
+            pending_triggers.append((i, obj, raw["triggers"]))
 
     existing_ids = {
         o.get("id") for o in page.get("objects", []) or [] if isinstance(o, dict)
     }
+    built_ids_all = {o["id"] for o in built}
+    for i, obj, raw_triggers in pending_triggers:
+        try:
+            triggers = _validate_triggers(
+                raw_triggers,
+                valid_target_ids=existing_ids | built_ids_all,
+                self_id=obj["id"],
+                temp_ids=temp_ids,
+            )
+        except ValidationError as err:
+            errors.append(f"objects[{i}]: {err}")
+            continue
+        if triggers:
+            obj.setdefault("properties", {})["triggers"] = triggers
+
     planned: list[tuple[str, str, Any]] = []
     seen_pairs = {
         frozenset((c.get("fromId"), c.get("toId")))

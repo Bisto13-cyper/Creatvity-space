@@ -4,6 +4,7 @@ import { API_BASE_URL } from '../core/api';
 import { parseAssetRef, resolveImageSrc } from '../core/assets';
 import { renderMarkdown } from '../core/markdown';
 import { strokePath } from '../core/drawing';
+import { triggersOf } from '../core/triggers';
 
 interface Props {
   object: StudioObject;
@@ -32,6 +33,9 @@ interface Props {
   pluginActive?: boolean;
   /** Extra click handler (presentation code-trigger objects). */
   onClick?: (e: MouseEvent, object: StudioObject) => void;
+  /** Pointer enter/leave (presentation hover animation triggers). */
+  onPointerEnter?: (object: StudioObject) => void;
+  onPointerLeave?: (object: StudioObject) => void;
   /** Bumped when assets are uploaded/deleted so asset images refetch
    *  (bypassing the immutable HTTP cache) and placeholders appear/clear
    *  immediately instead of on reload. */
@@ -45,7 +49,7 @@ interface Props {
  * objects re-rendering each one per frame is the DOM renderer's main cost
  * (see docs/KONVA-EVALUATION.md). Callers must pass stable callbacks.
  */
-export const ObjectView = memo(function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, portalLabel, pluginActive, imageEpoch = 0 }: Props) {
+export const ObjectView = memo(function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, onPointerEnter, onPointerLeave, portalLabel, pluginActive, imageEpoch = 0 }: Props) {
   const p = object.properties;
   // Broken-image state, keyed by src so replacing the image retries.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -216,17 +220,31 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
 
   const hasCode = typeof p.code === 'string' && p.code.trim().length > 0;
   const clickTrigger = hasCode && p.codeTrigger === 'click';
+  const animTriggers = triggersOf(object);
+  const hasAnimTrigger = animTriggers.length > 0;
+  const triggerEvents = [...new Set(animTriggers.map((t) => t.event))];
+  const triggerTitle = hasAnimTrigger
+    ? `⚡ ${animTriggers.length} animation trigger${animTriggers.length === 1 ? '' : 's'} (${triggerEvents.join(', ')}) — fires in presentation; edit in the inspector`
+    : undefined;
 
   return (
     <div
-      className={`obj obj-${object.type} ${selected ? 'is-selected' : ''} ${connectSource ? 'is-connect-source' : ''} ${locked ? 'is-locked' : ''} ${highlighted ? 'is-search-highlight' : ''} ${clickTrigger ? 'has-code-trigger' : ''}`}
+      className={`obj obj-${object.type} ${selected ? 'is-selected' : ''} ${connectSource ? 'is-connect-source' : ''} ${locked ? 'is-locked' : ''} ${highlighted ? 'is-search-highlight' : ''} ${clickTrigger ? 'has-code-trigger' : ''} ${hasAnimTrigger ? 'has-anim-trigger' : ''} ${triggerEvents.includes('click') ? 'has-click-anim-trigger' : ''} ${triggerEvents.includes('hover') ? 'has-hover-anim-trigger' : ''}`}
       style={style}
       onPointerDown={handlePointerDown}
+      onPointerEnter={onPointerEnter ? () => onPointerEnter(object) : undefined}
+      onPointerLeave={onPointerLeave ? () => onPointerLeave(object) : undefined}
+      title={triggerTitle}
       onClick={handleClick}
       onDoubleClick={() => onDoubleClick?.(object)}
       data-object-id={object.id}
     >
       {body}
+      {hasAnimTrigger && (
+        <span className="obj-trigger-badge" title={triggerTitle}>
+          ⚡{animTriggers.length}
+        </span>
+      )}
       {hasCode && (
         <span
           className="obj-code-badge"

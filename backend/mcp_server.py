@@ -113,6 +113,14 @@ multiplier, rotation degrees added to the static `rotation` property.
 Keyframes override `animation` when both are present; a finished finite
 timeline holds its final pose. Author them in the app's 🎬 Timeline drawer
 or pass them here / in create_diagram object specs.
+`triggers`: event-triggered animations (max 8) [{id?, event:
+click|hover|step-enter|after-delay, delayMs?, action: {type: "animate",
+targetId?, preset?, keyframes?}}] — clicking/hovering/revealing the source
+plays motion on itself or a same-page target (omit preset+keyframes to
+replay the target's own motion; in create_diagram use
+action.target_temp_id for new objects). Presentation click precedence:
+code script > portal > animation trigger > advance. Hover fires in
+presentation only.
 `code` + `codeTrigger` (manual|click|present-step) attach a Code Studio
 script; it only runs in the app's sandbox when the user runs/triggers it.
 Inside, the async `studio` API offers objects.create/update/remove/list,
@@ -452,7 +460,8 @@ _OBJECT_PARAMS_DOC = (
     "src + alt for images (src may be an asset:<id> reference), "
     "stroke/stroke_width/points for drawings, animation "
     "preset name or object, keyframes timeline object (overrides "
-    "animation), rotation static degrees, code + code_trigger for a Code Studio script "
+    "animation), rotation static degrees, triggers event-triggered animations, "
+    "code + code_trigger for a Code Studio script "
     "(inert data), linked_page_id to make a container a portal."
 )
 
@@ -532,6 +541,7 @@ def create_object(
     animation: Any | None = None,
     keyframes: Any | None = None,
     rotation: float | None = None,
+    triggers: Any | None = None,
     code: str | None = None,
     code_trigger: str | None = None,
     linked_page_id: str | None = None,
@@ -544,7 +554,7 @@ def create_object(
             "fontSize": font_size, "shape": shape, "src": src,
             "stroke": stroke, "strokeWidth": stroke_width, "points": points,
             "visible": visible, "locked": locked, "animation": animation,
-            "keyframes": keyframes, "rotation": rotation,
+            "keyframes": keyframes, "rotation": rotation, "triggers": triggers,
             "code": code, "codeTrigger": code_trigger,
             "linkedPageId": linked_page_id,
         }
@@ -564,7 +574,8 @@ def create_object(
         "Update properties of an existing object; omitted fields stay "
         "unchanged. " + _OBJECT_PARAMS_DOC + " Type and id cannot change. "
         "Locked objects refuse updates except locked=false. Use "
-        "clear_animation / clear_keyframes / clear_code / clear_linked_page to remove those "
+        "clear_animation / clear_keyframes / clear_triggers / clear_code / "
+        "clear_linked_page to remove those "
         "properties."
     ),
 )
@@ -590,11 +601,13 @@ def update_object(
     animation: Any | None = None,
     keyframes: Any | None = None,
     rotation: float | None = None,
+    triggers: Any | None = None,
     code: str | None = None,
     code_trigger: str | None = None,
     linked_page_id: str | None = None,
     clear_animation: bool = False,
     clear_keyframes: bool = False,
+    clear_triggers: bool = False,
     clear_code: bool = False,
     clear_linked_page: bool = False,
 ) -> dict[str, Any]:
@@ -606,7 +619,7 @@ def update_object(
             "shape": shape, "src": src, "stroke": stroke,
             "strokeWidth": stroke_width, "points": points,
             "visible": visible, "locked": locked, "animation": animation,
-            "keyframes": keyframes, "rotation": rotation,
+            "keyframes": keyframes, "rotation": rotation, "triggers": triggers,
             "code": code, "codeTrigger": code_trigger,
             "linkedPageId": linked_page_id,
         }
@@ -616,6 +629,7 @@ def update_object(
         for key, flag in (
             ("animation", clear_animation),
             ("keyframes", clear_keyframes),
+            ("triggers", clear_triggers),
             ("code", clear_code),
             ("linkedPageId", clear_linked_page),
         )

@@ -84,7 +84,7 @@ export const STUDIO_API: ApiMember = ns(
       m(
         'create',
         '(spec) → Promise<ObjectSnapshot>',
-        'Create an object. spec.type is required (text/shape/note/image/container/drawing); x/y/width/height/text/fill/color/fontSize/shape/src/stroke/strokeWidth/points/visible/locked/animation/keyframes/rotation/pageId optional. Returns the new snapshot (use .id).',
+        'Create an object. spec.type is required (text/shape/note/image/container/drawing); x/y/width/height/text/fill/color/fontSize/shape/src/stroke/strokeWidth/points/visible/locked/animation/keyframes/rotation/triggers/pageId optional. Returns the new snapshot (use .id).',
         {
           example: "const box = await studio.objects.create({ type: 'shape', text: 'Hi', x: 120, y: 120 });",
           snippet: "create({\n  type: '${1:shape}',\n  text: '${2:Text}',\n  x: ${3:120}, y: ${4:120},\n})",
@@ -93,7 +93,7 @@ export const STUDIO_API: ApiMember = ns(
       m(
         'update',
         '(id, patch) → Promise<ObjectSnapshot>',
-        'Patch an object (same fields as create minus type/pageId). id, type, code and codeTrigger are read-only; animation: null / keyframes: null remove them.',
+        'Patch an object (same fields as create minus type/pageId). id, type, code and codeTrigger are read-only; animation: null / keyframes: null / triggers: null remove them.',
         { example: "await studio.objects.update(box.id, { fill: '#0ea47a' });", snippet: 'update(${1:id}, {\n  ${}\n})' },
       ),
       m('remove', '(id) → Promise<{removed}>', 'Delete an object; its connections, story-step entries and singleton groups are pruned.', {
@@ -227,6 +227,12 @@ export const DIRECTION_VALUES: EnumValue[] = ['left', 'right', 'up', 'down'].map
   value,
   detail: 'Slide-in origin side',
 }));
+export const TRIGGER_EVENT_VALUES: EnumValue[] = [
+  { value: 'click', detail: 'Clicked during presentation (instead of advancing)' },
+  { value: 'hover', detail: 'Pointer enters it during presentation' },
+  { value: 'step-enter', detail: 'Revealed by a story step' },
+  { value: 'after-delay', detail: 'delayMs after it is revealed' },
+];
 export const CODE_TRIGGER_VALUES: EnumValue[] = [
   { value: 'manual', detail: 'Run button only (default)' },
   { value: 'click', detail: 'Clicked during presentation' },
@@ -239,7 +245,8 @@ export type EnumName =
   | 'animationPreset'
   | 'easing'
   | 'direction'
-  | 'codeTrigger';
+  | 'codeTrigger'
+  | 'triggerEvent';
 
 export function enumValues(name: EnumName, mode: ApiMode): EnumValue[] {
   switch (name) {
@@ -255,6 +262,8 @@ export function enumValues(name: EnumName, mode: ApiMode): EnumValue[] {
       return DIRECTION_VALUES;
     case 'codeTrigger':
       return CODE_TRIGGER_VALUES;
+    case 'triggerEvent':
+      return TRIGGER_EVENT_VALUES;
   }
 }
 
@@ -314,13 +323,19 @@ export const CREATE_PROPS: PropDoc[] = [
     'keyframes: {\n  durationMs: ${1:1200},\n  tracks: { y: [{ t: 0, value: 0 }, { t: 0.5, value: -40 }, { t: 1, value: 0 }] },\n}',
   ),
   p('rotation', 'number', 'Static rotation in degrees around the center (keyframe rotation adds on top).', 'rotation: ${1:0}'),
+  p(
+    'triggers',
+    'AnimationTrigger[]',
+    "Event-triggered animations (max 8): [{id?, event: 'click'|'hover'|'step-enter'|'after-delay', delayMs?, action: {type: 'animate', targetId?, preset?, keyframes?}}]. targetId is a same-page object (absent = itself); omit preset+keyframes to replay the target's own motion. Fires in presentation; click precedence code > portal > trigger > advance.",
+    "triggers: [{\n  event: '${1:click}',\n  action: { type: 'animate', preset: '${2:pulse}' },\n}]",
+  ),
 ];
 
 /** Properties accepted by studio.objects.update (create minus type/pageId/pluginType). */
 export const UPDATE_PROPS: PropDoc[] = CREATE_PROPS.filter(
   (propDoc) => !['type', 'pageId', 'pluginType'].includes(propDoc.name),
 ).map((propDoc) =>
-  propDoc.name === 'animation' || propDoc.name === 'keyframes'
+  propDoc.name === 'animation' || propDoc.name === 'keyframes' || propDoc.name === 'triggers'
     ? { ...propDoc, info: `${propDoc.info} Pass null to remove it.` }
     : propDoc,
 );
@@ -564,6 +579,7 @@ const ENUM_KEY_TO_NAME: Record<string, EnumName> = {
   direction: 'direction',
   codeTrigger: 'codeTrigger',
   animation: 'animationPreset',
+  event: 'triggerEvent',
 };
 
 /**
@@ -582,7 +598,7 @@ export function analyzeCompletionContext(
   if (inString) {
     // Enum string values: type: 'sh…', animate(id, 'pu…'), codeTrigger: '…
     const keyMatch = before.match(
-      /(?:^|[^\w$])(type|shape|preset|easing|direction|codeTrigger|animation)\s*:\s*(['"`])([^'"`]*)$/,
+      /(?:^|[^\w$])(type|shape|preset|easing|direction|codeTrigger|animation|event)\s*:\s*(['"`])([^'"`]*)$/,
     );
     if (keyMatch) {
       return { kind: 'enum', enumName: ENUM_KEY_TO_NAME[keyMatch[1]], prefix: keyMatch[3] };

@@ -100,6 +100,42 @@ export interface ObjectKeyframes {
  */
 export type CodeTrigger = 'manual' | 'click' | 'present-step';
 
+/**
+ * Event-triggered animation (Phase 5 continuation). A trigger lives on a
+ * source object and plays a one-off animation on itself or another object
+ * on the SAME page when the event fires in presentation mode:
+ * - click: source clicked (precedence: click code > portal > trigger >
+ *   advance — see core/triggers.ts)
+ * - hover: pointer enters the source (presentation only, never the editor)
+ * - step-enter: source is revealed by a story step
+ * - after-delay: delayMs after the source is revealed
+ * `delayMs` (when set) also delays click/hover/step-enter playback.
+ */
+export type TriggerEvent = 'click' | 'hover' | 'step-enter' | 'after-delay';
+
+export interface AnimationTriggerAction {
+  type: 'animate';
+  /** Target object id on the same page; absent = the source object itself. */
+  targetId?: string;
+  /**
+   * Preset to play (default timing for that preset; ambient repeats are
+   * capped so the override releases). When both `preset` and `keyframes`
+   * are absent, the target's own motion replays (its keyframes if it has
+   * them, else its preset) — the inspector's "use target's keyframes".
+   */
+  preset?: AnimationPreset;
+  /** Explicit keyframed motion to play; wins over `preset` if both set. */
+  keyframes?: ObjectKeyframes;
+}
+
+export interface AnimationTrigger {
+  id: string;
+  event: TriggerEvent;
+  /** Milliseconds to wait before playing (0..60000). Default 0. */
+  delayMs?: number;
+  action: AnimationTriggerAction;
+}
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -161,6 +197,12 @@ export interface ObjectProperties {
   code?: string;
   /** When `code` runs. Default 'manual'. */
   codeTrigger?: CodeTrigger;
+  /**
+   * Event-triggered animations (max 8). Additive optional field, format
+   * stays v1. Targets must be objects on the same page; dangling targets
+   * are pruned on import/delete. See core/triggers.ts.
+   */
+  triggers?: AnimationTrigger[];
   /**
    * For type === 'container': portal doorway into a nested page.
    * Double-clicking the container (editor) or clicking it (presentation)

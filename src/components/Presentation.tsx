@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ObjectAnimation, ObjectKeyframes, Project, StudioObject } from '../core/types';
+import type { ObjectAnimation, ObjectKeyframes, Project, StudioObject, TriggerEvent } from '../core/types';
 import {
   boundsOf,
   buildPresentation,
@@ -13,6 +13,11 @@ import {
 } from '../core/animation';
 import { ObjectView } from './ObjectView';
 import { connectionMounted, culledObjectIds } from '../core/culling';
+import {
+  resolveEventTriggers,
+  resolvePresentationClick,
+  triggersForEvent,
+} from '../core/triggers';
 
 export interface CodeAnimateSignal {
   id: string;
@@ -80,6 +85,22 @@ export function Presentation({
   const [codeAnimations, setCodeAnimations] = useState(
     () => new Map<string, { animation: ObjectAnimation | ObjectKeyframes; startedAt: number }>(),
   );
+  /**
+   * Event-triggered animation overrides by target id. A triggered motion
+   * temporarily wins over the target's resting/ambient motion, then
+   * releases when its (finite, capped) runtime ends. Script overrides
+   * (studio.animate) still win over triggered ones. Cleared on every
+   * frame change and on exit, so nothing leaks across steps.
+   */
+  const [triggerAnimations, setTriggerAnimations] = useState(
+    () =>
+      new Map<
+        string,
+        { animation: ObjectAnimation | ObjectKeyframes; startedAt: number; totalMs: number }
+      >(),
+  );
+  /** Sources currently hovered, so re-enter after leave replays. */
+  const hoveredIds = useRef(new Set<string>());
   const onStepRevealedRef = useRef(onStepRevealed);
   onStepRevealedRef.current = onStepRevealed;
   const [nowMs, setNowMs] = useState(() => performance.now());
@@ -95,6 +116,37 @@ export function Presentation({
       o.visible !== false && (!o.groupId || groupById.get(o.groupId)?.visible !== false),
     [groupById],
   );
+
+  /**
+   * Fire every playable trigger of `event` on `source`. Targets must be
+   * revealed + visible on this frame; delay is folded into the override
+   * motion, so a step change (which clears overrides) also cancels a
+   * pending after-delay playback. Multiple triggers on one target: the
+   * last in list order wins.
+   */
+  const fireTriggers = useCallback(
+    (source: StudioObject, event: TriggerEvent) => {
+      const resolved = resolveEventTriggers(source, page, event).filter(
+        (r) => frame.revealedIds.has(r.target.id) && isVisible(r.target),
+      );
+      if (resolved.length === 0) return;
+      const startedAt = performance.now();
+      setTriggerAnimations((cur) => {
+        const next = new Map(cur);
+        for (const r of resolved) {
+          next.set(r.target.id, {
+            animation: r.animation,
+            startedAt,
+            totalMs: r.totalMs,
+          });
+        }
+        return next;
+      });
+    },
+    [page, frame, isVisible],
+  );
+  const fireTriggersRef = useRef(fireTriggers);
+  fireTriggersRef.current = fireTriggers;
 
   const targetCamera = useCallback((): Camera => {
     if (frame.camera) {
@@ -149,6 +201,17 @@ export function Presentation({
     if (lastFrameIndex.current !== frameIndex) {
       lastFrameIndex.current = frameIndex;
       for (const id of frame.enteringIds) enteredAt.current.set(id, now);
+      // Trigger overrides never leak across steps (this also cancels a
+      // pending after-delay whose delay has not elapsed yet).
+      setTriggerAnimations((cur) => (cur.size === 0 ? cur : new Map()));
+      hoveredIds.current.clear();
+      // step-enter / after-delay animation triggers on entering objects.
+      for (const id of frame.enteringIds) {
+        const obj = page.objects.find((o) => o.id === id);
+        if (!obj) continue;
+        fireTriggersRef.current(obj, 'step-enter');
+        fireTriggersRef.current(obj, 'after-delay');
+      }
       // present-step scripts fire on reveal (once per frame change; stepping
       // back and revealing again re-runs them, by design).
       if (frame.enteringIds.length > 0) {
@@ -248,8 +311,11 @@ export function Presentation({
     const obj = objectsById.get(id);
     return obj ? hasObjectMotion(obj.properties) : false;
   });
+  const activeTriggerIds = [...triggerAnimations.entries()]
+    .filter(([, t]) => nowMs - t.startedAt <= t.totalMs)
+    .map(([id]) => id);
   const mountedIds = culledObjectIds(revealedVisible, camera, stageSize, {
-    keepIds: new Set([...enteringAnimated, ...codeAnimations.keys()]),
+    keepIds: new Set([...enteringAnimated, ...codeAnimations.keys(), ...activeTriggerIds]),
   });
 
   return (
@@ -258,7 +324,7 @@ export function Presentation({
         ref={stageRef}
         className="presentation-stage"
         onClick={next}
-        title="Click or press → for the next step (clicking a </> code object runs its script; clicking a ⤵ portal dives into its nested page)"
+        title="Click or press → for the next step. Click precedence: </> code script > ⤵ portal > ⚡ animation trigger > advance. Hover ⚡ objects to fire hover triggers."
       >
         <div
           className="world presentation-world"
@@ -310,24 +376,35 @@ export function Presentation({
             .filter((o) => mountedIds === null || mountedIds.has(o.id))
             .map((obj) => {
               const override = codeAnimations.get(obj.id);
-              const started = override?.startedAt ?? enteredAt.current.get(obj.id);
-              // Script override wins; otherwise keyframes over preset.
-              // Keyframed objects animate on reveal and ambient loops
-              // keep running across steps (enteredAt persists).
+              const triggerEntry = triggerAnimations.get(obj.id);
+              const triggerOverride =
+                triggerEntry && nowMs - triggerEntry.startedAt <= triggerEntry.totalMs
+                  ? triggerEntry
+                  : undefined;
+              const started =
+                override?.startedAt ??
+                triggerOverride?.startedAt ??
+                enteredAt.current.get(obj.id);
+              // Script override wins, then triggered override, then the
+              // object's own motion (keyframes over preset). Ambient loops
+              // keep running across steps (enteredAt persists) and resume
+              // when a triggered override releases.
               const sample =
                 started === undefined
                   ? undefined
                   : override
                     ? sampleMotionOverride(override.animation, nowMs - started, obj.type)
-                    : sampleObjectMotion(obj.properties, nowMs - started, obj.type);
-              const clickCode =
-                obj.properties.codeTrigger === 'click' &&
-                typeof obj.properties.code === 'string' &&
-                obj.properties.code.trim().length > 0;
+                    : triggerOverride
+                      ? sampleMotionOverride(triggerOverride.animation, nowMs - started, obj.type)
+                      : sampleObjectMotion(obj.properties, nowMs - started, obj.type);
               const portalTarget =
                 obj.type === 'container' && obj.properties.linkedPageId
                   ? project.pages.find((pg) => pg.id === obj.properties.linkedPageId)
                   : undefined;
+              // Click precedence: code script > portal > ⚡ animation
+              // trigger > advance (core/triggers.ts).
+              const clickAction = resolvePresentationClick(obj, page, !!portalTarget);
+              const hasHoverTrigger = triggersForEvent(obj, 'hover').length > 0;
               return (
                 <ObjectView
                   key={obj.id}
@@ -343,22 +420,42 @@ export function Presentation({
                     (enabledPluginIds?.has(obj.properties.pluginId ?? '') ?? false)
                   }
                   onClick={
-                    clickCode
+                    clickAction === 'code'
                       ? (e) => {
-                          // Clicking a code object runs its script instead
-                          // of advancing the story (documented behavior).
-                          // Code takes precedence over portal navigation.
                           e.stopPropagation();
                           onRunClickCode?.(obj, frame.pageId);
                         }
-                      : portalTarget
+                      : clickAction === 'portal' && portalTarget
                         ? (e) => {
                             // Portal: dive into the nested page's first frame.
                             e.stopPropagation();
                             const idx = frames.findIndex((f) => f.pageId === portalTarget.id);
                             if (idx >= 0) go(idx);
                           }
-                        : undefined
+                        : clickAction === 'trigger'
+                          ? (e) => {
+                              // ⚡ click trigger plays instead of advancing;
+                              // clicking again replays it.
+                              e.stopPropagation();
+                              fireTriggers(obj, 'click');
+                            }
+                          : undefined
+                  }
+                  onPointerEnter={
+                    hasHoverTrigger
+                      ? (o) => {
+                          if (hoveredIds.current.has(o.id)) return;
+                          hoveredIds.current.add(o.id);
+                          fireTriggers(o, 'hover');
+                        }
+                      : undefined
+                  }
+                  onPointerLeave={
+                    hasHoverTrigger
+                      ? (o) => {
+                          hoveredIds.current.delete(o.id);
+                        }
+                      : undefined
                   }
                   animationStyle={sample ? sampleToStyle(sample, obj.properties.rotation ?? 0) : undefined}
                   drawProgress={sample?.drawProgress}

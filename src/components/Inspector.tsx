@@ -1,12 +1,22 @@
 import type {
   AnimationDirection,
   AnimationPreset,
+  AnimationTrigger,
+  TriggerEvent,
   Connection,
   EasingName,
   Page,
   StudioObject,
 } from '../core/types';
 import { ANIMATION_PRESETS, EASING_NAMES, defaultAnimation, keyframeCount, presetToKeyframes } from '../core/animation';
+import {
+  MAX_TRIGGERS_PER_OBJECT,
+  TRIGGER_EVENTS,
+  describeTrigger,
+  makeTriggerId,
+  resolveTriggerMotion,
+  triggersOf,
+} from '../core/triggers';
 import { ancestorsOf, depthFirstPages, pageDepth, pagePathLabel } from '../core/pages';
 import type { Project } from '../core/types';
 import { IMAGE_FILE_ACCEPT, parseAssetRef } from '../core/assets';
@@ -43,6 +53,8 @@ interface Props {
   onPreviewAnimation: (object: StudioObject) => void;
   /** Open the keyframe timeline drawer on this object. */
   onOpenTimeline: (object: StudioObject) => void;
+  /** Test-fire one ⚡ animation trigger on the canvas. */
+  onTestTrigger: (object: StudioObject, trigger: AnimationTrigger) => void;
   /** Open the Code Studio on this object. */
   onEditCode: (object: StudioObject) => void;
   /** Run this object's script in the sandbox now. */
@@ -539,6 +551,189 @@ export function Inspector(p: Props) {
       </div>
         </>
       )}
+
+
+      <div className="section-head">
+        <span>⚡ Triggers</span>
+        {triggersOf(o).length > 0 && (
+          <span className="code-badge">{triggersOf(o).length} animation trigger{triggersOf(o).length === 1 ? '' : 's'}</span>
+        )}
+      </div>
+      <p className="muted small">
+        Play an animation on this object or another when an event fires in
+        presentation mode. Click precedence: code script &gt; portal &gt;
+        ⚡ trigger &gt; advance. Hover never fires while editing.
+      </p>
+      {triggersOf(o).map((trigger) => {
+        const updateTrigger = (next: AnimationTrigger) =>
+          setProp({
+            triggers: triggersOf(o).map((t) => (t.id === trigger.id ? next : t)),
+          });
+        const motionValue = trigger.action.keyframes
+          ? 'custom-keyframes'
+          : (trigger.action.preset ?? 'target-motion');
+        const playable = resolveTriggerMotion(trigger, o, p.page) !== null;
+        return (
+          <div className="trigger-row" key={trigger.id}>
+            <div className="trigger-row-head">
+              <span>⚡ {describeTrigger(trigger, o, p.page)}</span>
+              <span className="btn-row">
+                <button
+                  className="btn"
+                  disabled={!playable}
+                  title={playable ? 'Test-fire this trigger on the canvas' : "Cannot play: target missing or target has no motion to replay"}
+                  onClick={() => p.onTestTrigger(o, trigger)}
+                >
+                  ▶ Test
+                </button>
+                <button
+                  className="icon-btn danger"
+                  title="Delete trigger"
+                  onClick={() =>
+                    setProp({
+                      triggers:
+                        triggersOf(o).filter((t) => t.id !== trigger.id).length > 0
+                          ? triggersOf(o).filter((t) => t.id !== trigger.id)
+                          : undefined,
+                    })
+                  }
+                >
+                  ×
+                </button>
+              </span>
+            </div>
+            <div className="grid-2">
+              <div>
+                <label className="field-label">Event</label>
+                <select
+                  className="text-input"
+                  value={trigger.event}
+                  onChange={(e) => {
+                    const event = e.target.value as TriggerEvent;
+                    updateTrigger({
+                      ...trigger,
+                      event,
+                      ...(event === 'after-delay' && !trigger.delayMs
+                        ? { delayMs: 800 }
+                        : {}),
+                    });
+                  }}
+                >
+                  {TRIGGER_EVENTS.map((ev) => (
+                    <option key={ev.value} value={ev.value} title={ev.hint}>
+                      {ev.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="field-label">Delay · ms</label>
+                <input
+                  type="number"
+                  className="text-input"
+                  min={0}
+                  max={60000}
+                  step={100}
+                  value={trigger.delayMs ?? 0}
+                  onChange={(e) => {
+                    const delayMs = Math.min(60000, Math.max(0, Number(e.target.value) || 0));
+                    updateTrigger({
+                      ...trigger,
+                      delayMs: delayMs > 0 ? delayMs : undefined,
+                    });
+                  }}
+                />
+              </div>
+              <div>
+                <label className="field-label">Animate target</label>
+                <select
+                  className="text-input"
+                  value={trigger.action.targetId ?? ''}
+                  onChange={(e) =>
+                    updateTrigger({
+                      ...trigger,
+                      action: {
+                        ...trigger.action,
+                        targetId: e.target.value || undefined,
+                      },
+                    })
+                  }
+                >
+                  <option value="">Itself</option>
+                  {p.page.objects
+                    .filter((other) => other.id !== o.id)
+                    .map((other) => (
+                      <option key={other.id} value={other.id}>
+                        {labelFor(p.page, other.id)}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="field-label">Motion</label>
+                <select
+                  className="text-input"
+                  value={motionValue}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === 'custom-keyframes') return;
+                    updateTrigger({
+                      ...trigger,
+                      action:
+                        v === 'target-motion'
+                          ? { type: 'animate', targetId: trigger.action.targetId }
+                          : {
+                              type: 'animate',
+                              targetId: trigger.action.targetId,
+                              preset: v as AnimationPreset,
+                            },
+                    });
+                  }}
+                >
+                  <option value="target-motion">Use target's keyframes / animation</option>
+                  {trigger.action.keyframes && (
+                    <option value="custom-keyframes">Custom keyframes (set via code/agents)</option>
+                  )}
+                  {ANIMATION_PRESETS.map((preset) => (
+                    <option key={preset.value} value={preset.value}>
+                      {preset.label} preset
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {!playable && (
+              <p className="muted small">
+                ⚠ Cannot play yet: the target is missing, or this replays the
+                target's own motion and it has no animation/keyframes.
+              </p>
+            )}
+          </div>
+        );
+      })}
+      <button
+        className="btn wide"
+        disabled={triggersOf(o).length >= MAX_TRIGGERS_PER_OBJECT}
+        title={
+          triggersOf(o).length >= MAX_TRIGGERS_PER_OBJECT
+            ? `At most ${MAX_TRIGGERS_PER_OBJECT} triggers per object`
+            : 'Add an event-triggered animation'
+        }
+        onClick={() =>
+          setProp({
+            triggers: [
+              ...triggersOf(o),
+              {
+                id: makeTriggerId(),
+                event: 'click' as TriggerEvent,
+                action: { type: 'animate' as const, preset: 'pulse' as AnimationPreset },
+              },
+            ],
+          })
+        }
+      >
+        ＋ Add trigger
+      </button>
 
       </fieldset>
 

@@ -23,6 +23,7 @@
 
 import type {
   AnimationPreset,
+  AnimationTrigger,
   CodeTrigger,
   ObjectAnimation,
   ObjectKeyframes,
@@ -34,6 +35,7 @@ import type {
 } from './types';
 import { defaultAnimation, normalizeAnimation, normalizeKeyframes } from './animation';
 import { pageDepth, pagePathLabel } from './pages';
+import { normalizeTriggers, pruneDanglingTriggers } from './triggers';
 
 /* ---------------- limits ---------------- */
 
@@ -139,6 +141,8 @@ export interface ObjectSnapshot {
   keyframes?: ObjectKeyframes;
   /** Static rotation in degrees, when set. */
   rotation?: number;
+  /** Event-triggered animations, when set (see core/triggers.ts). */
+  triggers?: AnimationTrigger[];
 }
 
 export interface PageSnapshot {
@@ -183,6 +187,9 @@ export function snapshotObject(object: StudioObject, pageId: string): ObjectSnap
       ? { keyframes: JSON.parse(JSON.stringify(p.keyframes)) as ObjectKeyframes }
       : {}),
     ...(typeof p.rotation === 'number' ? { rotation: p.rotation } : {}),
+    ...(Array.isArray(p.triggers) && p.triggers.length > 0
+      ? { triggers: JSON.parse(JSON.stringify(p.triggers)) as AnimationTrigger[] }
+      : {}),
   };
 }
 
@@ -249,6 +256,8 @@ export interface ObjectPatch {
   /** null removes the keyframed animation. */
   keyframes?: ObjectKeyframes | null;
   rotation?: number;
+  /** null removes all event triggers. */
+  triggers?: AnimationTrigger[] | null;
 }
 
 export type CodeMutationRequest =
@@ -379,10 +388,51 @@ function validateKeyframesPatch(value: unknown): ObjectKeyframes | null {
   return keyframes;
 }
 
+function validateTriggersPatch(value: unknown): AnimationTrigger[] | null {
+  if (value === null) return null;
+  if (!Array.isArray(value)) {
+    throw new CodeApiError(
+      '"triggers" must be an array of {id?, event, delayMs?, action: ' +
+        '{type: "animate", targetId?, preset?, keyframes?}} (max 8), or null to remove.',
+    );
+  }
+  if (value.length === 0) return null;
+  const warnings: string[] = [];
+  const triggers = normalizeTriggers(value, { warnings, label: 'triggers' });
+  if (!triggers || warnings.length > 0) {
+    throw new CodeApiError(
+      warnings[0] ??
+        'Invalid "triggers" — events: click, hover, step-enter, after-delay; ' +
+          'action.preset is an animation preset, or omit preset/keyframes to ' +
+          "replay the target's own motion.",
+    );
+  }
+  return triggers;
+}
+
+function assertTriggerTargets(
+  page: Page,
+  patch: ObjectPatch,
+  selfId?: string,
+): void {
+  if (!patch.triggers) return;
+  const ids = new Set(page.objects.map((o) => o.id));
+  if (selfId) ids.add(selfId);
+  for (const trigger of patch.triggers) {
+    const targetId = trigger.action.targetId;
+    if (targetId && !ids.has(targetId)) {
+      throw new CodeApiError(
+        `Trigger "${trigger.id}" targets "${targetId}", which is not an object ` +
+          'on the same page. Omit targetId to animate the object itself.',
+      );
+    }
+  }
+}
+
 const PATCH_KEYS = new Set([
   'text', 'x', 'y', 'width', 'height', 'position', 'size', 'fill', 'color',
   'fontSize', 'shape', 'src', 'alt', 'stroke', 'strokeWidth', 'points', 'visible',
-  'locked', 'animation', 'keyframes', 'rotation',
+  'locked', 'animation', 'keyframes', 'rotation', 'triggers',
 ]);
 
 /** Validate + normalize an update patch (also used for create specs). */
@@ -447,16 +497,19 @@ export function validateObjectPatch(raw: unknown, current?: StudioObject): Objec
   if (raw.rotation !== undefined) {
     patch.rotation = clamp(finiteNumber(raw.rotation, 'rotation'), -3600, 3600);
   }
+  if (raw.triggers !== undefined) patch.triggers = validateTriggersPatch(raw.triggers);
   return patch;
 }
 
 function applyPatch(object: StudioObject, patch: ObjectPatch): StudioObject {
-  const { position, size, visible, locked, animation, keyframes, ...props } = patch;
+  const { position, size, visible, locked, animation, keyframes, triggers, ...props } = patch;
   const properties = { ...object.properties, ...props };
   if (animation === null) delete properties.animation;
   else if (animation !== undefined) properties.animation = animation;
   if (keyframes === null) delete properties.keyframes;
   else if (keyframes !== undefined) properties.keyframes = keyframes;
+  if (triggers === null) delete properties.triggers;
+  else if (triggers !== undefined) properties.triggers = triggers;
   if (properties.rotation === 0) delete properties.rotation;
   return {
     ...object,
@@ -497,8 +550,19 @@ export function applyCodeMutationOp(
       if (findObject(project, op.object.id)) {
         return { project, applied: false, reason: `object ${op.object.id} already exists` };
       }
+      // A trigger target may have vanished between run and commit: drop
+      // those triggers instead of storing dangling references.
+      const pageIds = new Set(page.objects.map((o) => o.id));
+      const object = pruneDanglingTriggers(
+        [op.object],
+        new Set(
+          (op.object.properties.triggers ?? [])
+            .map((t) => t.action.targetId)
+            .filter((id): id is string => !!id && !pageIds.has(id)),
+        ),
+      )[0];
       return {
-        project: mapPage(project, op.pageId, (p) => ({ ...p, objects: [...p.objects, op.object] })),
+        project: mapPage(project, op.pageId, (p) => ({ ...p, objects: [...p.objects, object] })),
         applied: true,
       };
     }
@@ -508,10 +572,21 @@ export function applyCodeMutationOp(
       if (isGroupLocked(page, object) && op.patch.locked !== false) {
         return { project, applied: false, reason: `object ${op.id} is locked` };
       }
+      const pageIds = new Set(page.objects.map((o) => o.id));
+      const patch: ObjectPatch =
+        op.patch.triggers && op.patch.triggers.length > 0
+          ? {
+              ...op.patch,
+              triggers: op.patch.triggers.filter(
+                (t) => !t.action.targetId || pageIds.has(t.action.targetId),
+              ),
+            }
+          : op.patch;
+      if (patch.triggers && patch.triggers.length === 0) patch.triggers = null;
       return {
         project: mapPage(project, op.pageId, (p) => ({
           ...p,
-          objects: p.objects.map((o) => (o.id === op.id ? applyPatch(o, op.patch) : o)),
+          objects: p.objects.map((o) => (o.id === op.id ? applyPatch(o, patch) : o)),
         })),
         applied: true,
       };
@@ -532,8 +607,11 @@ export function applyCodeMutationOp(
       return {
         project: mapPage(project, op.pageId, (p) => ({
           ...p,
-          objects: remaining.map((o) =>
-            o.groupId && !liveIds.has(o.groupId) ? { ...o, groupId: null } : o,
+          objects: pruneDanglingTriggers(
+            remaining.map((o) =>
+              o.groupId && !liveIds.has(o.groupId) ? { ...o, groupId: null } : o,
+            ),
+            new Set([op.id]),
           ),
           groups: liveGroups,
           connections: p.connections.filter((c) => c.fromId !== op.id && c.toId !== op.id),
@@ -594,6 +672,7 @@ export function applyCodeMutation(
       const objectType = type as ObjectType;
       const defaults = CREATE_DEFAULTS[objectType];
       const patch = validateObjectPatch(rest);
+      assertTriggerTargets(project.pages.find((p) => p.id === pageId)!, patch);
       if (pluginTypeDef) {
         // Registered defaults fill anything the create spec left unset.
         patch.text ??= pluginTypeDef.defaults.text;
@@ -641,6 +720,7 @@ export function applyCodeMutation(
       const found = findObject(project, id);
       if (!found) throw new CodeApiError(`No object with id "${id}".`);
       const patch = validateObjectPatch(rawPatch, found.object);
+      assertTriggerTargets(found.page, patch, id);
       if (Object.keys(patch).length === 0) {
         throw new CodeApiError('objects.update patch is empty — nothing to change.');
       }

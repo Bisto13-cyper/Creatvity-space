@@ -434,7 +434,9 @@ Tasks:
   easing, preset→keyframe conversion)
 - Add Transitions. *(Camera tweening between steps ✓; object transitions
   are keyframes.)*
-- Support event-driven animations. ✓ (click / present-step script triggers)
+- Support event-driven animations. ✓ (⚡ click/hover/step-enter/after-delay
+  animation triggers on self or same-page targets, plus click/present-step
+  script triggers; click precedence code > portal > trigger > advance)
 - Implement playback controls. ✓ (editor preview, timeline transport,
   presentation controls)
 - Create an initial Story / Presentation Mode. ✓
@@ -442,8 +444,9 @@ Tasks:
 **Deliverable:** Users can create explanations with motion and interaction.
 
 **Status:** Implemented (2026-12-15). Presets + keyframe timeline editor +
-story/presentation mode on a dependency-light rAF runtime; keyframes
-override presets, static `rotation` composes underneath. See README
+event-triggered animations + story/presentation mode on a dependency-light
+rAF runtime; keyframes override presets, static `rotation` composes
+underneath, triggered overrides release back to ambient motion. See README
 “Animation & presentation / story mode”.
 
 ## Phase 6 — Code Studio

@@ -87,6 +87,14 @@ are in workspace units; `position` is the object's top-left corner.
     },
     "rotation": 15,            // optional static degrees around center;
                                // keyframe rotation adds on top
+    "triggers": [              // optional event-triggered animations (max 8)
+      { "id": "trigger-…", "event": "click",  // click|hover|step-enter|after-delay
+        "delayMs": 0,          // optional, 0..60000
+        "action": { "type": "animate",
+                    "targetId": "shape-…",  // same page; absent = itself
+                    "preset": "pop" } }     // or "keyframes": {...}; omit
+                               // both to replay the target's own motion
+    ],
     "code": "await studio.animate(studio.self.id, 'pulse')",
                                  // optional object script (≤50k chars)
     "codeTrigger": "click",      // manual (default) | click | present-step
@@ -113,7 +121,9 @@ are in workspace units; `position` is the object's top-left corner.
   offending page to the top level, with a warning.
 - **Portals:** a `container` with `properties.linkedPageId` is a doorway:
   double-click in the editor (single click while presenting, unless the
-  object has a click-trigger script, which wins) navigates to that page.
+  object has a click-trigger script, which wins; a ⚡ click animation
+  trigger ranks below portals — see Animation & story steps) navigates
+  to that page.
   A portal may link to a descendant, sibling, or unrelated page, but
   **never to its own page or an ancestor page** — that keeps dive-in
   navigation loop-free. Invalid links are unlinked on import with a warning.
@@ -177,6 +187,26 @@ under the same format validation.
   `studio.animate(id, keyframesObject)` plays one off. `rotation` is the
   static resting rotation (editor/presentation/SVG export); keyframe
   rotation adds to it.
+- **Event triggers** live in `properties.triggers` (schema above, max 8
+  per object), authored in the inspector ⚡ Triggers section or written
+  directly. They fire in **presentation mode**: `click` (instead of
+  advancing; re-click replays), `hover` (pointer enter; presentation
+  only, never the editor; re-enter after leave replays), `step-enter`
+  (on reveal), and `after-delay` (`delayMs` after reveal; a step change
+  cancels a pending one). `delayMs` may also delay the other events.
+  Targets must be on the **same page** (absent `targetId` = itself);
+  dangling targets are pruned on import/delete. Motion: `action.keyframes`
+  wins over `action.preset`; omit both to replay the target's own motion
+  (keyframes over preset). Triggered playback is a finite override
+  (ambient `infinite` capped to 3) that wins over resting/ambient motion,
+  then releases; a `studio.animate` script override wins over a triggered
+  one. **Presentation click precedence: code script > portal > ⚡ trigger
+  > advance**; an unplayable trigger (missing target, or replaying a
+  target with no motion) falls through to advance. MCP: `triggers` param
+  on create/update_object, `clear_triggers` to remove; in create_diagram
+  specs use `action.target_temp_id` for objects created in the same call.
+  Scripts/plugins: `objects.create/update` accept `triggers`
+  (`{triggers: null}` removes); snapshots expose `triggers`.
 - **Steps** live in `page.steps`:
   `{ "id": "step-xxxxxxxx", "title": "…", "objectIds": ["…"],
      "camera": {"x": 0, "y": 0, "zoom": 1}, "note": "speaker note" }`
@@ -248,7 +278,7 @@ await studio.sleep(ms)               // capped at 2000
 Snapshots are `{id, pageId, type, text, position: {x, y}, size: {width,
 height}, fill?, color?, fontSize?, shape?, src?, visible, locked, groupId,
 hasCode, codeTrigger, linkedPageId?, pluginId?, pluginType?, animation?,
-keyframes?, rotation?}`
+keyframes?, rotation?, triggers?}`
 (`linkedPageId` present only on portal containers; scripts cannot
 create/change portals — the key is rejected in create/update). Page
 snapshots are `{id, name, parentPageId, path, depth, objectCount,
@@ -256,7 +286,7 @@ connectionCount, stepCount}` where `path` is the breadcrumb label
 (`"Journey / Inside DNS"`) and top-level `depth` is 1 — note they expose `hasCode`, never the code source. Create
 `spec`: `{type, pageId?, text?, x?, y?, width?, height?, fill?, color?,
 fontSize?, shape?, src?, stroke?, strokeWidth?, points?, visible?,
-animation?, keyframes?, rotation?}`. Update `patch` accepts the same minus `type`/`pageId`.
+animation?, keyframes?, rotation?, triggers?}`. Update `patch` accepts the same minus `type`/`pageId`.
 Host-side validation rejects: unknown/read-only keys (scripts **cannot**
 change `id`, `type`, `code`, or `codeTrigger`), non-finite numbers
 (coordinates clamp to ±100000, sizes to ≤10000), text over 5000 chars,
@@ -265,7 +295,7 @@ updates/removals of locked objects. Caps per run: **2s, 100 mutations, 500
 API calls, 100 log lines**; `animate` repeat `infinite` becomes 3.
 Mutations are transactional: they commit as **one undo step only if the
 script finishes without error**; on error/timeout/Stop they are discarded.
-Removing an object prunes its connections/steps/groups. When authoring
+Removing an object prunes its connections/steps/groups and any triggers targeting it. When authoring
 scripts for a user: keep them small and readable, prefer `studio.log` over
 silent mutation, remember the caps, and tell the user how to run/trigger
 the script — do not claim it ran unless the user ran it.

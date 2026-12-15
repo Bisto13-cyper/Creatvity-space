@@ -68,6 +68,11 @@ import {
 import { toggleMarkdownTask } from './core/markdown';
 import { connectionMounted, culledObjectIds } from './core/culling';
 import {
+  pruneDanglingTriggers,
+  remapDuplicatedTriggers,
+  resolveTriggerMotion,
+} from './core/triggers';
+import {
   boundsOf,
   enteringAtStep,
   fitCamera,
@@ -82,6 +87,7 @@ import {
   sampleToStyle,
 } from './core/animation';
 import type {
+  AnimationTrigger,
   CodeTrigger,
   Group,
   ObjectAnimation,
@@ -598,7 +604,10 @@ export default function App() {
         page.objects.filter((o) => ids.includes(o.id) && !isLocked(o)).map((o) => o.id),
       );
       if (removable.size === 0) return;
-      const remaining = page.objects.filter((o) => !removable.has(o.id));
+      const remaining = pruneDanglingTriggers(
+        page.objects.filter((o) => !removable.has(o.id)),
+        removable,
+      );
       const pruned = pruneGroups(remaining, page.groups);
       updatePage({
         ...page,
@@ -634,14 +643,19 @@ export default function App() {
         }
       }
 
-      const copies: StudioObject[] = originals.map((orig) => ({
-        ...(JSON.parse(JSON.stringify(orig)) as StudioObject),
-        id: idMap.get(orig.id)!,
-        position: { x: orig.position.x + 28, y: orig.position.y + 28 },
-        groupId: orig.groupId ? (groupMap.get(orig.groupId) ?? null) : null,
-        locked: false,
-        connections: [],
-      }));
+      const copies: StudioObject[] = originals.map((orig) =>
+        remapDuplicatedTriggers(
+          {
+            ...(JSON.parse(JSON.stringify(orig)) as StudioObject),
+            id: idMap.get(orig.id)!,
+            position: { x: orig.position.x + 28, y: orig.position.y + 28 },
+            groupId: orig.groupId ? (groupMap.get(orig.groupId) ?? null) : null,
+            locked: false,
+            connections: [],
+          },
+          idMap,
+        ),
+      );
       // Remap connections internal to the duplicated set.
       const newConnections = page.connections
         .filter((c) => idMap.has(c.fromId) && idMap.has(c.toId))
@@ -906,6 +920,28 @@ export default function App() {
       if (hasObjectMotion(obj.properties)) startPlayback([obj.id]);
     },
     [startPlayback],
+  );
+
+  /** Test-fire one ⚡ trigger in the editor (presentation semantics). */
+  const testTrigger = useCallback(
+    (obj: StudioObject, trigger: AnimationTrigger) => {
+      const resolved = resolveTriggerMotion(trigger, obj, page);
+      if (!resolved) {
+        window.alert(
+          'This trigger cannot play yet: its target is missing, or it replays ' +
+            "the target's own motion and the target has no animation/keyframes.",
+        );
+        return;
+      }
+      const startedAt = performance.now();
+      setNowMs(startedAt);
+      setPlayback({
+        ids: [resolved.target.id],
+        startedAt,
+        overrides: { [resolved.target.id]: resolved.animation },
+      });
+    },
+    [page],
   );
 
   /** Open the timeline drawer (mutually exclusive with the Code Studio). */
@@ -2856,6 +2892,7 @@ export default function App() {
           onToggleVisible={toggleObjectVisible}
           onToggleLocked={toggleObjectLocked}
           onPreviewAnimation={previewAnimation}
+          onTestTrigger={testTrigger}
           onOpenTimeline={openTimeline}
           onEditCode={openCodeStudioFor}
           onRunCode={(obj) => void runObjectCode(obj, page.id)}
