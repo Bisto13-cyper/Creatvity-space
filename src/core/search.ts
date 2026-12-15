@@ -91,6 +91,10 @@ export function buildSearchIndex(project: Project): SearchEntry[] {
     const groupById = new Map((page.groups ?? []).map((g) => [g.id, g]));
     const byId = new Map(page.objects.map((o) => [o.id, o]));
 
+    const pageGroup = page.groupId
+      ? (project.pageGroups ?? []).find((g) => g.id === page.groupId)
+      : undefined;
+    const isDocument = page.kind === 'document';
     entries.push({
       kind: 'page',
       pageId: page.id,
@@ -98,8 +102,12 @@ export function buildSearchIndex(project: Project): SearchEntry[] {
       pagePath: path,
       pageIndex,
       title: page.name,
-      body: `page ${page.objects.length} objects`,
-      icon: '📄',
+      // Note pages index their full Markdown; the folder name is indexed
+      // too, so searching a group finds the pages filed under it.
+      body: isDocument
+        ? `note page document markdown ${pageGroup ? `group ${pageGroup.name}` : ''}\n${page.markdown ?? ''}`
+        : `page ${page.objects.length} objects${pageGroup ? ` group ${pageGroup.name}` : ''}`,
+      icon: isDocument ? '📝' : '📄',
     });
 
     for (const o of page.objects) {

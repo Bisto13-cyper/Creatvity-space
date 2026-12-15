@@ -29,6 +29,8 @@ import type {
   ObjectKeyframes,
   ObjectType,
   Page,
+  PageBackground,
+  PageKind,
   Project,
   ShapeKind,
   StudioObject,
@@ -157,7 +159,24 @@ export interface PageSnapshot {
   objectCount: number;
   connectionCount: number;
   stepCount: number;
+  /** 'canvas' or 'document' (Markdown note page). Read-only. */
+  kind: PageKind;
+  /** Sidebar folder id/name when grouped, else null. Read-only. */
+  groupId: string | null;
+  groupName: string | null;
+  /** Designed background copy, when the page has one. Read-only. */
+  background?: PageBackground;
+  /**
+   * Document pages only: Markdown source, capped at
+   * SNAPSHOT_MARKDOWN_CAP chars (markdownTruncated flags the cut).
+   * Read-only — scripts cannot edit note pages.
+   */
+  markdown?: string;
+  markdownTruncated?: boolean;
 }
+
+/** Cap for document markdown exposed to sandboxed scripts. */
+export const SNAPSHOT_MARKDOWN_CAP = 20_000;
 
 export function snapshotObject(object: StudioObject, pageId: string): ObjectSnapshot {
   const p = object.properties;
@@ -194,6 +213,11 @@ export function snapshotObject(object: StudioObject, pageId: string): ObjectSnap
 }
 
 export function snapshotPage(page: Page, project?: Project): PageSnapshot {
+  const group =
+    page.groupId && project
+      ? (project.pageGroups ?? []).find((g) => g.id === page.groupId)
+      : undefined;
+  const markdown = page.kind === 'document' ? (page.markdown ?? '') : undefined;
   return {
     id: page.id,
     name: page.name,
@@ -203,6 +227,20 @@ export function snapshotPage(page: Page, project?: Project): PageSnapshot {
     objectCount: page.objects.length,
     connectionCount: page.connections.length,
     stepCount: (page.steps ?? []).length,
+    kind: page.kind ?? 'canvas',
+    groupId: page.groupId ?? null,
+    groupName: group?.name ?? null,
+    ...(page.background
+      ? { background: JSON.parse(JSON.stringify(page.background)) as PageBackground }
+      : {}),
+    ...(markdown !== undefined
+      ? {
+          markdown: markdown.slice(0, SNAPSHOT_MARKDOWN_CAP),
+          ...(markdown.length > SNAPSHOT_MARKDOWN_CAP
+            ? { markdownTruncated: true }
+            : {}),
+        }
+      : {}),
   };
 }
 
@@ -668,6 +706,11 @@ export function applyCodeMutation(
       const pageId = rawPageId === undefined ? ctx.currentPageId : rawPageId;
       if (typeof pageId !== 'string' || !project.pages.some((p) => p.id === pageId)) {
         throw new CodeApiError(`No page with id "${String(pageId)}".`);
+      }
+      if (project.pages.find((p) => p.id === pageId)?.kind === 'document') {
+        throw new CodeApiError(
+          'That page is a document (note) page — it holds Markdown, not objects. Create on a canvas page instead.',
+        );
       }
       const objectType = type as ObjectType;
       const defaults = CREATE_DEFAULTS[objectType];

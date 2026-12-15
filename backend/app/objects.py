@@ -40,6 +40,13 @@ MAX_STEP_NOTE_LENGTH = 5_000
 MAX_GROUPS_PER_PAGE = 100
 MAX_BATCH_STEPS = 50
 MAX_BATCH_GROUPS = 50
+# Page features (mirror src/core/pageFeatures.ts): designed backgrounds,
+# sidebar page groups (folders), document (Markdown note) pages.
+MAX_MARKDOWN_LENGTH = 200_000
+MAX_PAGE_GROUPS = 100
+PAGE_KINDS = ("canvas", "document")
+BACKGROUND_PATTERNS = ("dots", "grid", "lines", "none")
+DEFAULT_BACKGROUND_COLOR = "#10121d"
 
 ANIMATION_PRESETS = ("fade-in", "slide-in", "pop", "pulse", "float", "spin", "draw-on")
 EASINGS = ("linear", "ease", "ease-in", "ease-out", "ease-in-out", "bounce")
@@ -667,6 +674,7 @@ def build_object(
     project: dict[str, Any], page: dict[str, Any], raw_spec: Any, *, context: str = "object"
 ) -> dict[str, Any]:
     """Validate a create spec and build the object (not yet added to page)."""
+    require_canvas_page(page, "add objects to")
     if not isinstance(raw_spec, dict):
         raise ValidationError(f"Expected a {context} spec object, got {type(raw_spec).__name__}.")
     obj_type = raw_spec.get("type")
@@ -844,6 +852,7 @@ def _prune_groups(page: dict[str, Any]) -> None:
 def add_connection(
     page: dict[str, Any], from_id: str, to_id: str, label: Any = None
 ) -> dict[str, Any]:
+    require_canvas_page(page, "add connections to")
     objects = {o.get("id"): o for o in page.get("objects", []) or [] if isinstance(o, dict)}
     for endpoint, field in ((from_id, "from_id"), (to_id, "to_id")):
         if endpoint not in objects:
@@ -997,6 +1006,7 @@ def _build_step(
 def create_step(
     page: dict[str, Any], title: Any, object_ids: Any, note: Any = None
 ) -> dict[str, Any]:
+    require_canvas_page(page, "add story steps to")
     steps = steps_of(page)
     if len(steps) >= MAX_STEPS_PER_PAGE:
         raise ValidationError(
@@ -1244,6 +1254,7 @@ def create_group(
     visible: Any = None,
     locked: Any = None,
 ) -> dict[str, Any]:
+    require_canvas_page(page, "add object groups to")
     if len(groups_of(page)) >= MAX_GROUPS_PER_PAGE:
         raise ValidationError(
             f'Page "{page.get("name")}" already has {len(groups_of(page))} groups '
@@ -1591,9 +1602,191 @@ def add_diagram(
 # --- Pages ------------------------------------------------------------------
 
 
-def create_page(
-    project: dict[str, Any], name: Any, parent_page_id: str | None = None
+# --- Page features: backgrounds, page groups, document pages -----------------
+# Additive format-v1 fields mirroring src/core/pageFeatures.ts. A page
+# without background/groupId/kind and a project without pageGroups behave
+# exactly as before. Groups (sidebar folders) are organizational only and
+# orthogonal to parentPageId nesting; presentation/search order never
+# changes. Document pages hold Markdown and keep objects/connections/steps
+# empty; kind is chosen at creation (no conversion).
+
+
+def is_document_page(page: dict[str, Any]) -> bool:
+    return page.get("kind") == "document"
+
+
+def require_canvas_page(page: dict[str, Any], action: str) -> None:
+    if is_document_page(page):
+        raise ValidationError(
+            f'Page "{page.get("name")}" is a document (note) page — it holds '
+            f"Markdown, so you cannot {action} it. Use a canvas page, or "
+            "update_page with markdown to edit the note."
+        )
+
+
+def validate_background(value: Any) -> dict[str, Any] | None:
+    """A background object, or None to clear (classic studio look).
+
+    Shape: {color, pattern: dots|grid|lines|none, patternColor?,
+    gradient?: {from, to, angle}}. Partial objects default color to the
+    classic canvas color and pattern to "none" (an explicit background is
+    plain unless a pattern is asked for) — same rules as the frontend.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValidationError(
+            '"background" must be an object like {"color": "#171d38", '
+            '"pattern": "dots", "gradient": {"from": "#171d38", "to": '
+            '"#0c0f1e", "angle": 135}}, or null to clear it.'
+        )
+    unknown = set(value) - {"color", "pattern", "patternColor", "pattern_color", "gradient"}
+    if unknown:
+        raise ValidationError(
+            f'Unknown background field(s): {", ".join(sorted(unknown))}. '
+            "Valid: color, pattern, patternColor, gradient."
+        )
+    background: dict[str, Any] = {
+        "color": _validate_color(value["color"], "background.color")
+        if value.get("color") is not None
+        else DEFAULT_BACKGROUND_COLOR,
+        "pattern": "none",
+    }
+    pattern = value.get("pattern")
+    if pattern is not None:
+        if pattern not in BACKGROUND_PATTERNS:
+            raise ValidationError(
+                f'"background.pattern" must be one of: {", ".join(BACKGROUND_PATTERNS)}.'
+            )
+        background["pattern"] = pattern
+    pattern_color = value.get("patternColor", value.get("pattern_color"))
+    if pattern_color is not None:
+        background["patternColor"] = _validate_color(
+            pattern_color, "background.patternColor"
+        )
+    gradient = value.get("gradient")
+    if gradient is not None:
+        if not isinstance(gradient, dict) or "from" not in gradient or "to" not in gradient:
+            raise ValidationError(
+                '"background.gradient" must be {"from": color, "to": color, '
+                '"angle": degrees} or null.'
+            )
+        angle = gradient.get("angle", 135)
+        angle = _finite(angle, "background.gradient.angle")
+        background["gradient"] = {
+            "from": _validate_color(gradient["from"], "background.gradient.from"),
+            "to": _validate_color(gradient["to"], "background.gradient.to"),
+            "angle": angle % 360,
+        }
+    return background
+
+
+def validate_markdown(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValidationError('"markdown" must be a string.')
+    if len(value) > MAX_MARKDOWN_LENGTH:
+        raise ValidationError(
+            f'"markdown" is too long ({len(value)} chars; max {MAX_MARKDOWN_LENGTH}).'
+        )
+    return value
+
+
+def page_groups_of(project: dict[str, Any]) -> list[dict[str, Any]]:
+    return [g for g in project.get("pageGroups", []) or [] if isinstance(g, dict)]
+
+
+def find_page_group(project: dict[str, Any], group_id: str) -> dict[str, Any]:
+    for group in page_groups_of(project):
+        if group.get("id") == group_id:
+            return group
+    known = ", ".join(
+        f"{g.get('id')} ({g.get('name')})" for g in page_groups_of(project)
+    ) or "none yet — create one with create_page_group"
+    raise ValidationError(f'Page group "{group_id}" not found. Page groups: {known}.')
+
+
+def page_group_view(project: dict[str, Any], group: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": group.get("id"),
+        "name": group.get("name"),
+        "color": group.get("color"),
+        "collapsed": group.get("collapsed") is True,
+        "pageCount": sum(
+            1 for p in pages_of(project) if p.get("groupId") == group.get("id")
+        ),
+        "pageIds": [
+            p.get("id") for p in pages_of(project) if p.get("groupId") == group.get("id")
+        ],
+    }
+
+
+def create_page_group(
+    project: dict[str, Any], name: Any, color: Any = None
 ) -> dict[str, Any]:
+    groups = project.setdefault("pageGroups", [])
+    if len(page_groups_of(project)) >= MAX_PAGE_GROUPS:
+        raise ValidationError(f"A project can have at most {MAX_PAGE_GROUPS} page groups.")
+    group: dict[str, Any] = {"id": uid("pagegroup"), "name": validate_name(name, "group name")}
+    if color is not None:
+        group["color"] = _validate_color(color, "color")
+    groups.append(group)
+    return group
+
+
+def update_page_group(
+    project: dict[str, Any],
+    group: dict[str, Any],
+    *,
+    name: Any = None,
+    color: Any = None,
+    collapsed: Any = None,
+) -> dict[str, Any]:
+    if name is not None:
+        group["name"] = validate_name(name, "group name")
+    if color is not None:
+        group["color"] = _validate_color(color, "color")
+    if collapsed is not None:
+        if not isinstance(collapsed, bool):
+            raise ValidationError('"collapsed" must be true or false.')
+        if collapsed:
+            group["collapsed"] = True
+        else:
+            group.pop("collapsed", None)
+    return group
+
+
+def delete_page_group(project: dict[str, Any], group: dict[str, Any]) -> dict[str, Any]:
+    """Delete a folder; its pages become ungrouped, never deleted."""
+    ungrouped = []
+    for page in pages_of(project):
+        if page.get("groupId") == group.get("id"):
+            page.pop("groupId", None)
+            ungrouped.append(page.get("id"))
+    project["pageGroups"] = [
+        g for g in project.get("pageGroups", []) or [] if g.get("id") != group.get("id")
+    ]
+    return {"ungroupedPageIds": ungrouped}
+
+
+_UNSET = object()
+
+
+def create_page(
+    project: dict[str, Any],
+    name: Any,
+    parent_page_id: str | None = None,
+    *,
+    kind: Any = None,
+    markdown: Any = None,
+    background: Any = None,
+    group_id: str | None = None,
+) -> dict[str, Any]:
+    if kind is not None and kind not in PAGE_KINDS:
+        raise ValidationError(f'"kind" must be one of: {", ".join(PAGE_KINDS)}.')
+    if markdown is not None and kind != "document":
+        raise ValidationError(
+            '"markdown" only applies to document pages; pass kind="document".'
+        )
     page: dict[str, Any] = {
         "id": uid("page"),
         "name": validate_name(name, "page name"),
@@ -1602,6 +1795,16 @@ def create_page(
         "groups": [],
         "steps": [],
     }
+    if kind == "document":
+        page["kind"] = "document"
+        page["markdown"] = validate_markdown(markdown) if markdown is not None else ""
+    if background is not None:
+        validated = validate_background(background)
+        if validated is not None:
+            page["background"] = validated
+    if group_id:
+        find_page_group(project, group_id)  # raises with the group list
+        page["groupId"] = group_id
     if parent_page_id:
         parent = find_page(project, parent_page_id)
         if page_depth(project, parent) >= MAX_PAGE_DEPTH:
@@ -1612,6 +1815,53 @@ def create_page(
         page["parentPageId"] = parent_page_id
     project.setdefault("pages", []).append(page)
     return page
+
+
+def update_page(
+    project: dict[str, Any],
+    page: dict[str, Any],
+    *,
+    name: Any = None,
+    background: Any = _UNSET,
+    markdown: Any = _UNSET,
+    group_id: Any = _UNSET,
+) -> dict[str, Any]:
+    """Patch page settings. _UNSET = leave alone; background/group_id accept
+    None to clear. Markdown only on document pages; kind never converts."""
+    if name is not None:
+        page["name"] = validate_name(name, "page name")
+    if background is not _UNSET:
+        validated = validate_background(background)
+        if validated is None:
+            page.pop("background", None)
+        else:
+            page["background"] = validated
+    if markdown is not _UNSET:
+        if not is_document_page(page):
+            raise ValidationError(
+                f'Page "{page.get("name")}" is a canvas page; markdown belongs '
+                'to document pages (create_page with kind="document"). '
+                "Page kind cannot be converted."
+            )
+        page["markdown"] = validate_markdown(markdown)
+    if group_id is not _UNSET:
+        if group_id is None:
+            page.pop("groupId", None)
+        else:
+            find_page_group(project, group_id)
+            page["groupId"] = group_id
+    return page
+
+
+def page_view(project: dict[str, Any], page: dict[str, Any]) -> dict[str, Any]:
+    """Full page detail for get_page: summary fields + markdown/background."""
+    summary = next(
+        (s for s in page_summaries(project) if s["id"] == page.get("id")), {}
+    )
+    view = dict(summary)
+    if is_document_page(page):
+        view["markdown"] = page.get("markdown") or ""
+    return view
 
 
 def delete_page(project: dict[str, Any], page: dict[str, Any]) -> dict[str, Any]:
@@ -1719,44 +1969,41 @@ def page_summaries(project: dict[str, Any]) -> list[dict[str, Any]]:
         by_parent.setdefault(parent if isinstance(parent, str) else None, []).append(page)
     ordered: list[dict[str, Any]] = []
     seen: set[str] = set()
+    group_names = {g.get("id"): g.get("name") for g in page_groups_of(project)}
+
+    def summary(page: dict[str, Any], depth: int) -> dict[str, Any]:
+        return {
+            "id": page.get("id"),
+            "name": page.get("name"),
+            "parentPageId": page.get("parentPageId"),
+            "path": paths.get(page.get("id"), page.get("name")),
+            "depth": depth,
+            "kind": "document" if is_document_page(page) else "canvas",
+            "groupId": page.get("groupId"),
+            "groupName": group_names.get(page.get("groupId")),
+            "background": page.get("background"),
+            "markdownChars": len(page.get("markdown") or "")
+            if is_document_page(page)
+            else None,
+            "objectCount": len(page.get("objects", []) or []),
+            "connectionCount": len(page.get("connections", []) or []),
+            "stepCount": len(page.get("steps", []) or []),
+            "groupCount": len(page.get("groups", []) or []),
+        }
 
     def walk(parent_id: str | None, depth: int) -> None:
         for page in by_parent.get(parent_id, []):
             if page.get("id") in seen:
                 continue
             seen.add(page.get("id"))
-            ordered.append(
-                {
-                    "id": page.get("id"),
-                    "name": page.get("name"),
-                    "parentPageId": page.get("parentPageId"),
-                    "path": paths.get(page.get("id"), page.get("name")),
-                    "depth": depth,
-                    "objectCount": len(page.get("objects", []) or []),
-                    "connectionCount": len(page.get("connections", []) or []),
-                    "stepCount": len(page.get("steps", []) or []),
-                    "groupCount": len(page.get("groups", []) or []),
-                }
-            )
+            ordered.append(summary(page, depth))
             walk(page.get("id"), depth + 1)
 
     walk(None, 1)
     for page in pages:  # cycle/dangling leftovers stay visible, never lost
         if page.get("id") not in seen:
             seen.add(page.get("id"))
-            ordered.append(
-                {
-                    "id": page.get("id"),
-                    "name": page.get("name"),
-                    "parentPageId": page.get("parentPageId"),
-                    "path": paths.get(page.get("id"), page.get("name")),
-                    "depth": 1,
-                    "objectCount": len(page.get("objects", []) or []),
-                    "connectionCount": len(page.get("connections", []) or []),
-                    "stepCount": len(page.get("steps", []) or []),
-                    "groupCount": len(page.get("groups", []) or []),
-                }
-            )
+            ordered.append(summary(page, 1))
     return ordered
 
 
@@ -1800,5 +2047,8 @@ def project_summary(project: dict[str, Any]) -> dict[str, Any]:
         "connectionCount": sum(p["connectionCount"] for p in pages),
         "stepCount": sum(p["stepCount"] for p in pages),
         "groupCount": sum(p["groupCount"] for p in pages),
+        "pageGroups": [
+            page_group_view(project, g) for g in page_groups_of(project)
+        ],
         "pages": pages,
     }

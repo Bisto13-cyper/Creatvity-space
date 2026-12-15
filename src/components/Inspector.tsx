@@ -7,6 +7,7 @@ import type {
   Connection,
   EasingName,
   Page,
+  PageBackground,
   StudioObject,
 } from '../core/types';
 import { ANIMATION_PRESETS, EASING_NAMES, defaultAnimation, keyframeCount, presetToKeyframes } from '../core/animation';
@@ -32,6 +33,7 @@ import {
 import type { AnimationClipboardApi } from '../core/useAnimationLibrary';
 import { AnimationLibraryMenu } from './AnimationLibraryMenu';
 import { CollapsibleSection } from './CollapsibleSection';
+import { PageSettings } from './PageSettings';
 
 interface Props {
   /** Currently selected objects (0, 1, or many). */
@@ -84,6 +86,10 @@ interface Props {
   ) => void;
   /** Several object edits as one undo step. */
   onChangeMany: (objects: StudioObject[], coalesceKey?: string) => void;
+  /** Page settings (nothing selected): rename, background, folder. */
+  onRenamePage: (pageId: string, name: string) => void;
+  onBackgroundChange: (background: PageBackground | undefined, coalesceKey?: string) => void;
+  onMovePageToGroup: (pageId: string, groupId: string | null) => void;
 }
 
 function labelFor(page: Page, id: string): string {
@@ -173,16 +179,16 @@ export function Inspector(p: Props) {
     );
   }
   if (!o) {
+    // Nothing selected: page settings (name, folder, designed background).
     return (
       <aside className="inspector">
-        <p className="muted">
-          Select an object to edit its properties, duplicate it, change its layer,
-          or connect it to another object.
-        </p>
-        <p className="muted">
-          Page “{p.page.name}” · {p.page.objects.length} objects ·{' '}
-          {p.page.connections.length} connections
-        </p>
+        <PageSettings
+          page={p.page}
+          project={p.project}
+          onRenamePage={p.onRenamePage}
+          onBackgroundChange={p.onBackgroundChange}
+          onMoveToGroup={p.onMovePageToGroup}
+        />
       </aside>
     );
   }

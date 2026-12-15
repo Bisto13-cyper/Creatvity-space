@@ -2,6 +2,14 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { Project } from '../core/types';
 import { highlightSegments, queryTerms, searchProject, type SearchResult } from '../core/search';
 import { ApiError, type LibrarySearchMatch, type LibrarySearchResult } from '../core/api';
+import {
+  RECENT_COMMANDS_KEY,
+  parseRecentCommands,
+  pushRecentCommand,
+  rankCommands,
+  recentCommandList,
+  type Command,
+} from '../core/commands';
 
 interface Props {
   project: Project;
@@ -11,6 +19,10 @@ interface Props {
   onJump: (result: SearchResult) => void;
   searchLibrary: (query: string) => Promise<LibrarySearchResult[]>;
   onLibraryJump: (projectId: string, match: LibrarySearchMatch) => void;
+  /** Command-palette registry (core/commands.ts), wired in App. */
+  commands?: Command[];
+  /** Prefill, e.g. '>' from the toolbar Commands button (touch users). */
+  initialQuery?: string;
 }
 
 type Scope = 'project' | 'library';
@@ -39,7 +51,7 @@ function Segments({ text, terms }: { text: string; terms: string[] }) {
  * React text nodes only — content markup is never interpreted.
  */
 export function SearchOverlay(p: Props) {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(p.initialQuery ?? '');
   const [scope, setScope] = useState<Scope>('project');
   const [active, setActive] = useState(0);
   const [libraryResults, setLibraryResults] = useState<LibrarySearchResult[] | null>(null);
@@ -52,6 +64,29 @@ export function SearchOverlay(p: Props) {
     () => (scope === 'project' ? searchProject(p.project, query) : []),
     [scope, p.project, query],
   );
+
+  /* ----- command palette: '>' prefix = commands only; otherwise matching
+     commands appear as a section above project search results. ----- */
+  const commandMode = query.trimStart().startsWith('>');
+  const commandQuery = commandMode ? query.trimStart().slice(1).trim() : query.trim();
+  const [recents, setRecents] = useState<string[]>(() => {
+    try { return parseRecentCommands(localStorage.getItem(RECENT_COMMANDS_KEY)); }
+    catch { return []; }
+  });
+  const recentCommands = useMemo(
+    () => recentCommandList(recents, p.commands ?? []),
+    [recents, p.commands],
+  );
+  const commandResults = useMemo(() => {
+    const all = p.commands ?? [];
+    if (commandMode && !commandQuery) {
+      const recentIds = new Set(recentCommands.map((c) => c.id));
+      return [...recentCommands, ...all.filter((c) => !recentIds.has(c.id))];
+    }
+    if (!commandQuery) return [];
+    return rankCommands(commandQuery, all, commandMode ? 40 : 6);
+  }, [p.commands, commandMode, commandQuery, recentCommands]);
+  const showCommands = (scope === 'project' || commandMode) && commandResults.length > 0;
 
   /** Flattened library matches for keyboard navigation. */
   const libraryFlat = useMemo(
@@ -75,7 +110,7 @@ export function SearchOverlay(p: Props) {
     [libraryResults],
   );
 
-  const flatCount = scope === 'project' ? projectResults.length : libraryFlat.length;
+  const flatCount = commandMode ? commandResults.length : scope === 'project' ? (showCommands ? commandResults.length : 0) + projectResults.length : libraryFlat.length;
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -119,9 +154,22 @@ export function SearchOverlay(p: Props) {
       ?.scrollIntoView({ block: 'nearest' });
   }, [active]);
 
+  const runCommand = (command: Command) => {
+    if (command.disabledReason) return;
+    const next = pushRecentCommand(recents, command.id);
+    setRecents(next);
+    try { localStorage.setItem(RECENT_COMMANDS_KEY, JSON.stringify(next)); } catch { /* private mode */ }
+    p.onClose();
+    command.run();
+  };
+
   const choose = (index: number) => {
-    if (scope === 'project') {
-      const r = projectResults[index];
+    if (commandMode || scope === 'project') {
+      if (showCommands && index < commandResults.length) {
+        runCommand(commandResults[index]);
+        return;
+      }
+      const r = projectResults[index - (showCommands ? commandResults.length : 0)];
       if (r) p.onJump(r);
     } else {
       const item = libraryFlat[index];
@@ -177,7 +225,7 @@ export function SearchOverlay(p: Props) {
             className="search-input"
             type="text"
             value={query}
-            placeholder="Search objects, notes, pages, steps…"
+            placeholder="Search objects, notes, pages…  ·  > for commands"
             onChange={(e) => setQuery(e.target.value)}
           />
           <kbd>esc</kbd>
@@ -196,8 +244,12 @@ export function SearchOverlay(p: Props) {
             In library{p.backendOnline === false ? ' (offline)' : ''}
           </button>
           <span className="search-count">
-            {terms.length === 0
-              ? 'Type to search — multiple words must all match'
+            {commandMode
+              ? commandQuery
+                ? `${commandResults.length} command${commandResults.length === 1 ? '' : 's'}`
+                : 'Commands — recent first'
+              : terms.length === 0
+              ? 'Type to search — multiple words must all match · > commands'
               : scope === 'project'
                 ? `${projectResults.length} result${projectResults.length === 1 ? '' : 's'}`
                 : libraryState === 'loading'
@@ -209,20 +261,55 @@ export function SearchOverlay(p: Props) {
         </div>
 
         <div className="search-results" ref={listRef}>
-          {scope === 'project' && terms.length > 0 && projectResults.length === 0 && (
+          {showCommands && (
+            <div className="search-section">
+              <div className="search-section-title">
+                ⌘ {commandMode && !commandQuery && recentCommands.length > 0 ? 'Recent & all commands' : 'Commands'}
+              </div>
+              {commandResults.map((command, index) => (
+                <button
+                  key={command.id}
+                  data-search-index={index}
+                  data-command-id={command.id}
+                  aria-disabled={!!command.disabledReason}
+                  className={`search-result ${index === active ? 'is-active' : ''} ${command.disabledReason ? 'is-disabled' : ''}`}
+                  onMouseEnter={() => setActive(index)}
+                  onClick={() => choose(index)}
+                >
+                  <span className="search-result-icon" aria-hidden>{command.icon ?? '⌘'}</span>
+                  <span className="search-result-main">
+                    <span className="search-result-title">
+                      {command.title}
+                      {commandMode && !commandQuery && index < recentCommands.length && (
+                        <span className="search-badge">recent</span>
+                      )}
+                    </span>
+                    {command.disabledReason && (
+                      <span className="search-result-snippet">{command.disabledReason}</span>
+                    )}
+                  </span>
+                  {command.shortcut && <kbd className="command-shortcut">{command.shortcut}</kbd>}
+                </button>
+              ))}
+            </div>
+          )}
+          {commandMode && commandResults.length === 0 && (
+            <p className="search-empty">No commands match “{commandQuery}”.</p>
+          )}
+          {scope === 'project' && !commandMode && terms.length > 0 && projectResults.length === 0 && !showCommands && (
             <p className="search-empty">No matches in this project for “{query.trim()}”.</p>
           )}
-          {scope === 'project' &&
+          {scope === 'project' && !commandMode &&
             projectSections.map((section) => (
               <div key={section.pageId} className="search-section">
                 <div className="search-section-title">📄 {section.pageName}</div>
                 {section.items.map(({ r, index }) => (
                   <button
                     key={`${r.kind}-${r.objectId ?? r.stepId ?? r.connectionId ?? r.groupId ?? r.pageId}-${index}`}
-                    data-search-index={index}
-                    className={`search-result ${index === active ? 'is-active' : ''}`}
-                    onMouseEnter={() => setActive(index)}
-                    onClick={() => choose(index)}
+                    data-search-index={index + (showCommands ? commandResults.length : 0)}
+                    className={`search-result ${index + (showCommands ? commandResults.length : 0) === active ? 'is-active' : ''}`}
+                    onMouseEnter={() => setActive(index + (showCommands ? commandResults.length : 0))}
+                    onClick={() => choose(index + (showCommands ? commandResults.length : 0))}
                   >
                     <span className="search-result-icon" aria-hidden>{r.icon}</span>
                     <span className="search-result-main">
@@ -246,16 +333,16 @@ export function SearchOverlay(p: Props) {
               </div>
             ))}
 
-          {scope === 'library' && p.backendOnline === false && (
+          {scope === 'library' && !commandMode && p.backendOnline === false && (
             <p className="search-empty">
               ⚠ Backend offline — library search needs the local backend running.
               “In this project” search works offline.
             </p>
           )}
-          {scope === 'library' && p.backendOnline !== false && libraryState === 'error' && (
+          {scope === 'library' && !commandMode && p.backendOnline !== false && libraryState === 'error' && (
             <p className="search-empty">Library search failed — is the backend still running?</p>
           )}
-          {scope === 'library' &&
+          {scope === 'library' && !commandMode &&
             p.backendOnline !== false &&
             terms.length > 0 &&
             libraryState !== 'loading' &&
@@ -263,7 +350,7 @@ export function SearchOverlay(p: Props) {
             libraryResults.length === 0 && (
               <p className="search-empty">No library projects match “{query.trim()}”.</p>
             )}
-          {scope === 'library' &&
+          {scope === 'library' && !commandMode &&
             (libraryResults ?? []).map((result) => (
               <div key={result.projectId} className="search-section">
                 <div className="search-section-title">
@@ -298,7 +385,7 @@ export function SearchOverlay(p: Props) {
               </div>
             ))}
         </div>
-        <div className="search-footer">↑↓ navigate · Enter jump · Esc close</div>
+        <div className="search-footer">↑↓ navigate · Enter {commandMode ? 'run' : 'jump / run'} · &gt; commands · Esc close</div>
       </div>
     </div>
   );

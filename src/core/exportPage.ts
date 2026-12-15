@@ -1,5 +1,6 @@
 import { parseAssetRef } from './assets';
 import { strokePath } from './drawing';
+import { isDocumentPage, pageBackgroundSvg } from './pageFeatures';
 import type { Page, Project, StudioObject } from './types';
 
 /**
@@ -205,9 +206,56 @@ export interface PageSvgOptions {
   imageSrcOverrides?: Map<string, string>;
 }
 
+/**
+ * SVG for a document (note) page: an honest rendered-text approximation —
+ * title + Markdown as wrapped plain text on the page background. It is a
+ * picture of the note, not the note; the Export menu's Download .md is
+ * the faithful source export. Very long notes are truncated with a note.
+ */
+function documentPageToSvg(project: Project, page: Page, options: PageSvgOptions): string {
+  const width = 960;
+  const pad = 64;
+  const plain = markdownToPlainText(page.markdown ?? '');
+  const allLines = wrapText(plain, 92);
+  const maxLines = 160;
+  const lines = allLines.slice(0, maxLines);
+  const truncated = allLines.length > maxLines;
+  const lineHeight = 26;
+  const height = Math.max(320, pad * 2 + 64 + lines.length * lineHeight + 40);
+  const bg = pageBackgroundSvg(
+    page.background,
+    { x: 0, y: 0, width, height },
+    escapeXml,
+    'ves-page-bg',
+    options.background ?? '#10121d',
+  );
+  const tspans = lines
+    .map(
+      (line, i) =>
+        `<tspan x="${pad}" y="${num(pad + 84 + i * lineHeight)}">${escapeXml(line) || ' '}</tspan>`,
+    )
+    .join('');
+  return [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${num(height)}" viewBox="0 0 ${width} ${num(height)}">`,
+    `<title>${escapeXml(project.name)} — ${escapeXml(page.name)}</title>`,
+    bg.defs ? `<defs>${bg.defs}</defs>` : '',
+    bg.body,
+    `<text x="${pad}" y="${num(pad + 36)}" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="34" font-weight="700" fill="#f4f4f8">📝 ${escapeXml(page.name)}</text>`,
+    `<text font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="17" fill="#dfe3f5">${tspans}</text>`,
+    truncated
+      ? `<text x="${pad}" y="${num(height - 28)}" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#9aa0b8">… truncated in SVG export — use Download .md for the full note.</text>`
+      : '',
+    `</svg>`,
+    '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 /** Serialize one page to a standalone SVG document string. */
 export function pageToSvg(project: Project, page: Page, options: PageSvgOptions = {}): string {
-  const background = options.background ?? '#10121d';
+  if (isDocumentPage(page)) return documentPageToSvg(project, page, options);
   const padding = options.padding ?? 48;
   const groupById = new Map(page.groups.map((g) => [g.id, g]));
   const visible = page.objects.filter(
@@ -262,12 +310,22 @@ export function pageToSvg(project: Project, page: Page, options: PageSvgOptions 
         : svg;
     })
     .join('\n');
+  // Designed page background (gradient/pattern defs + rects); without one
+  // this is the classic solid rect. options.background only overrides the
+  // no-background fallback color.
+  const bg = pageBackgroundSvg(
+    page.background,
+    { x: viewX, y: viewY, width: viewW, height: viewH },
+    escapeXml,
+    'ves-page-bg',
+    options.background ?? '#10121d',
+  );
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="http://www.w3.org/2000/svg" width="${num(viewW)}" height="${num(viewH)}" viewBox="${num(viewX)} ${num(viewY)} ${num(viewW)} ${num(viewH)}">`,
     `<title>${escapeXml(project.name)} — ${escapeXml(page.name)}</title>`,
-    `<defs><marker id="ves-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9db4ff"/></marker></defs>`,
-    `<rect x="${num(viewX)}" y="${num(viewY)}" width="${num(viewW)}" height="${num(viewH)}" fill="${escapeXml(background)}"/>`,
+    `<defs><marker id="ves-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9db4ff"/></marker>${bg.defs}</defs>`,
+    bg.body,
     connections,
     objects,
     `</svg>`,

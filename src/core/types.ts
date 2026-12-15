@@ -284,6 +284,45 @@ export interface PresentationStep {
   note?: string;
 }
 
+/** Page background pattern (see core/pageFeatures.ts). */
+export type PageBackgroundPattern = 'dots' | 'grid' | 'lines' | 'none';
+
+/**
+ * Designed page background. Additive optional field: absent = the classic
+ * studio look (dark #10121d + dots in the editor, slightly darker stage in
+ * presentation), so older v1 files render exactly as before.
+ * - `color` is the base fill (also the fallback under a gradient).
+ * - `pattern` overlays dots/grid/lines; when a background object is present
+ *   but `pattern` is omitted on import it defaults to 'none' (an explicit
+ *   background means "plain unless a pattern is asked for").
+ * - `gradient` (from → to at `angle` degrees, CSS convention: 0 = to top,
+ *   90 = to right) replaces the flat fill; the pattern draws over it.
+ */
+export interface PageBackground {
+  color: string;
+  pattern: PageBackgroundPattern;
+  patternColor?: string;
+  gradient?: { from: string; to: string; angle: number };
+}
+
+/**
+ * A sidebar folder for pages (project.pageGroups). Orthogonal to nesting
+ * (parentPageId): a page has at most one group AND at most one parent, and
+ * neither implies the other. Groups are organizational only — presentation
+ * and search order stay the depth-first page order. See README.
+ */
+export interface PageGroup {
+  id: string;
+  name: string;
+  /** Color dot in the sidebar header (CSS color). */
+  color?: string;
+  /** Sidebar section collapsed. Default false. */
+  collapsed?: boolean;
+}
+
+/** Canvas pages hold objects; document pages hold Markdown (a note page). */
+export type PageKind = 'canvas' | 'document';
+
 export interface Page {
   id: string;
   name: string;
@@ -293,6 +332,22 @@ export interface Page {
    * core/pages.ts). Additive optional field: older v1 files are flat.
    */
   parentPageId?: string | null;
+  /**
+   * Sidebar folder this page belongs to (project.pageGroups), or
+   * absent/null when ungrouped. Orthogonal to parentPageId nesting.
+   * Dangling ids are pruned on import. Additive optional field.
+   */
+  groupId?: string | null;
+  /** Designed background; absent = classic studio look. Additive. */
+  background?: PageBackground;
+  /**
+   * 'canvas' (default/absent) holds objects; 'document' is a Markdown note
+   * page whose content is `markdown` and whose objects/connections/steps
+   * stay empty. Kind is chosen at creation; there is no conversion.
+   */
+  kind?: PageKind;
+  /** Markdown source for kind === 'document' (capped at 200,000 chars). */
+  markdown?: string;
   objects: StudioObject[];
   connections: Connection[];
   /** Groups on this page. Members reference a group via StudioObject.groupId. */
@@ -310,6 +365,11 @@ export interface Project {
   createdAt: string;
   updatedAt: string;
   pages: Page[];
+  /**
+   * Sidebar page folders (see PageGroup). Additive optional field: absent
+   * in older v1 files = no folders, flat page list as before.
+   */
+  pageGroups?: PageGroup[];
   activePageId: string;
   /**
    * Project-level JavaScript (Phase 6), run on demand from the Code Studio

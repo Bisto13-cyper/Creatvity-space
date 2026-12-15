@@ -24,6 +24,9 @@ are in workspace units; `position` is the object's top-left corner.
   "createdAt": "ISO-8601",
   "updatedAt": "ISO-8601",               // update when you modify
   "activePageId": "page-xxxxxxxx",       // must reference an existing page
+  "pageGroups": [                        // optional sidebar folders (see below)
+    { "id": "pagegroup-…", "name": "Story", "color": "#7c5cff", "collapsed": false }
+  ],
   "code": "studio.log('hi')",            // optional project script (Code Studio,
                                          // ≤50k chars; inert data, see below)
   "pages": [
@@ -32,6 +35,18 @@ are in workspace units; `position` is the object's top-left corner.
       "name": "Page name",
       "parentPageId": "page-…", // optional: nest inside that page (absent/null
                                 // = top level). Max depth 8; no cycles.
+      "groupId": "pagegroup-…", // optional: sidebar folder (project.pageGroups);
+                                // orthogonal to nesting, organizational only
+      "background": {            // optional designed background (absent =
+        "color": "#171d38",      //   classic dark dotted look)
+        "pattern": "dots",       // dots | grid | lines | none
+        "patternColor": "rgba(148, 163, 255, 0.2)",
+        "gradient": { "from": "#171d38", "to": "#0c0f1e", "angle": 135 }
+      },
+      "kind": "document",        // optional; absent/"canvas" = object page.
+                                // "document" = Markdown note page:
+      "markdown": "# Notes…",    //   document pages only (≤200k chars);
+                                //   objects/connections/steps stay empty
       "objects": [ /* StudioObject[] — array order = layer order (later = on top) */ ],
       "connections": [ /* Connection[] */ ],
       "groups": [ /* Group[] — may be absent in older v1 files; treat as [] */ ],
@@ -136,6 +151,43 @@ are in workspace units; `position` is the object's top-left corner.
 - When creating a nested explanation, prefer: create the child page with
   `parentPageId` set, then add/link a container portal on the parent page
   whose text invites the dive (e.g. "⤵ Dive inside DNS").
+
+### Page backgrounds, page folders & note pages
+
+- **Background** (`page.background`, additive): `{color, pattern:
+  dots|grid|lines|none, patternColor?, gradient?: {from, to, angle}}`.
+  Absent = classic dark dotted look (editor `#10121d`, stage `#0d0f1a`).
+  A present-but-partial background defaults `color` to `#10121d` and
+  `pattern` to `"none"` (explicit background = plain unless a pattern is
+  asked for). Angle is CSS degrees (0 = to top, 90 = to right), normalized
+  mod 360. Renders in editor (pattern pans/zooms with the world),
+  presentation, and SVG/PNG export. Keep text contrast in mind: light
+  backgrounds need dark text objects. Invalid colors/patterns/gradients
+  are repaired with warnings on import; MCP rejects them with fix-it
+  messages.
+- **Page folders** (`project.pageGroups`: `{id, name, color?,
+  collapsed?}`, max 100; `page.groupId` files a page): organizational
+  only, **orthogonal to `parentPageId` nesting** — neither implies the
+  other, and presentation/search order is always depth-first page order,
+  never folder order. Sidebar shows each page exactly once in its own
+  folder's section (nesting indent preserved; a page whose parent is in
+  another folder is promoted within its section). Deleting a folder
+  ungroups its pages, never deletes them. Duplicate folder ids: first
+  wins on import; dangling `groupId`s are pruned with a warning. Do not
+  confuse with object `groups` (per-page object bundles).
+- **Note pages** (`kind: "document"` + `markdown`, ≤200,000 chars):
+  hold Markdown instead of objects — `objects`/`connections`/`steps`
+  stay empty and stray canvas content is dropped on import with a
+  warning; canvas pages drop stray `markdown`. Kind is set at creation;
+  **there is no conversion** — never flip `kind` on an existing page.
+  Note pages nest/file/present like other pages (one readable slide;
+  sheet clicks select text, margins/keys advance), are full-text
+  searchable, and export faithfully as `.md` (SVG/PNG are text
+  pictures). Agents: `create_page` kind/markdown, `get_page`,
+  `update_page` markdown; object/connection/step/group creation on a
+  note page is rejected. Code Studio snapshots expose `kind`,
+  `groupId`/`groupName`, `background`, and read-only `markdown` capped
+  at 20,000 chars (`markdownTruncated` flags the cut).
 
 ### Images & assets
 
@@ -398,19 +450,26 @@ identity as data to keep, not delete (import normalizes it to
 If you are connected through the studio's MCP server
 (`backend/mcp_server.py` — stdio, or streamable HTTP at `/mcp`), use its
 tools instead of hand-editing JSON: they enforce every rule in this file
-server-side. 37 tools; `get_project` summaries carry step/group counts.
+server-side. 43 tools; `get_project` summaries carry step/group counts
+and page folders.
 
 - Start with `get_studio_guide` (or the `studio://guide` resource) if you
   have not seen the object model.
 - Read (`read` scope): `list_projects`, `get_project` (summary or
-  `full=true`), `list_pages`, `list_objects`, `get_object`,
+  `full=true`), `list_pages` (kind/folder/background per page),
+  `get_page` (full detail incl. note Markdown), `list_page_groups`,
+  `list_objects`, `get_object`,
   `list_connections`, `list_steps`, `list_groups`, `search_library`,
   `export_project`, `backup_library`, `list_assets` (metadata +
   reference counts). `studio://projects/{id}` serves the
   full document.
 - Build (`write` scope): `create_project` (`blank`/`starter`),
   `create_page` (nest with `parent_page_id`, then add a portal
-  container), `create_object`, `update_object`, and especially
+  container; or `kind="document"` + `markdown` for a note page;
+  `background` and `group_id` file/design it), `update_page`
+  (name/background/markdown/folder; `clear_background`/`ungroup` to
+  clear), `create_page_group`/`update_page_group` (sidebar folders),
+  `create_object`, `update_object`, and especially
   **`create_diagram`** — objects with `temp_id`s plus connections, story
   `steps` ({title, object_temp_ids/object_ids, note?}), and `groups`
   ({name, object_temp_ids/object_ids}) referencing them, validated
@@ -435,7 +494,8 @@ server-side. 37 tools; `get_project` summaries carry step/group counts.
   regrouped.
 - Destructive tools (`admin` scope: `delete_project`, `delete_page`,
   `delete_object`, `delete_connection`, `delete_step`,
-  `restore_backup`, `delete_asset`) do nothing without `confirm=true`.
+  `delete_page_group`, `restore_backup`, `delete_asset`) do nothing
+  without `confirm=true`. `delete_page_group` only ungroups pages.
   `delete_asset` without confirm reports how many objects/projects
   still reference the asset — relay that to the user before confirming. Ask the user
   first; suggest `backup_library` before large deletions. Page deletion

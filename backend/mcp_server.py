@@ -137,6 +137,22 @@ grouping already-grouped objects merges their groups). Use
 `create_group` / `update_group` / `ungroup`, or `groups` in
 `create_diagram`.
 
+## Page design, folders & note pages
+Pages may carry a designed **background** {color, pattern:
+dots|grid|lines|none, patternColor?, gradient?: {from, to, angle}} — set
+it via `create_page`/`update_page` (background=null clears to the classic
+dark dotted look). It renders in the editor, presentation, and SVG/PNG
+export. Keep text contrast in mind on light backgrounds.
+**Page groups** are sidebar folders (`create_page_group`, then
+`create_page`/`update_page` with `group_id`): organizational only,
+orthogonal to nesting — presentation/search order never changes, and
+deleting a folder ungroups its pages instead of deleting them.
+**Document (note) pages** (`create_page` kind="document" + `markdown`,
+max 200k chars) hold Markdown instead of objects: they present as a
+readable slide, export as .md, and are full-text searchable. Read/edit
+with `get_page` / `update_page` (markdown). Objects, connections, steps,
+and object groups cannot be added to them, and page kind cannot convert.
+
 ## Workflow
 1. `list_projects` / `search_library` to find relevant work.
 2. `get_project` for structure, `list_objects` for content and layout.
@@ -374,6 +390,21 @@ def list_pages(project_id: ProjectId) -> dict[str, Any]:
     return _read(project_id, lambda p: {"pages": domain.page_summaries(p)})
 
 
+PageGroupId = Annotated[
+    str, Field(description="Page group (sidebar folder) id (see list_page_groups).")
+]
+Background = Annotated[
+    dict[str, Any] | None,
+    Field(
+        description=(
+            "Designed page background {color, pattern: dots|grid|lines|none, "
+            "patternColor?, gradient?: {from, to, angle}}. Omit for the "
+            "classic dark dotted look."
+        )
+    ),
+]
+
+
 @server.tool(annotations=WRITE)
 def create_page(
     project_id: ProjectId,
@@ -382,18 +413,190 @@ def create_page(
         str | None,
         Field(description="Optional: nest the new page inside this page (nested workspace, max depth 8)."),
     ] = None,
+    kind: Annotated[
+        str | None,
+        Field(description="'canvas' (default, holds objects) or 'document' (Markdown note page)."),
+    ] = None,
+    markdown: Annotated[
+        str | None,
+        Field(description="Markdown source for kind='document' (max 200,000 chars)."),
+    ] = None,
+    background: Background = None,
+    group_id: Annotated[
+        str | None,
+        Field(description="Optional sidebar folder to file the page under (see list_page_groups)."),
+    ] = None,
 ) -> dict[str, Any]:
     """Add a page, optionally nested inside another page.
 
-    Tip: to make it discoverable, also add a container portal on the parent
-    page (create_object type='container' with linked_page_id set to the new
+    Canvas pages hold objects; document pages (kind='document') hold
+    Markdown and present as a readable slide. Tip: to make a nested page
+    discoverable, also add a container portal on the parent page
+    (create_object type='container' with linked_page_id set to the new
     page id).
     """
     _require_scope("write", "create_page")
 
     def work(project: dict[str, Any]) -> dict[str, Any]:
-        page = domain.create_page(project, name, parent_page_id)
+        page = domain.create_page(
+            project,
+            name,
+            parent_page_id,
+            kind=kind,
+            markdown=markdown,
+            background=background,
+            group_id=group_id,
+        )
         return next(s for s in domain.page_summaries(project) if s["id"] == page["id"])
+
+    return _mutate(project_id, work)
+
+
+@server.tool(annotations=READ_ONLY)
+def get_page(project_id: ProjectId, page_id: PageId) -> dict[str, Any]:
+    """One page in detail: kind, folder, background, counts, and — for
+    document pages — the full Markdown source."""
+    _require_scope("read", "get_page")
+    return _read(
+        project_id,
+        lambda p: domain.page_view(p, domain.find_page(p, page_id)),
+    )
+
+
+@server.tool(annotations=WRITE)
+def update_page(
+    project_id: ProjectId,
+    page_id: PageId,
+    name: Annotated[str | None, Field(description="New page name.")] = None,
+    background: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description=(
+                "Designed background {color, pattern, patternColor?, "
+                "gradient?}; pass clear_background=true to remove it."
+            )
+        ),
+    ] = None,
+    clear_background: Annotated[
+        bool, Field(description="Remove the designed background (classic look).")
+    ] = False,
+    markdown: Annotated[
+        str | None,
+        Field(description="New Markdown source (document pages only, max 200,000 chars)."),
+    ] = None,
+    group_id: Annotated[
+        str | None,
+        Field(description="Sidebar folder to file the page under; pass ungroup=true to remove it from its folder."),
+    ] = None,
+    ungroup: Annotated[bool, Field(description="Remove the page from its folder.")] = False,
+) -> dict[str, Any]:
+    """Patch page settings: name, background, note Markdown, folder.
+
+    Only the fields you pass change. Page kind cannot be converted.
+    """
+    _require_scope("write", "update_page")
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        page = domain.find_page(project, page_id)
+        kwargs: dict[str, Any] = {}
+        if name is not None:
+            kwargs["name"] = name
+        if clear_background:
+            kwargs["background"] = None
+        elif background is not None:
+            kwargs["background"] = background
+        if markdown is not None:
+            kwargs["markdown"] = markdown
+        if ungroup:
+            kwargs["group_id"] = None
+        elif group_id is not None:
+            kwargs["group_id"] = group_id
+        domain.update_page(project, page, **kwargs)
+        return domain.page_view(project, page)
+
+    return _mutate(project_id, work)
+
+
+@server.tool(annotations=READ_ONLY)
+def list_page_groups(project_id: ProjectId) -> dict[str, Any]:
+    """List sidebar page folders with member page ids/counts. Folders are
+    organizational only — presentation/search order is unchanged."""
+    _require_scope("read", "list_page_groups")
+    return _read(
+        project_id,
+        lambda p: {
+            "pageGroups": [
+                domain.page_group_view(p, g) for g in domain.page_groups_of(p)
+            ]
+        },
+    )
+
+
+@server.tool(annotations=WRITE)
+def create_page_group(
+    project_id: ProjectId,
+    name: Annotated[str, Field(description="Folder name, e.g. 'Story'.")],
+    color: Annotated[
+        str | None, Field(description="Folder color dot (CSS color).")
+    ] = None,
+) -> dict[str, Any]:
+    """Create a sidebar folder for pages. File pages with create_page /
+    update_page group_id. Orthogonal to page nesting."""
+    _require_scope("write", "create_page_group")
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        group = domain.create_page_group(project, name, color)
+        return domain.page_group_view(project, group)
+
+    return _mutate(project_id, work)
+
+
+@server.tool(annotations=WRITE)
+def update_page_group(
+    project_id: ProjectId,
+    group_id: PageGroupId,
+    name: Annotated[str | None, Field(description="New folder name.")] = None,
+    color: Annotated[str | None, Field(description="Folder color (CSS color).")] = None,
+    collapsed: Annotated[
+        bool | None, Field(description="Sidebar section collapsed state.")
+    ] = None,
+) -> dict[str, Any]:
+    """Rename/recolor/collapse a sidebar page folder."""
+    _require_scope("write", "update_page_group")
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        group = domain.find_page_group(project, group_id)
+        domain.update_page_group(
+            project, group, name=name, color=color, collapsed=collapsed
+        )
+        return domain.page_group_view(project, group)
+
+    return _mutate(project_id, work)
+
+
+@server.tool(annotations=DESTRUCTIVE)
+def delete_page_group(
+    project_id: ProjectId, group_id: PageGroupId, confirm: Confirm = False
+) -> dict[str, Any]:
+    """Delete a sidebar folder. Requires confirm=true. Its pages become
+    ungrouped — no pages are deleted."""
+    _require_scope("admin", "delete_page_group")
+
+    def describe(project: dict[str, Any]) -> dict[str, Any]:
+        group = domain.find_page_group(project, group_id)
+        return domain.page_group_view(project, group)
+
+    info = _read(project_id, describe)
+    if not confirm:
+        return _confirm_needed(
+            f'deleting folder "{info["name"]}"',
+            f'Its {info["pageCount"]} page(s) would become ungrouped (not deleted).',
+        )
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        group = domain.find_page_group(project, group_id)
+        result = domain.delete_page_group(project, group)
+        return {"performed": True, "deletedGroupId": group_id, "name": info["name"], **result}
 
     return _mutate(project_id, work)
 

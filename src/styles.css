@@ -1014,3 +1014,252 @@ label.btn { display: inline-flex; align-items: center; cursor: pointer; }
   flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
 .statusbar > span:last-child { flex: 0 0 auto; }
+
+/* ---------- page backgrounds, page groups, note pages ----------
+   (backgrounds paint via inline style from core/pageFeatures.ts) */
+.bg-swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.bg-swatch {
+  width: 26px; height: 26px; border-radius: 8px; cursor: pointer;
+  border: 2px solid var(--border); padding: 0;
+}
+.bg-swatch.is-active { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+.bg-row { display: flex; gap: 8px; align-items: center; }
+.bg-row .text-input { flex: 1; }
+.bg-check { display: flex; gap: 8px; align-items: center; font-size: 13px; cursor: pointer; }
+.page-settings { display: flex; flex-direction: column; gap: 8px; }
+.page-settings .field-label { margin-top: 6px; }
+
+.page-group-section { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.page-group-head {
+  display: flex; align-items: center; gap: 6px; padding: 5px 6px;
+  border-radius: 9px; background: var(--panel-2); border: 1px solid var(--border);
+}
+.page-group-head.is-ungrouped { background: transparent; border-style: dashed; }
+.page-group-name {
+  flex: 1; min-width: 0; font-weight: 650; font-size: 13px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.page-group-rename {
+  flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--accent);
+  border-radius: 6px; padding: 2px 6px; outline: none; font-weight: 650; font-size: 13px;
+}
+.page-group-color {
+  width: 16px; height: 16px; flex: 0 0 16px; padding: 0; cursor: pointer;
+  border: 2px solid rgba(255,255,255,.35); border-radius: 50%; background: transparent;
+}
+.page-group-color::-webkit-color-swatch-wrapper { padding: 0; }
+.page-group-color::-webkit-color-swatch { border: none; border-radius: 50%; }
+.page-group-color::-moz-color-swatch { border: none; border-radius: 50%; }
+.page-group-dot {
+  display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+  vertical-align: -1px;
+}
+.page-group-delete { opacity: 0; }
+.page-group-head:hover .page-group-delete { opacity: 1; }
+.page-group-empty { margin: 2px 6px 4px 28px; }
+
+.page-menu-wrap { display: inline-flex; }
+.page-menu-wrap.is-add-wrap { position: relative; }
+.page-row { position: relative; }
+.page-menu {
+  position: absolute; right: 6px; top: calc(100% + 2px); z-index: 30;
+  display: flex; flex-direction: column; min-width: 190px; padding: 6px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0,0,0,.5);
+}
+.page-menu.is-add-menu { right: auto; left: 0; top: calc(100% + 4px); }
+.page-menu-head { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 4px 8px; }
+.palette-btn:disabled { opacity: .4; cursor: default; }
+
+/* Document (note) page editor: sheet over the page background. */
+.document-page { flex: 1; min-height: 0; overflow: hidden; padding: 22px; display: flex; }
+.document-sheet {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px;
+  max-width: 1180px; margin: 0 auto; width: 100%;
+  background: rgba(22, 24, 36, .94); border: 1px solid var(--border);
+  border-radius: 16px; padding: 18px 20px; box-shadow: 0 18px 50px rgba(0,0,0,.45);
+}
+.document-head { display: flex; align-items: center; gap: 10px; }
+.document-icon { font-size: 22px; }
+.document-title {
+  flex: 1; min-width: 0; background: transparent; border: none; outline: none;
+  font-size: 24px; font-weight: 700; color: var(--text);
+  border-bottom: 1px solid transparent; padding: 2px 0;
+}
+.document-title:focus { border-bottom-color: var(--accent); }
+.document-modes { display: flex; gap: 4px; flex: 0 0 auto; }
+.document-body { flex: 1; min-height: 0; display: flex; gap: 14px; }
+.document-editor, .document-preview { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
+.document-editor { display: flex; }
+.document-editor .cm-editor-host, .document-editor textarea { flex: 1; min-height: 0; }
+.document-preview {
+  background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 12px; padding: 16px 20px;
+}
+.document-foot { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+@media (max-width: 900px) {
+  .document-body.is-split { flex-direction: column; }
+  .document-page { padding: 10px; }
+}
+
+/* Rendered Markdown on dark sheets (note objects keep their paper look). */
+.document-md { font-size: 16px; line-height: 1.6; color: #e8eaf6; }
+.document-md a { color: #9db4ff; }
+.document-md code { background: rgba(148, 163, 255, .16); }
+.document-md blockquote { border-left-color: var(--accent); }
+.document-md hr { border-top-color: var(--border); }
+.document-md li.md-task input[type="checkbox"] { accent-color: var(--accent); }
+
+/* Document slide in presentation: readable sheet, scrollable, text
+   selectable; clicks on the sheet never advance (margins/keys/buttons do). */
+.presentation-document {
+  position: absolute; inset: 0; overflow-y: auto; cursor: pointer;
+  display: flex; justify-content: center; padding: 36px 24px;
+}
+.presentation-document-sheet {
+  width: min(820px, 100%); height: fit-content; cursor: text;
+  background: rgba(22, 24, 36, .94); border: 1px solid var(--border);
+  border-radius: 18px; padding: 34px 44px; box-shadow: 0 24px 70px rgba(0,0,0,.55);
+  user-select: text;
+}
+.presentation-document-title { margin: 0 0 14px; font-size: 34px; line-height: 1.15; }
+.presentation-document-sheet .document-md { font-size: 18px; }
+
+/* ---------- panels: hide / dock / float / resize (usability slice) ---------- */
+.app { position: relative; }
+.panel-shell {
+  position: relative; flex: 0 0 auto; display: flex; flex-direction: column;
+  background: var(--panel); min-height: 0; max-height: 100vh; z-index: 20;
+}
+.panel-shell.is-docked { height: 100vh; }
+.panel-shell.is-floating {
+  position: fixed; z-index: 45; height: min(82vh, 900px);
+  border: 1px solid var(--accent); border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0,0,0,.6); overflow: hidden;
+}
+.panel-shell.is-overlay {
+  position: fixed; top: 0; bottom: 0; height: auto; max-height: none; z-index: 46;
+  width: min(86vw, 360px) !important; flex-basis: auto !important;
+  box-shadow: 0 0 64px rgba(0,0,0,.65);
+}
+.panel-shell.is-overlay-left { left: 0; border-right: 1px solid var(--accent); }
+.panel-shell.is-overlay-right { right: 0; border-left: 1px solid var(--accent); }
+.panel-header {
+  display: flex; align-items: center; gap: 6px; flex: 0 0 auto;
+  padding: 7px 10px; border-bottom: 1px solid var(--border);
+  background: var(--panel-2); cursor: grab; touch-action: none; user-select: none;
+}
+.panel-header:active { cursor: grabbing; }
+.panel-grip { color: var(--muted); font-size: 15px; line-height: 1; }
+.panel-title {
+  flex: 1; min-width: 0; font-size: 11px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.panel-header-actions { display: inline-flex; gap: 3px; flex: 0 0 auto; }
+.panel-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+/* Inner panels fill the shell; width comes from the shell. These override
+   the legacy fixed widths + narrow-viewport hiding rules above. */
+.panel-shell .sidebar, .panel-shell .right-panel {
+  width: auto; flex: 1 1 auto; min-height: 0; max-height: none;
+  border-left: none; border-right: none; display: flex;
+}
+.panel-resize-handle {
+  position: absolute; top: 0; bottom: 0; width: 12px; z-index: 6;
+  cursor: ew-resize; touch-action: none;
+}
+.panel-resize-handle.is-right { right: -6px; }
+.panel-resize-handle.is-left { left: -6px; }
+.panel-resize-handle:hover, .panel-resize-handle:active {
+  background: linear-gradient(to right, transparent, rgba(124,92,255,.55), transparent);
+}
+.panel-drop-zone {
+  position: fixed; top: 0; bottom: 0; width: 16vw; z-index: 44;
+  display: grid; place-items: center; pointer-events: none;
+  background: rgba(124,92,255,.18); border: 2px dashed var(--accent);
+  color: #c9bcff; font-weight: 700; font-size: 15px;
+}
+.panel-drop-zone.is-left { left: 0; }
+.panel-drop-zone.is-right { right: 0; }
+.panel-edge-tab {
+  position: fixed; z-index: 43; transform: translateY(-50%);
+  writing-mode: vertical-rl; padding: 14px 7px; cursor: pointer;
+  background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--accent); font-size: 12px; font-weight: 650;
+  box-shadow: 0 8px 24px rgba(0,0,0,.45);
+}
+.panel-edge-tab.is-left { left: 0; border-left: none; border-radius: 0 10px 10px 0; }
+.panel-edge-tab.is-right { right: 0; border-right: none; border-radius: 10px 0 0 10px; }
+.panel-edge-tab:hover { background: rgba(124,92,255,.3); }
+
+/* Command palette rows */
+.search-result.is-disabled { opacity: .48; cursor: not-allowed; }
+.command-shortcut {
+  flex: 0 0 auto; font-size: 11px; color: var(--muted);
+  border: 1px solid var(--border); border-radius: 5px; padding: 2px 6px;
+  font-family: inherit; white-space: nowrap;
+}
+
+/* Canvas touch: pointer events own every gesture (pan/pinch/drag/draw);
+   the browser must not scroll, pull-to-refresh, or double-tap-zoom. */
+.canvas { touch-action: none; overscroll-behavior: none; }
+.canvas .obj { touch-action: none; }
+.presentation-stage { touch-action: manipulation; }
+/* Document pages keep native scroll/zoom: wheel + pinch are the browser's. */
+.document-page { touch-action: auto; overscroll-behavior: contain; }
+
+/* ---------- tablet / coarse-pointer ease ---------- */
+@media (pointer: coarse) {
+  .btn { min-height: 44px; padding: 9px 14px; font-size: 14px; }
+  .icon-btn { width: 38px; height: 38px; font-size: 15px; }
+  .palette-btn { min-height: 64px; font-size: 14px; }
+  .page-row { padding: 11px 8px; }
+  .page-actions { display: inline-flex; } /* no hover on touch */
+  .page-actions .icon-btn { width: 34px; height: 34px; }
+  .layer-toggle { width: 34px; height: 30px; font-size: 14px; }
+  .layer-nudge { opacity: 1; }
+  .obj-resize-handle { width: 30px; height: 30px; right: -16px; bottom: -16px; border-radius: 8px; }
+  .pen-swatch { width: 34px; height: 34px; }
+  .pen-color-input { width: 40px; height: 40px; }
+  .panel-header { padding: 10px; }
+  .panel-resize-handle { width: 22px; }
+  .panel-resize-handle.is-right { right: -11px; }
+  .panel-resize-handle.is-left { left: -11px; }
+  .panel-edge-tab { padding: 18px 10px; font-size: 13px; }
+  .search-result { padding: 13px 10px; }
+  .collapsible-toggle { padding: 9px 2px; }
+  .text-input, .search-input { min-height: 44px; }
+  .step-actions .layer-toggle { width: 36px; height: 34px; }
+  .timeline-keyframe { padding: 10px; font-size: 16px; }
+}
+/* Narrow/tablet: toolbar scrolls horizontally instead of wrapping tall;
+   drawers and modals go (nearly) full-width. */
+@media (max-width: 1024px), (pointer: coarse) {
+  .toolbar {
+    flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+    scrollbar-width: thin; -webkit-overflow-scrolling: touch;
+  }
+  .toolbar .btn, .toolbar .zoom-label, .toolbar .pen-swatches,
+  .toolbar .pen-width, .toolbar .export-menu-wrap { flex: 0 0 auto; }
+  /* Menus escape the scrolling toolbar instead of being clipped by it. */
+  .toolbar .export-menu { position: fixed; top: 64px; right: 10px; z-index: 70; }
+}
+@media (max-width: 1024px) {
+  .modal { width: min(96vw, 720px); max-height: 92vh; }
+  .search-modal { width: 96vw; }
+  .search-backdrop { padding: 10px; padding-top: 4vh; }
+  .timeline, .code-studio { flex-basis: 52vh; }
+  .document-sheet { padding: 12px; }
+  .document-head { flex-wrap: wrap; }
+  .statusbar .muted { display: none; } /* shortcut hint yields to status */
+  .connect-banner { max-width: 94vw; text-align: center; }
+}
+@media (max-width: 640px) {
+  .modal { width: 98vw; padding: 14px; border-radius: 12px; }
+  .library-item { flex-direction: column; align-items: stretch; }
+  .presentation-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .presentation-controls { justify-content: space-between; }
+}
+/* Dock slots via flex order (stable panel mounting, see App.tsx). */
+.workspace-wrap { order: 2; }
+.panel-shell.is-overlay .panel-resize-handle { display: none; }

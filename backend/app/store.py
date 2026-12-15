@@ -382,8 +382,16 @@ def _project_search_matches(project: dict[str, Any], terms: list[str]) -> list[d
             parts = [props.get("text"), props.get("alt"), props.get("src")]
             return "\n".join(str(part) for part in parts if part)
 
-        if _matches(terms, page_name):
-            add("page", page, page_name)
+        group_name = ""
+        if page.get("groupId"):
+            for grp in project.get("pageGroups", []) or []:
+                if isinstance(grp, dict) and grp.get("id") == page.get("groupId"):
+                    group_name = str(grp.get("name") or "")
+        # Note pages index their full Markdown; folder names are indexed
+        # so searching a group finds the pages filed under it.
+        markdown = str(page.get("markdown") or "") if page.get("kind") == "document" else ""
+        if _matches(terms, page_name, markdown, group_name):
+            add("page", page, markdown or page_name)
         for obj in objects:
             text = obj_text(obj)
             if _matches(terms, text, str(obj.get("type") or ""), page_name, paths.get(page.get("id"), "")):

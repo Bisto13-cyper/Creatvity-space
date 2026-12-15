@@ -196,7 +196,7 @@ export function projectExportFilename(project: Project, date = new Date()): stri
 export function pageExportFilename(
   project: Project,
   pageName: string,
-  ext: 'svg' | 'png',
+  ext: 'svg' | 'png' | 'md',
   date = new Date(),
 ): string {
   return `${slugify(pageName, slugify(project.name))}-${dateStamp(date)}.${ext}`;

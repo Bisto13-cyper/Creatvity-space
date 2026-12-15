@@ -104,12 +104,12 @@ export const STUDIO_API: ApiMember = ns(
       m(
         'current',
         '() → Promise<PageSnapshot>',
-        'Snapshot of the current page: {id, name, parentPageId, path, depth, objectCount, connectionCount, stepCount}.',
+        'Snapshot of the current page: {id, name, parentPageId, path, depth, objectCount, connectionCount, stepCount, kind, groupId, groupName, background?, markdown?}. kind is canvas|document; document (note) pages expose read-only markdown (capped).',
         { snippet: 'current()' },
       ),
     ]),
     ns('pages', 'pages API', 'List and rename pages (nested pages included, depth-first order).', [
-      m('list', '() → Promise<PageSnapshot[]>', 'All pages with breadcrumb path and depth (top level = 1).', {
+      m('list', '() → Promise<PageSnapshot[]>', 'All pages with breadcrumb path and depth (top level = 1), plus kind (canvas|document), sidebar groupId/groupName, background, and capped read-only markdown for note pages.', {
         snippet: 'list()',
       }),
       m('rename', '(pageId, name) → Promise<PageSnapshot>', 'Rename a page (max 120 chars, must not be empty).', {

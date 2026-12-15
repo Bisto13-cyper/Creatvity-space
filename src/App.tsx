@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { Inspector } from './components/Inspector';
 import { LayersPanel } from './components/LayersPanel';
@@ -10,6 +10,19 @@ import { useCodeRunner, type CodeRunRequest } from './core/useCodeRunner';
 import { LibraryModal } from './components/LibraryModal';
 import { ImportModal, type ImportReport } from './components/ImportModal';
 import { SearchOverlay } from './components/SearchOverlay';
+import { PanelShell } from './components/PanelShell';
+import {
+  PANEL_LAYOUT_STORAGE_KEY,
+  isOverlayViewport,
+  parsePanelLayout,
+  resetPanelLayout,
+  serializePanelLayout,
+  type PanelId,
+  type PanelLayout,
+  type PanelState,
+} from './core/panelLayout';
+import { pinchView, wheelGesture, zoomAtPoint, type PinchStart } from './core/viewport';
+import type { Command } from './core/commands';
 import { PluginsModal } from './components/PluginsModal';
 import { AssetsModal } from './components/AssetsModal';
 import { api, ApiError } from './core/api';
@@ -27,6 +40,7 @@ import type { PluginObjectTypeRegistration, PluginToolRegistration } from './cor
 import type { SearchResult } from './core/search';
 import type { LibrarySearchMatch } from './core/api';
 import { ObjectView } from './components/ObjectView';
+import { DocumentPage } from './components/DocumentPage';
 import { CollapsibleSection } from './components/CollapsibleSection';
 import { useDismiss } from './components/useDismiss';
 import { findSpawnPosition, type SpawnRect } from './core/spawn';
@@ -75,6 +89,18 @@ import {
   portalLinkError,
 } from './core/pages';
 import { toggleMarkdownTask } from './core/markdown';
+import {
+  addPageGroup,
+  deletePageGroup,
+  documentPageMarkdown,
+  isDocumentPage,
+  markdownStats,
+  movePageToGroup,
+  pageBackgroundCss,
+  renamePageGroup,
+  setPageGroupCollapsed,
+  setPageGroupColor,
+} from './core/pageFeatures';
 import { connectionMounted, culledObjectIds } from './core/culling';
 import {
   pruneDanglingTriggers,
@@ -103,6 +129,8 @@ import type {
   ObjectKeyframes,
   ObjectType,
   Page,
+  PageBackground,
+  PageKind,
   Project,
   StudioObject,
   Vec2,
@@ -117,7 +145,15 @@ interface Viewport {
 }
 
 type DragState =
-  | { kind: 'pan'; startX: number; startY: number; view: Viewport }
+  | {
+      kind: 'pan';
+      startX: number;
+      startY: number;
+      view: Viewport;
+      startTime: number;
+      altKey: boolean;
+      closeOverlayOnTap: boolean;
+    }
   | {
       kind: 'move';
       ids: string[];
@@ -129,7 +165,7 @@ type DragState =
     }
   | { kind: 'resize'; id: string; startX: number; startY: number; orig: StudioObject; snapshot: Project; moved: boolean }
   | { kind: 'marquee'; startX: number; startY: number; curX: number; curY: number }
-  | { kind: 'draw'; points: Vec2[] };
+  | { kind: 'draw'; points: Vec2[]; pressures: number[]; usedPen: boolean };
 
 export default function App() {
   const store = useProjectStore();
@@ -145,6 +181,64 @@ export default function App() {
   const [importReport, setImportReport] = useState<ImportReport | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchInitialQuery, setSearchInitialQuery] = useState('');
+  const [searchNonce, setSearchNonce] = useState(0);
+  /* Panel layout (dock/float/hide/resize) — persisted per browser. */
+  const [panelLayout, setPanelLayout] = useState<PanelLayout>(() => {
+    try { return parsePanelLayout(localStorage.getItem(PANEL_LAYOUT_STORAGE_KEY)); }
+    catch { return resetPanelLayout(); }
+  });
+  /** Tablet/narrow: panels overlay the canvas; which drawers are open is
+   *  session state (they start closed so the canvas gets the screen). */
+  const [overlayOpen, setOverlayOpen] = useState<Record<PanelId, boolean>>({ left: false, right: false });
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  const [longPressId, setLongPressId] = useState<string | null>(null);
+  const [draftPenWidth, setDraftPenWidth] = useState<number | null>(null);
+  useEffect(() => {
+    try { localStorage.setItem(PANEL_LAYOUT_STORAGE_KEY, serializePanelLayout(panelLayout)); }
+    catch { /* private mode: layout just won't persist */ }
+  }, [panelLayout]);
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const isNarrow = isOverlayViewport(viewportWidth);
+  const panelVisible = (id: PanelId) =>
+    panelLayout[id].visible && (!isNarrow || overlayOpen[id]);
+  const updatePanel = (id: PanelId, next: PanelState) =>
+    setPanelLayout((cur) => ({ ...cur, [id]: next }));
+  const showPanel = (id: PanelId) => {
+    setPanelLayout((cur) => ({ ...cur, [id]: { ...cur[id], visible: true } }));
+    if (isNarrow) setOverlayOpen((cur) => ({ ...cur, [id]: true }));
+  };
+  const hidePanel = (id: PanelId) => {
+    setPanelLayout((cur) => ({ ...cur, [id]: { ...cur[id], visible: false } }));
+    setOverlayOpen((cur) => ({ ...cur, [id]: false }));
+  };
+  const togglePanelById = (id: PanelId) => {
+    if (isNarrow) {
+      if (overlayOpen[id]) setOverlayOpen((cur) => ({ ...cur, [id]: false }));
+      else showPanel(id);
+    } else if (panelLayout[id].visible) hidePanel(id);
+    else showPanel(id);
+  };
+  const toggleBothPanels = () => {
+    const anyVisible = panelVisible('left') || panelVisible('right');
+    if (anyVisible) { hidePanel('left'); hidePanel('right'); }
+    else { showPanel('left'); showPanel('right'); }
+  };
+  const resetLayout = () => {
+    setPanelLayout(resetPanelLayout());
+    setOverlayOpen({ left: false, right: false });
+  };
+  const openSearch = (initialQuery = '') => {
+    setSearchInitialQuery(initialQuery);
+    setSearchNonce((n) => n + 1);
+    setSearchOpen(true);
+  };
+  const panelActionsRef = useRef({ togglePanelById, toggleBothPanels });
+  panelActionsRef.current = { togglePanelById, toggleBothPanels };
   const [pluginsOpen, setPluginsOpen] = useState(false);
   /** Assets manager: closed, inserting a new image, or replacing one. */
   /** Bumped on asset upload/delete so canvas images refetch (see ObjectView). */
@@ -244,6 +338,11 @@ export default function App() {
   // click/dblclick away from objects, so the native dblclick never fires.
   const lastObjectTap = useRef<{ id: string; time: number } | null>(null);
   const doubleClickRef = useRef<(obj: StudioObject) => void>(() => {});
+  /* Touch: active touch pointers (pinch), long-press timer, bg double-tap. */
+  const touchPointers = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<PinchStart | null>(null);
+  const longPressRef = useRef<{ timer: number; pointerId: number; x: number; y: number } | null>(null);
+  const lastBgTap = useRef<{ time: number; x: number; y: number } | null>(null);
 
   const page: Page = useMemo(
     () => project.pages.find((p) => p.id === project.activePageId) ?? project.pages[0],
@@ -259,6 +358,8 @@ export default function App() {
     [page.objects, selectedIds],
   );
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  /** Note (document) pages replace the canvas with a Markdown editor. */
+  const onDocumentPage = isDocumentPage(page);
   const highlightSet = useMemo(() => new Set(highlightIds), [highlightIds]);
 
   /* Track canvas size for culling; ResizeObserver covers window resizes,
@@ -316,6 +417,11 @@ export default function App() {
       setSelectedIds([]);
       setEnteredGroupId(null);
       setConnectFrom(null);
+      if (base.pages.find((pg) => pg.id === pageId)?.kind === 'document') {
+        // Canvas-only modes do not follow onto a note page.
+        setDrawMode(false);
+        setTimelineOpen(false);
+      }
       setPreviewStepIndex(null);
       setPlayback(null);
     },
@@ -446,6 +552,10 @@ export default function App() {
   }, []);
 
   const addObject = (type: ObjectType, shape?: 'rect' | 'circle') => {
+    if (onDocumentPage) {
+      setSearchNote('📝 Note pages hold Markdown, not objects — switch to a canvas page to add objects.');
+      return;
+    }
     if (type === 'image') {
       // Upload / pick from the asset library / paste a URL there.
       setAssetsMode({ kind: 'insert' });
@@ -497,6 +607,10 @@ export default function App() {
       const current = projectRef.current;
       const active =
         current.pages.find((pg) => pg.id === current.activePageId) ?? current.pages[0];
+      if (isDocumentPage(active)) {
+        setSearchNote('📝 Note pages hold Markdown, not images — switch to a canvas page to add images.');
+        return;
+      }
       const placed: SpawnRect[] = active.objects.map((o) => ({ ...o.position, ...o.size }));
       const viewport = viewportWorldRect();
       const positioned = objects.map((obj) => {
@@ -1155,6 +1269,10 @@ export default function App() {
 
   const addPluginObject = useCallback(
     (type: PluginObjectTypeRegistration) => {
+      if (isDocumentPage(page)) {
+        setSearchNote('📝 Note pages hold Markdown, not objects — switch to a canvas page first.');
+        return;
+      }
       const position = findSpawnPosition(
         page.objects.map((o) => ({ ...o.position, ...o.size })),
         viewportWorldRect(),
@@ -1407,6 +1525,15 @@ export default function App() {
       }
       setConnectFrom(null);
       setDrawMode(false);
+      if (isDocumentPage(targetPage)) {
+        // Note page: landing on it is the jump — no objects to frame.
+        setPreviewStepIndex(null);
+        setPlayback(null);
+        setSelectedIds([]);
+        setEnteredGroupId(null);
+        setSearchNote(null);
+        return;
+      }
 
       if (target.kind === 'step' && target.stepIndex !== undefined) {
         const step = (targetPage.steps ?? [])[target.stepIndex];
@@ -1606,23 +1733,78 @@ export default function App() {
     [view],
   );
 
+  const canvasPoint = (clientX: number, clientY: number) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    return rect ? { x: clientX - rect.left, y: clientY - rect.top } : { x: clientX, y: clientY };
+  };
+
+  const cancelLongPress = () => {
+    if (longPressRef.current) {
+      window.clearTimeout(longPressRef.current.timer);
+      longPressRef.current = null;
+    }
+  };
+
+  /**
+   * Track touch pointers; a second finger starts a pinch (zoom+pan around
+   * the midpoint) and cancels whatever the first finger was doing —
+   * reverting an in-progress object move/resize to its snapshot so a
+   * pinch never leaves a half-dragged object. Returns true when the
+   * pointerdown was consumed by pinch handling.
+   */
+  const trackTouchDown = (e: PointerEvent): boolean => {
+    if (e.pointerType !== 'touch') return false;
+    touchPointers.current.set(e.pointerId, canvasPoint(e.clientX, e.clientY));
+    if (touchPointers.current.size === 2) {
+      cancelLongPress();
+      const d = drag.current;
+      if (d && (d.kind === 'move' || d.kind === 'resize')) store.replace(d.snapshot);
+      drag.current = null;
+      setDraggingIds([]);
+      setDraftStroke(null);
+      setDraftPenWidth(null);
+      setMarquee(null);
+      const [a, b] = [...touchPointers.current.values()];
+      pinchRef.current = {
+        view: viewRef.current,
+        mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        distance: Math.hypot(b.x - a.x, b.y - a.y),
+      };
+      (canvasRef.current as HTMLElement)?.setPointerCapture(e.pointerId);
+      return true;
+    }
+    return touchPointers.current.size > 2;
+  };
+
   const startDraw = (e: PointerEvent) => {
     (canvasRef.current as HTMLElement)?.setPointerCapture(e.pointerId);
     const first = toWorld(e.clientX, e.clientY);
-    drag.current = { kind: 'draw', points: [first] };
+    const usedPen = e.pointerType === 'pen';
+    drag.current = {
+      kind: 'draw',
+      points: [first],
+      pressures: usedPen ? [e.pressure || 0.5] : [],
+      usedPen,
+    };
     setDraftStroke([first]);
+    setDraftPenWidth(usedPen ? penWidth * (0.5 + (e.pressure || 0.5)) : null);
   };
 
   const toggleDrawMode = useCallback(() => {
+    if (isDocumentPage(page)) {
+      setSearchNote('📝 Drawing needs a canvas page — this note page holds Markdown.');
+      return;
+    }
     setDrawMode((cur) => {
       if (!cur) setConnectFrom(null);
       return !cur;
     });
     setDraftStroke(null);
-  }, []);
+  }, [page]);
 
   const onCanvasPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return;
+    if (trackTouchDown(e)) return;
     if (viewTween.current) cancelAnimationFrame(viewTween.current);
     if (drawMode && e.button === 0 && !e.shiftKey && !spaceDown.current) {
       startDraw(e);
@@ -1636,13 +1818,22 @@ export default function App() {
       setConnectFrom(null);
       return;
     }
-    drag.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, view };
+    drag.current = {
+      kind: 'pan',
+      startX: e.clientX,
+      startY: e.clientY,
+      view,
+      startTime: performance.now(),
+      altKey: e.altKey,
+      closeOverlayOnTap: isNarrow && (overlayOpen.left || overlayOpen.right),
+    };
     clearSelection();
     setConnectFrom(null);
   };
 
   const onObjectPointerDown = (e: PointerEvent, obj: StudioObject) => {
     e.stopPropagation();
+    if (trackTouchDown(e)) return;
     if (spaceDown.current || e.button === 1) {
       onCanvasPointerDown(e);
       return;
@@ -1664,6 +1855,7 @@ export default function App() {
       const last = lastObjectTap.current;
       if (last && last.id === obj.id && now - last.time < 450) {
         lastObjectTap.current = null;
+        cancelLongPress();
         setSelectedIds(expandToGroups([obj.id]));
         doubleClickRef.current(obj);
         return;
@@ -1671,8 +1863,39 @@ export default function App() {
       lastObjectTap.current = { id: obj.id, time: now };
     }
     if (enteredGroupId && obj.groupId !== enteredGroupId) setEnteredGroupId(null);
+    const prevSelection = selectedIds;
     const nextSelection = selectedIds.includes(obj.id) ? selectedIds : expandToGroups([obj.id]);
     if (!selectedIds.includes(obj.id)) setSelectedIds(nextSelection);
+
+    if (e.pointerType === 'touch' && e.button === 0) {
+      // Long-press (touch): toggle this object/group in the multi-selection
+      // — the touch equivalent of Shift+click. Visual feedback: highlight
+      // pulse + toast (no haptics). Moving >12px or lifting cancels it, so
+      // ordinary touch drags are unaffected.
+      cancelLongPress();
+      const pointerId = e.pointerId;
+      const timer = window.setTimeout(() => {
+        longPressRef.current = null;
+        drag.current = null;
+        setDraggingIds([]);
+        const expanded = expandToGroups([obj.id]);
+        const wasIn = expanded.every((id) => prevSelection.includes(id));
+        setSelectedIds(
+          wasIn
+            ? prevSelection.filter((id) => !expanded.includes(id))
+            : [...new Set([...prevSelection, ...expanded])],
+        );
+        setLongPressId(obj.id);
+        window.setTimeout(() => setLongPressId((cur) => (cur === obj.id ? null : cur)), 950);
+        showCodeToast(
+          wasIn
+            ? '☝ Long-press: removed from selection'
+            : '☝ Long-press: added to selection (multi-select)',
+          'log',
+        );
+      }, 550);
+      longPressRef.current = { timer, pointerId, x: e.clientX, y: e.clientY };
+    }
 
     const movable = page.objects.filter((o) => nextSelection.includes(o.id) && !isLocked(o));
     if (movable.length === 0) return; // locked selection: select only
@@ -1740,6 +1963,7 @@ export default function App() {
 
   const onResizePointerDown = (e: PointerEvent, obj: StudioObject) => {
     e.stopPropagation();
+    if (trackTouchDown(e)) return;
     if (isLocked(obj)) return;
     setDraggingIds([obj.id]);
     (canvasRef.current as HTMLElement)?.setPointerCapture(e.pointerId);
@@ -1772,6 +1996,20 @@ export default function App() {
   );
 
   const onPointerMove = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' && touchPointers.current.has(e.pointerId)) {
+      touchPointers.current.set(e.pointerId, canvasPoint(e.clientX, e.clientY));
+      if (pinchRef.current && touchPointers.current.size >= 2) {
+        const [a, b] = [...touchPointers.current.values()];
+        const next = pinchView(pinchRef.current, a, b);
+        viewRef.current = next;
+        setView(next);
+        return;
+      }
+    }
+    const lp = longPressRef.current;
+    if (lp && lp.pointerId === e.pointerId && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 12) {
+      cancelLongPress();
+    }
     const d = drag.current;
     if (!d) return;
     if (d.kind === 'draw') {
@@ -1780,6 +2018,10 @@ export default function App() {
       // Thin while capturing: skip points < ~3 screen px from the last kept.
       if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 3 / view.scale) {
         d.points = [...d.points, pt];
+        if (d.usedPen) {
+          d.pressures = [...d.pressures, e.pressure || 0.5];
+          setDraftPenWidth(penWidth * (0.5 + (e.pressure || 0.5)));
+        }
         setDraftStroke(d.points);
       }
       return;
@@ -1830,17 +2072,34 @@ export default function App() {
     });
   };
 
-  const onPointerUp = () => {
+  const onPointerUp = (e: PointerEvent) => {
+    if (e.pointerType === 'touch') touchPointers.current.delete(e.pointerId);
+    if (pinchRef.current) {
+      if (touchPointers.current.size < 2) pinchRef.current = null;
+      drag.current = null;
+      setDraggingIds([]);
+      cancelLongPress();
+      return;
+    }
+    cancelLongPress();
     const d = drag.current;
     drag.current = null;
     setDraggingIds([]);
     if (!d) return;
     if (d.kind === 'draw') {
       setDraftStroke(null);
+      setDraftPenWidth(null);
       const points = thinPoints(d.points, 1.5 / view.scale);
       // Ignore accidental clicks: need a real stroke, not a dot.
       if (points.length >= 2 && strokeLength(points) >= 8) {
-        const obj = createDrawingObject(points, penColor, penWidth);
+        // Stylus pressure: the model stores one strokeWidth, so pressure
+        // shapes the live draft and the finished stroke takes the mean
+        // pressure-scaled width (documented limitation).
+        const width =
+          d.usedPen && d.pressures.length > 0
+            ? Math.min(24, Math.max(1, penWidth * (0.5 + d.pressures.reduce((a, b) => a + b, 0) / d.pressures.length)))
+            : penWidth;
+        const obj = createDrawingObject(points, penColor, width);
         updatePage({ ...page, objects: [...page.objects, obj] });
         setSelectedIds([obj.id]);
         setEnteredGroupId(null);
@@ -1870,23 +2129,78 @@ export default function App() {
       setSelectedIds(expandToGroups(hit));
       return;
     }
-    if (d.kind !== 'pan' && d.moved) store.commitSnapshot(d.snapshot);
+    if (d.kind === 'pan') {
+      const isTap =
+        e.type === 'pointerup' &&
+        performance.now() - d.startTime < 450 &&
+        Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 8;
+      if (isTap) {
+        if (d.closeOverlayOnTap) setOverlayOpen({ left: false, right: false });
+        // Double-click / double-tap on background: zoom step at the point
+        // (Alt+double-click zooms out). Manual detection, like objects,
+        // because pointer capture suppresses native dblclick.
+        const now = performance.now();
+        const last = lastBgTap.current;
+        if (last && now - last.time < 450 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 48) {
+          lastBgTap.current = null;
+          const next = zoomAtPoint(viewRef.current, canvasPoint(e.clientX, e.clientY), d.altKey ? 1 / 1.6 : 1.6);
+          viewRef.current = next;
+          setView(next);
+        } else {
+          lastBgTap.current = { time: now, x: e.clientX, y: e.clientY };
+        }
+      }
+      return;
+    }
+    if (d.moved) store.commitSnapshot(d.snapshot);
   };
 
-  const onWheel = (e: WheelEvent) => {
-    if (viewTween.current) cancelAnimationFrame(viewTween.current);
+  /* Wheel: plain = zoom-to-cursor, Shift = horizontal pan, Ctrl/Cmd
+     (trackpad pinch) = zoom. Native non-passive listener so Ctrl+wheel
+     zooms the canvas instead of the whole browser page. Document pages
+     have no canvas element, so wheel/pinch there scroll/zoom the
+     document naturally — this handler never sees them. */
+  useEffect(() => {
+    if (!canvasEl) return;
+    const onWheelNative = (e: globalThis.WheelEvent) => {
+      e.preventDefault();
+      if (viewTween.current) cancelAnimationFrame(viewTween.current);
+      const rect = canvasEl.getBoundingClientRect();
+      const gesture = wheelGesture(e);
+      const cur = viewRef.current;
+      const next =
+        gesture.kind === 'pan'
+          ? { ...cur, x: cur.x + gesture.dx, y: cur.y + gesture.dy }
+          : zoomAtPoint(cur, { x: e.clientX - rect.left, y: e.clientY - rect.top }, gesture.factor);
+      viewRef.current = next;
+      setView(next);
+    };
+    canvasEl.addEventListener('wheel', onWheelNative, { passive: false });
+    return () => canvasEl.removeEventListener('wheel', onWheelNative);
+  }, [canvasEl]);
+
+  const canvasCenterPoint = () => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    return rect ? { x: rect.width / 2, y: rect.height / 2 } : { x: 400, y: 300 };
+  };
+  const zoomBy = (factor: number) => {
+    const next = zoomAtPoint(viewRef.current, canvasCenterPoint(), factor);
+    viewRef.current = next;
+    setView(next);
+  };
+  const zoomTo100 = () => {
+    const cur = viewRef.current;
+    const next = zoomAtPoint(cur, canvasCenterPoint(), 1 / cur.scale);
+    viewRef.current = next;
+    setView(next);
+  };
+  const zoomFit = () => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
-    const scale = Math.min(3, Math.max(0.15, view.scale * factor));
-    const k = scale / view.scale;
-    setView({ scale, x: mx - (mx - view.x) * k, y: my - (my - view.y) * k });
+    const visible = page.objects.filter(isVisible);
+    const cam = fitCamera(boundsOf(visible), { width: rect.width, height: rect.height }, 72, 3);
+    setView(cam);
   };
-
-  const zoomBy = (factor: number) =>
-    setView((v) => ({ ...v, scale: Math.min(3, Math.max(0.15, v.scale * factor)) }));
 
   /* ---------- project actions ---------- */
 
@@ -1924,6 +2238,15 @@ export default function App() {
     downloadBlob(
       new Blob([await buildExportSvg()], { type: 'image/svg+xml' }),
       pageExportFilename(project, page.name, 'svg'),
+    );
+  };
+
+  /** Note pages: the faithful export is the Markdown source itself. */
+  const exportPageMarkdown = () => {
+    setExportMenuOpen(false);
+    downloadBlob(
+      new Blob([documentPageMarkdown(page)], { type: 'text/markdown' }),
+      pageExportFilename(project, page.name, 'md'),
     );
   };
 
@@ -2323,10 +2646,20 @@ export default function App() {
     const down = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (!presenting) setSearchOpen((cur) => !cur);
+        if (!presenting) { if (searchOpen) setSearchOpen(false); else openSearch(''); }
         return;
       }
       if (searchOpen || presenting) return; // overlay/presentation own keys (Esc closes overlay first)
+      if (!isTyping() && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === '[' || e.key === ']')) {
+        e.preventDefault();
+        panelActionsRef.current.togglePanelById(e.key === '[' ? 'left' : 'right');
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault();
+        panelActionsRef.current.toggleBothPanels();
+        return;
+      }
       if (e.altKey && e.key === 'ArrowLeft' && !isTyping()) {
         e.preventDefault();
         goBackPage();
@@ -2423,6 +2756,44 @@ export default function App() {
     );
   }
 
+  const addPage = (kind: PageKind) => {
+    const p =
+      kind === 'document'
+        ? createPage(
+            `Note ${project.pages.filter((pg) => pg.kind === 'document').length + 1}`,
+            null,
+            {
+              kind: 'document',
+              markdown:
+                '# New note\n\nWrite **Markdown** here — headings, lists, - [ ] tasks, > quotes.\n\nThis page presents as a readable slide and exports as .md.',
+            },
+          )
+        : createPage(`Page ${project.pages.length + 1}`);
+    pageCameras.current.set(page.id, viewRef.current);
+    setPageHistory((h) => [...h.slice(-49), page.id]);
+    store.commit({ ...project, pages: [...project.pages, p], activePageId: p.id });
+    setView({ x: 40, y: 30, scale: 1 });
+    clearSelection();
+    if (kind === 'document') { setDrawMode(false); setTimelineOpen(false); }
+  };
+  const addNestedPage = (parentPageId: string) => {
+    if (pageDepth(project.pages, parentPageId) >= MAX_PAGE_DEPTH) {
+      window.alert(`Pages can nest at most ${MAX_PAGE_DEPTH} levels deep.`);
+      return;
+    }
+    const parent = project.pages.find((pg) => pg.id === parentPageId);
+    const p = createPage(`Inside ${parent?.name ?? 'page'}`, parentPageId);
+    pageCameras.current.set(page.id, viewRef.current);
+    setPageHistory((h) => [...h.slice(-49), page.id]);
+    store.commit({ ...project, pages: [...project.pages, p], activePageId: p.id });
+    setView({ x: 40, y: 30, scale: 1 });
+    clearSelection();
+  };
+  const startPresenting = () => {
+    exitStepPreview();
+    setPresenting(true);
+  };
+
   const canGroup =
     selectedObjects.length >= 2 &&
     !(
@@ -2432,36 +2803,72 @@ export default function App() {
   const canUngroup = selectedObjects.some((o) => o.groupId);
   const canvasRect = canvasRef.current?.getBoundingClientRect();
 
-  return (
-    <div className="app">
+  /* Command palette registry (Ctrl/Cmd+K, '>' prefix; core/commands.ts).
+     Disabled commands stay visible with the reason they can't run. */
+  const docReason = onDocumentPage ? 'Note pages hold Markdown, not objects' : null;
+  const noSelection = selectedIds.length === 0 ? 'Select an object first' : null;
+  const commands: Command[] = [
+    { id: 'add-text', title: 'Add text', icon: 'T', keywords: 'insert create label heading', disabledReason: docReason, run: () => addObject('text') },
+    { id: 'add-block', title: 'Add block (rectangle shape)', icon: '▭', keywords: 'insert shape rect box', disabledReason: docReason, run: () => addObject('shape', 'rect') },
+    { id: 'add-circle', title: 'Add circle shape', icon: '●', keywords: 'insert shape round', disabledReason: docReason, run: () => addObject('shape', 'circle') },
+    { id: 'add-note', title: 'Add markdown note object', icon: '🗒', keywords: 'insert sticky markdown', disabledReason: docReason, run: () => addObject('note') },
+    { id: 'add-container', title: 'Add container', icon: '▦', keywords: 'insert group box portal frame', disabledReason: docReason, run: () => addObject('container') },
+    { id: 'add-image', title: 'Add image…', icon: '🖼', keywords: 'insert picture upload asset', disabledReason: docReason, run: () => addObject('image') },
+    { id: 'draw', title: drawMode ? 'Exit draw mode' : 'Draw (freehand sketch)', icon: '✏️', keywords: 'pen pencil stroke sketch', shortcut: 'P', disabledReason: docReason, run: toggleDrawMode },
+    { id: 'new-canvas-page', title: 'New canvas page', icon: '▤', keywords: 'add page slide', run: () => addPage('canvas') },
+    { id: 'new-note-page', title: 'New note page (Markdown)', icon: '📝', keywords: 'add document page notes', run: () => addPage('document') },
+    { id: 'new-nested-page', title: 'New nested page inside this page', icon: '⤵', keywords: 'add child subpage dive', disabledReason: pageDepth(project.pages, page.id) >= MAX_PAGE_DEPTH ? `Max nesting depth (${MAX_PAGE_DEPTH}) reached` : null, run: () => addNestedPage(page.id) },
+    { id: 'present', title: 'Present', icon: '▶', keywords: 'slideshow story play fullscreen', run: startPresenting },
+    { id: 'export-json', title: 'Export project JSON', icon: '⬇', keywords: 'download save ves file', run: exportJson },
+    { id: 'export-svg', title: 'Export page as SVG', icon: '⬇', keywords: 'download vector image', run: () => void exportPageSvg() },
+    { id: 'export-png', title: 'Export page as PNG', icon: '⬇', keywords: 'download raster image picture', run: () => void exportPagePng() },
+    { id: 'export-md', title: 'Export note page as Markdown (.md)', icon: '📝', keywords: 'download markdown source', disabledReason: onDocumentPage ? null : 'Only note pages export as Markdown', run: exportPageMarkdown },
+    { id: 'backup-library', title: 'Backup library (all projects)', icon: '⬇', keywords: 'download archive restore', run: () => void backupLibrary() },
+    { id: 'open-library', title: 'Open project library', icon: '📚', keywords: 'projects snapshots open', run: () => setLibraryOpen(true) },
+    { id: 'open-assets', title: 'Open image assets', icon: '🖼', keywords: 'images upload library', disabledReason: docReason, run: () => setAssetsMode({ kind: 'insert' }) },
+    { id: 'open-plugins', title: 'Open plugins', icon: '🧩', keywords: 'extensions tools install', run: () => setPluginsOpen(true) },
+    { id: 'open-code', title: codeStudioOpen ? 'Close Code Studio' : 'Open Code Studio', icon: '</>', keywords: 'script javascript program api', run: () => { setTimelineOpen(false); setCodeStudioOpen((cur) => !cur); } },
+    { id: 'open-timeline', title: timelineOpen ? 'Close keyframe timeline' : 'Open keyframe timeline', icon: '🎬', keywords: 'animation keyframes motion', disabledReason: docReason, run: () => { if (timelineOpen) setTimelineOpen(false); else openTimeline(); } },
+    { id: 'toggle-left-panel', title: `${panelVisible('left') ? 'Hide' : 'Show'} left panel (pages & objects)`, icon: '◧', keywords: 'sidebar dock float layout', shortcut: '[', run: () => togglePanelById('left') },
+    { id: 'toggle-right-panel', title: `${panelVisible('right') ? 'Hide' : 'Show'} right panel (layers & inspector)`, icon: '◨', keywords: 'inspector dock float layout', shortcut: ']', run: () => togglePanelById('right') },
+    { id: 'reset-layout', title: 'Reset panel layout', icon: '▦', keywords: 'panels dock default restore', run: resetLayout },
+    { id: 'zoom-fit', title: 'Zoom to fit page', icon: '⛶', keywords: 'view frame all objects', disabledReason: docReason, run: zoomFit },
+    { id: 'zoom-100', title: 'Zoom to 100%', icon: '⌖', keywords: 'view actual size reset', disabledReason: docReason, run: zoomTo100 },
+    { id: 'zoom-in', title: 'Zoom in', icon: '＋', keywords: 'view magnify', disabledReason: docReason, run: () => zoomBy(1.25) },
+    { id: 'zoom-out', title: 'Zoom out', icon: '−', keywords: 'view shrink', disabledReason: docReason, run: () => zoomBy(1 / 1.25) },
+    { id: 'group', title: 'Group selection', icon: '⧉', keywords: 'combine bundle', shortcut: 'Ctrl+G', disabledReason: docReason ?? (!canGroup ? 'Select 2+ ungrouped objects' : null), run: groupSelection },
+    { id: 'ungroup', title: 'Ungroup selection', icon: '⧉', keywords: 'split unbundle', shortcut: 'Ctrl+Shift+G', disabledReason: docReason ?? (!canUngroup ? 'Selection contains no group' : null), run: ungroupSelection },
+    { id: 'align-left', title: 'Align selection left', icon: '⇤', keywords: 'arrange tidy', disabledReason: docReason ?? (selectedIds.length < 2 ? 'Select 2+ objects' : null), run: () => alignSelection('left') },
+    { id: 'align-top', title: 'Align selection top', icon: '⤒', keywords: 'arrange tidy', disabledReason: docReason ?? (selectedIds.length < 2 ? 'Select 2+ objects' : null), run: () => alignSelection('top') },
+    { id: 'distribute', title: 'Distribute selection horizontally', icon: '⇿', keywords: 'arrange space evenly', disabledReason: docReason ?? (selectedIds.length < 3 ? 'Select 3+ objects' : null), run: distributeHorizontal },
+    { id: 'duplicate', title: 'Duplicate selection', icon: '⧉', keywords: 'copy clone', shortcut: 'Ctrl+D', disabledReason: docReason ?? noSelection, run: () => duplicateObjects(selectedIds) },
+    { id: 'delete', title: 'Delete selection', icon: '🗑', keywords: 'remove erase', shortcut: 'Del', disabledReason: docReason ?? noSelection, run: () => deleteObjects(selectedIds) },
+    { id: 'select-all', title: 'Select all objects', icon: '▦', keywords: 'everything', shortcut: 'Ctrl+A', disabledReason: docReason, run: () => setSelectedIds(page.objects.filter(isVisible).map((o) => o.id)) },
+    { id: 'undo', title: 'Undo', icon: '↩', keywords: 'revert back', shortcut: 'Ctrl+Z', disabledReason: store.canUndo ? null : 'Nothing to undo', run: store.undo },
+    { id: 'redo', title: 'Redo', icon: '↪', keywords: 'reapply forward', shortcut: 'Ctrl+Shift+Z', disabledReason: store.canRedo ? null : 'Nothing to redo', run: store.redo },
+    { id: 'save', title: 'Save project', icon: '💾', keywords: 'sync library persist', run: saveNow },
+    { id: 'import', title: 'Import project / restore backup…', icon: '⬆', keywords: 'open load file json', run: () => fileRef.current?.click() },
+    { id: 'search', title: 'Search objects, pages & notes…', icon: '🔍', keywords: 'find jump goto', shortcut: 'Ctrl+K', run: () => openSearch('') },
+  ];
+
+
+  const renderPanel = (id: PanelId) => (
+    <PanelShell
+      key={id}
+      id={id}
+      title={id === 'left' ? 'Pages & objects' : 'Layers & inspector'}
+      state={panelLayout[id]}
+      overlay={isNarrow}
+      onChange={(next) => updatePanel(id, next)}
+      onHide={() => hidePanel(id)}
+    >
+      {id === 'left' ? (
       <Sidebar
         project={project}
         onRenameProject={(name) => store.commit({ ...project, name }, 'project-name')}
         onSelectPage={(pageId) => navigateToPage(pageId)}
-        onAddPage={() => {
-          const p = createPage(`Page ${project.pages.length + 1}`);
-          pageCameras.current.set(page.id, viewRef.current);
-          setPageHistory((h) => [...h.slice(-49), page.id]);
-          store.commit({ ...project, pages: [...project.pages, p], activePageId: p.id });
-          setView({ x: 40, y: 30, scale: 1 });
-          clearSelection();
-        }}
-        onAddNestedPage={(parentPageId) => {
-          if (pageDepth(project.pages, parentPageId) >= MAX_PAGE_DEPTH) {
-            window.alert(`Pages can nest at most ${MAX_PAGE_DEPTH} levels deep.`);
-            return;
-          }
-          const parent = project.pages.find((pg) => pg.id === parentPageId);
-          const p = createPage(
-            `Inside ${parent?.name ?? 'page'}`,
-            parentPageId,
-          );
-          pageCameras.current.set(page.id, viewRef.current);
-          setPageHistory((h) => [...h.slice(-49), page.id]);
-          store.commit({ ...project, pages: [...project.pages, p], activePageId: p.id });
-          setView({ x: 40, y: 30, scale: 1 });
-          clearSelection();
-        }}
+        onAddPage={addPage}
+        onAddNestedPage={addNestedPage}
         onIndentPage={(pageId) => {
           const target = project.pages.find((pg) => pg.id === pageId);
           if (!target) return;
@@ -2531,6 +2938,44 @@ export default function App() {
           pageCameras.current.delete(pageId);
           clearSelection();
         }}
+        onAddPageGroup={() => {
+          const palette = ['#7c5cff', '#4f6df5', '#0ea47a', '#f59e0b', '#ff6b7a', '#38bdf8'];
+          const count = (project.pageGroups ?? []).length;
+          const group = {
+            id: uid('pagegroup'),
+            name: `Folder ${count + 1}`,
+            color: palette[count % palette.length],
+          };
+          store.commit(addPageGroup(project, group));
+          setSearchNote(
+            `🗂 Folder “${group.name}” created — double-click its header to rename, use 🗂 on a page row to file pages into it.`,
+          );
+        }}
+        onRenamePageGroup={(groupId, name) =>
+          store.commit(renamePageGroup(project, groupId, name), `pagegroup-name-${groupId}`)
+        }
+        onDeletePageGroup={(groupId) => {
+          const group = (project.pageGroups ?? []).find((g) => g.id === groupId);
+          if (!group) return;
+          const members = project.pages.filter((pg) => pg.groupId === groupId).length;
+          if (
+            !window.confirm(
+              `Delete folder “${group.name}”? Its ${members} page(s) become ungrouped — no pages are deleted.`,
+            )
+          ) {
+            return;
+          }
+          store.commit(deletePageGroup(project, groupId));
+        }}
+        onTogglePageGroupCollapsed={(groupId, collapsed) =>
+          store.commit(setPageGroupCollapsed(project, groupId, collapsed))
+        }
+        onSetPageGroupColor={(groupId, color) =>
+          store.commit(setPageGroupColor(project, groupId, color), `pagegroup-color-${groupId}`)
+        }
+        onMovePageToGroup={(pageId, groupId) =>
+          store.commit(movePageToGroup(project, pageId, groupId))
+        }
         onAddObject={addObject}
         pluginTools={plugins.tools}
         pluginObjectTypes={plugins.objectTypes}
@@ -2539,18 +2984,175 @@ export default function App() {
         onAddPluginObject={addPluginObject}
         onOpenPlugins={() => setPluginsOpen(true)}
       />
+      ) : (
+      <div className="right-panel">
+        {!onDocumentPage && (
+        <>
+        <CollapsibleSection
+          id="right.layers"
+          title="Layers"
+          badge={`${page.objects.length} · top = front`}
+          className="panel-section"
+          keepMounted
+        >
+        <LayersPanel
+          page={page}
+          selectedIds={selectedIds}
+          onSelect={selectIds}
+          onToggleObjectVisible={stableToggleObjectVisible}
+          onToggleObjectLocked={stableToggleObjectLocked}
+          onToggleGroupVisible={stableToggleGroupVisible}
+          onToggleGroupLocked={stableToggleGroupLocked}
+          onRenameGroup={stableRenameGroup}
+          onReorderLayer={stableReorderLayer}
+          onNudgeLayer={stableNudgeLayer}
+        />
+        </CollapsibleSection>
+        <CollapsibleSection
+          id="right.steps"
+          title="🎬 Story steps"
+          badge={(page.steps ?? []).length}
+          className="panel-section"
+          defaultOpen={(page.steps ?? []).length > 0}
+        >
+        <StepsPanel
+          page={page}
+          selectedCount={selectedIds.length}
+          previewStepIndex={previewStepIndex}
+          onAddStep={addStep}
+          onRenameStep={renameStep}
+          onStepNote={setStepNote}
+          onDeleteStep={deleteStep}
+          onMoveStep={moveStep}
+          onPreviewStep={previewStep}
+        />
+        </CollapsibleSection>
+        </>
+        )}
+        <CollapsibleSection
+          id="right.inspector"
+          title="Inspector"
+          badge={selectedIds.length > 0 ? `${selectedIds.length} selected` : undefined}
+          className="panel-section"
+          openSignal={selectedIds.join(',')}
+        >
+        <Inspector
+          objects={selectedObjects}
+          page={page}
+          project={project}
+          onLinkPortal={(obj, targetPageId) => {
+            if (targetPageId) {
+              const err = portalLinkError(project.pages, page.id, targetPageId);
+              if (err) {
+                window.alert(err);
+                return;
+              }
+            }
+            updateObject({
+              ...obj,
+              properties: { ...obj.properties, linkedPageId: targetPageId ?? undefined },
+            });
+          }}
+          onCreateNestedPortal={(obj) => {
+            if (pageDepth(project.pages, page.id) >= MAX_PAGE_DEPTH) {
+              window.alert(`Pages can nest at most ${MAX_PAGE_DEPTH} levels deep.`);
+              return;
+            }
+            const nested = createPage(`Inside ${page.name}`, page.id);
+            const linkedObj: StudioObject = {
+              ...obj,
+              properties: { ...obj.properties, linkedPageId: nested.id },
+            };
+            store.commit({
+              ...project,
+              pages: [
+                ...project.pages.map((pg) =>
+                  pg.id === page.id
+                    ? { ...pg, objects: pg.objects.map((o) => (o.id === obj.id ? linkedObj : o)) }
+                    : pg,
+                ),
+                nested,
+              ],
+            });
+            setSearchNote(
+              `⤵ Created nested page “${nested.name}” and linked this container to it. Double-click the container to dive in.`,
+            );
+          }}
+          onOpenPage={(pageId) => navigateToPage(pageId)}
+          connecting={connectFrom !== null}
+          onChange={updateObject}
+          onDelete={deleteObjects}
+          onDuplicate={duplicateObjects}
+          onReorder={reorderObject}
+          onStartConnect={startConnect}
+          onDeleteConnection={(id) =>
+            updatePage({ ...page, connections: page.connections.filter((c) => c.id !== id) })
+          }
+          onRenameConnection={(id, label) =>
+            updatePage(
+              {
+                ...page,
+                connections: page.connections.map((c) =>
+                  c.id === id ? { ...c, label: label || undefined } : c,
+                ),
+              },
+              `conn-label-${id}`,
+            )
+          }
+          onGroup={groupSelection}
+          onUngroup={ungroupSelection}
+          onAlign={alignSelection}
+          onDistributeHorizontal={distributeHorizontal}
+          onToggleVisible={toggleObjectVisible}
+          onToggleLocked={toggleObjectLocked}
+          onPreviewAnimation={previewAnimation}
+          onTestTrigger={testTrigger}
+          onOpenTimeline={openTimeline}
+          animLib={animLib}
+          onPasteAnimation={(targets, staggerStepMs) => void pasteAnimation(targets, staggerStepMs)}
+          onApplyLibraryAnimation={applyLibraryAnimation}
+          onChangeMany={updateObjectsMany}
+          onEditCode={openCodeStudioFor}
+          onRunCode={(obj) => void runObjectCode(obj, page.id)}
+          codeRunning={codeRunner.running}
+          onRenamePage={(pageId, name) =>
+            store.commit(
+              {
+                ...project,
+                pages: project.pages.map((pg) => (pg.id === pageId ? { ...pg, name } : pg)),
+              },
+              `page-name-${pageId}`,
+            )
+          }
+          onBackgroundChange={(background: PageBackground | undefined, coalesceKey) =>
+            updatePage({ ...page, background }, coalesceKey)
+          }
+          onMovePageToGroup={(pageId, groupId) =>
+            store.commit(movePageToGroup(project, pageId, groupId))
+          }
+          onReplaceImageUpload={(obj, file) => void replaceImageByUpload(obj, file)}
+          onPickAssetForImage={(obj) => setAssetsMode({ kind: 'replace', objectId: obj.id })}
+        />
+        </CollapsibleSection>
+      </div>
+      )}
+    </PanelShell>
+  );
 
+  return (
+    <div className="app">
       <main className="workspace-wrap">
         <header className="toolbar">
           <div className="toolbar-group">
             <button className="btn" disabled={!store.canUndo} onClick={store.undo} title="Undo (Ctrl+Z)">↩ Undo</button>
             <button className="btn" disabled={!store.canRedo} onClick={store.redo} title="Redo (Ctrl+Shift+Z)">↪ Redo</button>
-            <button className="btn" disabled={!canGroup} onClick={groupSelection} title="Group selection (Ctrl+G)">⧉ Group</button>
-            <button className="btn" disabled={!canUngroup} onClick={ungroupSelection} title="Ungroup (Ctrl+Shift+G)">Ungroup</button>
+            <button className="btn" disabled={!canGroup || onDocumentPage} onClick={groupSelection} title={onDocumentPage ? 'Note pages hold Markdown, not objects' : 'Group selection (Ctrl+G)'}>⧉ Group</button>
+            <button className="btn" disabled={!canUngroup || onDocumentPage} onClick={ungroupSelection} title={onDocumentPage ? 'Note pages hold Markdown, not objects' : 'Ungroup (Ctrl+Shift+G)'}>Ungroup</button>
             <button
               className={`btn ${drawMode ? 'is-active' : ''}`}
+              disabled={onDocumentPage}
               onClick={toggleDrawMode}
-              title="Freehand draw (P) — drag on canvas to sketch, Esc to exit"
+              title={onDocumentPage ? 'Drawing needs a canvas page — this note page holds Markdown' : 'Freehand draw (P) — drag on canvas to sketch, Esc to exit'}
             >
               ✏️ Draw
             </button>
@@ -2590,11 +3192,34 @@ export default function App() {
           </div>
           <div className="toolbar-group">
             <button
+              className={`btn ${panelVisible('left') ? 'is-active' : ''}`}
+              onClick={() => togglePanelById('left')}
+              title="Toggle left panel — pages & objects ([)"
+              aria-pressed={panelVisible('left')}
+            >
+              ◧
+            </button>
+            <button
+              className={`btn ${panelVisible('right') ? 'is-active' : ''}`}
+              onClick={() => togglePanelById('right')}
+              title="Toggle right panel — layers & inspector (])"
+              aria-pressed={panelVisible('right')}
+            >
+              ◨
+            </button>
+            <button
               className="btn"
-              onClick={() => setSearchOpen(true)}
+              onClick={() => openSearch('')}
               title="Search this project and the library (Ctrl+K)"
             >
               🔍 Search
+            </button>
+            <button
+              className="btn"
+              onClick={() => openSearch('>')}
+              title="Command palette — every action, searchable (Ctrl+K then >)"
+            >
+              ⌘ Commands
             </button>
             <button
               className={`btn ${codeStudioOpen ? 'is-active' : ''}`}
@@ -2605,11 +3230,12 @@ export default function App() {
             </button>
             <button
               className={`btn ${timelineOpen ? 'is-active' : ''}`}
+              disabled={onDocumentPage}
               onClick={() => {
                 if (timelineOpen) setTimelineOpen(false);
                 else openTimeline();
               }}
-              title="Keyframe timeline — author per-object keyframed animation (opacity, position, scale, rotation)"
+              title={onDocumentPage ? 'Note pages have no objects to animate' : 'Keyframe timeline — author per-object keyframed animation (opacity, position, scale, rotation)'}
             >
               🎬 Timeline
             </button>
@@ -2622,8 +3248,9 @@ export default function App() {
             </button>
             <button
               className={`btn ${assetsMode ? 'is-active' : ''}`}
+              disabled={onDocumentPage}
               onClick={() => setAssetsMode({ kind: 'insert' })}
-              title="Image assets — upload, insert, and manage library images (or drop/paste onto the canvas)"
+              title={onDocumentPage ? 'Note pages hold Markdown, not images' : 'Image assets — upload, insert, and manage library images (or drop/paste onto the canvas)'}
             >
               🖼 Assets
             </button>
@@ -2637,10 +3264,11 @@ export default function App() {
             >
               ▶ Present
             </button>
-            <button className="btn" onClick={() => zoomBy(1 / 1.2)}>−</button>
-            <span className="zoom-label">{Math.round(view.scale * 100)}%</span>
-            <button className="btn" onClick={() => zoomBy(1.2)}>＋</button>
-            <button className="btn" onClick={() => setView({ x: 40, y: 30, scale: 1 })} title="Reset view to 100%">Reset</button>
+            <button className="btn" disabled={onDocumentPage} onClick={() => zoomBy(1 / 1.2)} title={onDocumentPage ? 'Note pages do not zoom' : undefined}>−</button>
+            <span className="zoom-label">{onDocumentPage ? '📝' : `${Math.round(view.scale * 100)}%`}</span>
+            <button className="btn" disabled={onDocumentPage} onClick={() => zoomBy(1.2)} title={onDocumentPage ? 'Note pages do not zoom' : undefined}>＋</button>
+            <button className="btn" disabled={onDocumentPage} onClick={zoomFit} title={onDocumentPage ? 'Note pages do not zoom' : 'Zoom to fit all objects'}>Fit</button>
+            <button className="btn" disabled={onDocumentPage} onClick={zoomTo100} title={onDocumentPage ? 'Note pages do not zoom' : 'Zoom to 100%'}>100%</button>
           </div>
           <div className="toolbar-group">
             <button className="btn" onClick={() => setLibraryOpen(true)} title="Open the project library (backend)">
@@ -2663,11 +3291,16 @@ export default function App() {
                   <button className="export-menu-item" onClick={exportJson}>
                     Project JSON (.ves.json)
                   </button>
+                  {onDocumentPage && (
+                    <button className="export-menu-item" onClick={exportPageMarkdown}>
+                      📝 Download note as Markdown (.md)
+                    </button>
+                  )}
                   <button className="export-menu-item" onClick={() => void exportPageSvg()}>
-                    Current page as SVG
+                    {onDocumentPage ? 'Note page as SVG (text picture)' : 'Current page as SVG'}
                   </button>
                   <button className="export-menu-item" onClick={() => void exportPagePng()}>
-                    Current page as PNG
+                    {onDocumentPage ? 'Note page as PNG (text picture)' : 'Current page as PNG'}
                   </button>
                   <button className="export-menu-item" onClick={() => void backupLibrary()}>
                     ⬇ Backup library (all projects)
@@ -2716,6 +3349,12 @@ export default function App() {
                     }}
                   >
                     Load sample project
+                  </button>
+                  <button
+                    className="export-menu-item"
+                    onClick={() => { setMoreMenuOpen(false); resetLayout(); }}
+                  >
+                    Reset panel layout
                   </button>
                   <button
                     className="export-menu-item is-danger"
@@ -2814,6 +3453,33 @@ export default function App() {
           )}
         </nav>
 
+        {onDocumentPage ? (
+          <DocumentPage
+            page={page}
+            onRenamePage={(pageId, name) =>
+              store.commit(
+                {
+                  ...project,
+                  pages: project.pages.map((pg) =>
+                    pg.id === pageId ? { ...pg, name } : pg,
+                  ),
+                },
+                `page-name-${pageId}`,
+              )
+            }
+            onMarkdownChange={(pageId, markdown) =>
+              store.commit(
+                {
+                  ...project,
+                  pages: project.pages.map((pg) =>
+                    pg.id === pageId ? { ...pg, markdown } : pg,
+                  ),
+                },
+                `page-markdown-${pageId}`,
+              )
+            }
+          />
+        ) : (
         <div
           ref={(el) => {
             canvasRef.current = el;
@@ -2823,11 +3489,14 @@ export default function App() {
           onPointerDown={onCanvasPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onWheel={onWheel}
-          style={{
-            backgroundSize: `${28 * view.scale}px ${28 * view.scale}px`,
-            backgroundPosition: `${view.x}px ${view.y}px`,
-          }}
+          onPointerCancel={onPointerUp}
+          onContextMenu={(e) => e.preventDefault()}
+          style={pageBackgroundCss(page.background, {
+            variant: 'editor',
+            scale: view.scale,
+            offsetX: view.x,
+            offsetY: view.y,
+          })}
         >
           <div
             className="world"
@@ -2904,7 +3573,7 @@ export default function App() {
                   animationStyle={sample ? sampleToStyle(sample, obj.properties.rotation ?? 0) : undefined}
                   drawProgress={sample?.drawProgress}
                   dimmed={revealedInPreview !== null && !revealedInPreview.has(obj.id)}
-                  highlighted={highlightSet.has(obj.id)}
+                  highlighted={highlightSet.has(obj.id) || longPressId === obj.id}
                   portalLabel={
                     obj.type === 'container' && obj.properties.linkedPageId
                       ? project.pages.find((pg) => pg.id === obj.properties.linkedPageId)?.name
@@ -2924,7 +3593,7 @@ export default function App() {
                   d={strokePath(draftStroke)}
                   fill="none"
                   stroke={penColor}
-                  strokeWidth={penWidth}
+                  strokeWidth={draftPenWidth ?? penWidth}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -2943,10 +3612,15 @@ export default function App() {
             />
           )}
         </div>
+        )}
 
         <footer className="statusbar">
           <span>{pagePathLabel(project.pages, page.id)}</span>
-          <span>{page.objects.length} objects</span>
+          {onDocumentPage ? (
+            <span>📝 note page · {markdownStats(page.markdown ?? '').words} words</span>
+          ) : (
+            <span>{page.objects.length} objects</span>
+          )}
           {mountedIds !== null && (
             <span className="muted" title="Viewport culling: only objects near the screen are mounted on large pages">
               {mountedIds.size} mounted
@@ -2955,7 +3629,7 @@ export default function App() {
           <span>{page.connections.length} connections</span>
           <span>{selectedIds.length} selected</span>
           <span className="muted">
-            Ctrl+K search · P draw · Shift+click toggle · Shift+drag marquee · Ctrl+G group · Ctrl+Shift+C/V copy/paste animation · double-click group/note/portal · Alt+← back · {'</>'} Code scripts it · 🧩 Plugins extend it · ▶ Present tells the story
+            Ctrl+K search/&gt;commands · [ ] panels · wheel zoom · Shift+wheel pan · pinch zoom · double-click bg zoom · long-press multi-select · P draw · Ctrl+G group · Alt+← back · {'</>'} Code scripts it · 🧩 Plugins extend it · ▶ Present tells the story
           </span>
           <span className="muted">{sync.statusLabel} · format v{project.version}</span>
         </footer>
@@ -3002,147 +3676,38 @@ export default function App() {
           />
         )}
       </main>
-
-      <div className="right-panel">
-        <CollapsibleSection
-          id="right.layers"
-          title="Layers"
-          badge={`${page.objects.length} · top = front`}
-          className="panel-section"
-          keepMounted
-        >
-        <LayersPanel
-          page={page}
-          selectedIds={selectedIds}
-          onSelect={selectIds}
-          onToggleObjectVisible={stableToggleObjectVisible}
-          onToggleObjectLocked={stableToggleObjectLocked}
-          onToggleGroupVisible={stableToggleGroupVisible}
-          onToggleGroupLocked={stableToggleGroupLocked}
-          onRenameGroup={stableRenameGroup}
-          onReorderLayer={stableReorderLayer}
-          onNudgeLayer={stableNudgeLayer}
-        />
-        </CollapsibleSection>
-        <CollapsibleSection
-          id="right.steps"
-          title="🎬 Story steps"
-          badge={(page.steps ?? []).length}
-          className="panel-section"
-          defaultOpen={(page.steps ?? []).length > 0}
-        >
-        <StepsPanel
-          page={page}
-          selectedCount={selectedIds.length}
-          previewStepIndex={previewStepIndex}
-          onAddStep={addStep}
-          onRenameStep={renameStep}
-          onStepNote={setStepNote}
-          onDeleteStep={deleteStep}
-          onMoveStep={moveStep}
-          onPreviewStep={previewStep}
-        />
-        </CollapsibleSection>
-        <CollapsibleSection
-          id="right.inspector"
-          title="Inspector"
-          badge={selectedIds.length > 0 ? `${selectedIds.length} selected` : undefined}
-          className="panel-section"
-          openSignal={selectedIds.join(',')}
-        >
-        <Inspector
-          objects={selectedObjects}
-          page={page}
-          project={project}
-          onLinkPortal={(obj, targetPageId) => {
-            if (targetPageId) {
-              const err = portalLinkError(project.pages, page.id, targetPageId);
-              if (err) {
-                window.alert(err);
-                return;
-              }
-            }
-            updateObject({
-              ...obj,
-              properties: { ...obj.properties, linkedPageId: targetPageId ?? undefined },
-            });
-          }}
-          onCreateNestedPortal={(obj) => {
-            if (pageDepth(project.pages, page.id) >= MAX_PAGE_DEPTH) {
-              window.alert(`Pages can nest at most ${MAX_PAGE_DEPTH} levels deep.`);
-              return;
-            }
-            const nested = createPage(`Inside ${page.name}`, page.id);
-            const linkedObj: StudioObject = {
-              ...obj,
-              properties: { ...obj.properties, linkedPageId: nested.id },
-            };
-            store.commit({
-              ...project,
-              pages: [
-                ...project.pages.map((pg) =>
-                  pg.id === page.id
-                    ? { ...pg, objects: pg.objects.map((o) => (o.id === obj.id ? linkedObj : o)) }
-                    : pg,
-                ),
-                nested,
-              ],
-            });
-            setSearchNote(
-              `⤵ Created nested page “${nested.name}” and linked this container to it. Double-click the container to dive in.`,
-            );
-          }}
-          onOpenPage={(pageId) => navigateToPage(pageId)}
-          connecting={connectFrom !== null}
-          onChange={updateObject}
-          onDelete={deleteObjects}
-          onDuplicate={duplicateObjects}
-          onReorder={reorderObject}
-          onStartConnect={startConnect}
-          onDeleteConnection={(id) =>
-            updatePage({ ...page, connections: page.connections.filter((c) => c.id !== id) })
-          }
-          onRenameConnection={(id, label) =>
-            updatePage(
-              {
-                ...page,
-                connections: page.connections.map((c) =>
-                  c.id === id ? { ...c, label: label || undefined } : c,
-                ),
-              },
-              `conn-label-${id}`,
-            )
-          }
-          onGroup={groupSelection}
-          onUngroup={ungroupSelection}
-          onAlign={alignSelection}
-          onDistributeHorizontal={distributeHorizontal}
-          onToggleVisible={toggleObjectVisible}
-          onToggleLocked={toggleObjectLocked}
-          onPreviewAnimation={previewAnimation}
-          onTestTrigger={testTrigger}
-          onOpenTimeline={openTimeline}
-          animLib={animLib}
-          onPasteAnimation={(targets, staggerStepMs) => void pasteAnimation(targets, staggerStepMs)}
-          onApplyLibraryAnimation={applyLibraryAnimation}
-          onChangeMany={updateObjectsMany}
-          onEditCode={openCodeStudioFor}
-          onRunCode={(obj) => void runObjectCode(obj, page.id)}
-          codeRunning={codeRunner.running}
-          onReplaceImageUpload={(obj, file) => void replaceImageByUpload(obj, file)}
-          onPickAssetForImage={(obj) => setAssetsMode({ kind: 'replace', objectId: obj.id })}
-        />
-        </CollapsibleSection>
-      </div>
+      {/* Panels render at one stable tree position; CSS flex order puts
+          docked panels left/right of the workspace, floating/overlay are
+          fixed. Stable mounting keeps pointer capture + panel-internal
+          state alive across dock<->float drags. */}
+      {(['left', 'right'] as PanelId[]).filter((id) => panelVisible(id)).map(renderPanel)}
+      {(['left', 'right'] as PanelId[])
+        .filter((id) => !panelVisible(id))
+        .map((id) => (
+          <button
+            key={id}
+            className={`panel-edge-tab is-${panelLayout[id].dock}`}
+            style={{ top: id === 'left' ? '38%' : '58%' }}
+            data-edge-tab={id}
+            title={`Show ${id === 'left' ? 'pages & objects' : 'layers & inspector'} panel (${id === 'left' ? '[' : ']'})`}
+            aria-label={`Show ${id} panel`}
+            onClick={() => showPanel(id)}
+          >
+            {panelLayout[id].dock === 'left' ? '▸' : '◂'} {id === 'left' ? 'Pages' : 'Inspector'}
+          </button>
+        ))}
 
       {searchOpen && (
         <SearchOverlay
+          key={searchNonce}
           project={project}
           backendOnline={sync.online}
           onClose={() => setSearchOpen(false)}
           onJump={jumpToSearchResult}
           searchLibrary={sync.searchLibrary}
           onLibraryJump={(projectId, match) => void jumpToLibraryMatch(projectId, match)}
+          commands={commands}
+          initialQuery={searchInitialQuery}
         />
       )}
 

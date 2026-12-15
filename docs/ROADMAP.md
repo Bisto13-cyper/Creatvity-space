@@ -372,8 +372,22 @@ backend library), undo/redo. Performance: measured 2026-12-15 (see
 memoization, viewport culling (>150-object pages), and layers-panel
 virtualization (>100 rows); DOM nodes capped by screen size (515 at
 1,000–2,000 objects, 60 fps throttled pan at 100%). Konva hybrid
-deferred until a documented trigger fires. Remaining: drag-to-reparent
-in the page tree.
+deferred until a documented trigger fires. Page design (2026-12-15):
+designed page backgrounds (color/pattern/gradient, editor + presentation
++ SVG/PNG export) and sidebar page folders (`project.pageGroups`,
+organizational only, orthogonal to nesting — presentation order stays
+depth-first). Usability (2026-12-15): left/right panels hide/show
+(`[`/`]`/Ctrl+\, edge tabs), drag-header dock-left/right or float as
+overlay windows, width resize, persisted layout + reset; tablet
+(≤1024px) overlay drawers, coarse-pointer targets, horizontally
+scrolling toolbar, one-finger pan, touch drag/resize/tap/double-tap,
+long-press multi-select toggle, stylus-pressure draw width (mean);
+wheel zoom-to-cursor, Shift+wheel pan, Ctrl+wheel trackpad pinch,
+two-finger pinch zoom+pan, double-click/Alt+double-click zoom steps,
+Fit/100%; Ctrl/Cmd+K command palette (`>` prefix, fuzzy ranking,
+recents, disabled reasons, toolbar ⌘ button) over the existing search.
+Remaining: drag-to-reparent in the page tree and drag-to-file pages
+into folders (menus/buttons today).
 
 ## Phase 3 — Basic Objects & Content Tools
 
@@ -401,7 +415,11 @@ metadata, sha256 dedupe, PNG/JPEG/GIF/WebP with magic-byte sniffing;
 SVG uploads rejected as scriptable XML), `asset:<id>` references in
 project JSON, 🖼 Assets manager (thumbnails, reference counts, insert/
 copy/delete), inspector replace + alt text, graceful placeholder when
-an asset is missing/offline. See README “Images & assets”.
+an asset is missing/offline. See README “Images & assets”. Note
+(document) pages (2026-12-15): full-page Markdown (`kind: "document"`)
+with editor/preview split, presentation slide, search indexing, and
+.md export — knowledge pages beside canvas pages, nestable/fileable
+like any page. See README “Page design”.
 
 ## Phase 4 — Connections & Advanced Structures
 
@@ -498,7 +516,7 @@ sandboxed execution (fresh opaque-origin iframe per registration/tool run,
 no persistent frames); per-method permission gating over the Code Studio
 `studio` API plus host-held `plugin.storage`; custom tools and host-rendered
 custom object types (`type: 'plugin'`, graceful labeled cards when the
-plugin is absent); enable/disable/uninstall; three built-in examples.
+plugin is absent); enable/disable/uninstall; seven built-in examples.
 Deliberately not yet: custom plugin interfaces beyond host-rendered cards,
 backend/marketplace plugin storage (plugins are per-browser localStorage),
 signing. See README “Plugins” and `AGENT.md`.

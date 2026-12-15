@@ -13,6 +13,13 @@ import {
 import { normalizeAnimation, normalizeKeyframes, normalizeSteps } from './animation';
 import { normalizeTriggers } from './triggers';
 import { normalizePageHierarchy } from './pages';
+import {
+  normalizePageBackground,
+  normalizePageGroups,
+  normalizePageKind,
+  pruneDanglingPageGroupRefs,
+} from './pageFeatures';
+import type { PageBackground, PageKind } from './types';
 import { normalizePluginObjectProps } from './plugins';
 import {
   SAMPLE_OBJECT_CODE,
@@ -123,11 +130,27 @@ export function createDrawingObject(
   });
 }
 
-export function createPage(name: string, parentPageId?: string | null): Page {
+export interface CreatePageOptions {
+  /** 'document' makes a Markdown note page (objects stay empty). */
+  kind?: PageKind;
+  markdown?: string;
+  groupId?: string | null;
+  background?: PageBackground;
+}
+
+export function createPage(
+  name: string,
+  parentPageId?: string | null,
+  options: CreatePageOptions = {},
+): Page {
+  const document = options.kind === 'document';
   return {
     id: uid('page'),
     name,
     ...(parentPageId ? { parentPageId } : {}),
+    ...(options.groupId ? { groupId: options.groupId } : {}),
+    ...(options.background ? { background: options.background } : {}),
+    ...(document ? { kind: 'document' as const, markdown: options.markdown ?? '' } : {}),
     objects: [],
     connections: [],
     groups: [],
@@ -487,6 +510,17 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
       id: pageId,
       name: pageName,
       parentPageId: (page as Partial<Page>).parentPageId,
+      // Page features (additive v1): folder, designed background, note-page
+      // kind/markdown. Background repairs here; kind/markdown and dangling
+      // folder refs are normalized after the loop (they need every page).
+      groupId: (page as Partial<Page>).groupId,
+      background: normalizePageBackground(
+        (page as Partial<Page>).background,
+        warnings,
+        `background of “${pageName}”`,
+      ),
+      kind: (page as Partial<Page>).kind,
+      markdown: (page as Partial<Page>).markdown,
       objects,
       connections,
       groups: liveGroups,
@@ -500,6 +534,20 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
   // Nested workspaces: repair dangling/cyclic/over-deep parents and
   // looping or dangling portal links (reported in warnings).
   normalizePageHierarchy(pages, warnings);
+  // Page groups (sidebar folders): normalize the folder list, then prune
+  // page refs pointing at folders that did not survive.
+  const pageGroups = normalizePageGroups(
+    (p as Record<string, unknown>).pageGroups,
+    warnings,
+  );
+  const prunedGroupRefs = pruneDanglingPageGroupRefs(pages, pageGroups);
+  if (prunedGroupRefs > 0) {
+    warnings.push(
+      `${prunedGroupRefs} page(s) referenced missing page groups; moved to Ungrouped.`,
+    );
+  }
+  // Note pages: kind/markdown types, length cap, canvas content dropped.
+  for (const page of pages) normalizePageKind(page, warnings);
   let activePageId = pages[0].id;
   if (typeof p.activePageId === 'string' && pages.some((pg) => pg.id === p.activePageId)) {
     activePageId = p.activePageId;
@@ -520,6 +568,7 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
       // and re-stamping on every load would make untouched projects look edited.
       updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : now(),
       pages,
+      ...(pageGroups.length > 0 ? { pageGroups } : {}),
       activePageId,
       ...(projectCode ? { code: projectCode } : {}),
     },
@@ -781,6 +830,22 @@ export function sampleProject(): Project {
   ];
   project.pages.push(dnsPage);
   project.pages.push(page2);
+  // Page-design showcase: page 1 gets a subtle designed background (dark
+  // indigo gradient + faint dots — light text keeps full contrast), and
+  // the story pages sit in a sidebar folder. Inside DNS is in the folder
+  // too so its nesting under Journey stays visually together; folders and
+  // nesting are otherwise independent (see core/pageFeatures.ts).
+  page1.background = {
+    color: '#10121d',
+    pattern: 'dots',
+    patternColor: 'rgba(148, 163, 255, 0.20)',
+    gradient: { from: '#171d38', to: '#0c0f1e', angle: 135 },
+  };
+  const storyGroupId = uid('pagegroup');
+  project.pageGroups = [{ id: storyGroupId, name: 'Story', color: '#7c5cff' }];
+  page1.groupId = storyGroupId;
+  dnsPage.groupId = storyGroupId;
+  page2.groupId = storyGroupId;
   // Code Studio showcase: a project script that builds with the studio API.
   project.code = SAMPLE_PROJECT_CODE;
   return project;

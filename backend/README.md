@@ -86,7 +86,8 @@ assetsDeduped, assetsSkipped, assetIdMap}`.
 ## MCP server (agents)
 
 `mcp_server.py` exposes the library to AI agents over the Model Context
-Protocol (official `mcp` SDK): 37 tools (projects, nested pages,
+Protocol (official `mcp` SDK): 43 tools (projects, nested pages,
+page backgrounds/folders/note pages,
 objects, atomic batch/diagram creation incl. story steps + groups,
 step/group management, connections, search, export, backup/restore,
 assets: `list_assets`/`upload_asset`/`delete_asset`)

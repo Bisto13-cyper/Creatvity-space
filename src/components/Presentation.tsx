@@ -18,6 +18,8 @@ import {
   resolvePresentationClick,
   triggersForEvent,
 } from '../core/triggers';
+import { isDocumentPage, pageBackgroundCss } from '../core/pageFeatures';
+import { renderMarkdown } from '../core/markdown';
 
 export interface CodeAnimateSignal {
   id: string;
@@ -318,14 +320,47 @@ export function Presentation({
     keepIds: new Set([...enteringAnimated, ...codeAnimations.keys(), ...activeTriggerIds]),
   });
 
+  const documentPage = isDocumentPage(page);
   return (
     <div ref={rootRef} className="presentation" role="dialog" aria-label="Presentation mode">
       <div
         ref={stageRef}
         className="presentation-stage"
-        onClick={next}
-        title="Click or press → for the next step. Click precedence: </> code script > ⤵ portal > ⚡ animation trigger > advance. Hover ⚡ objects to fire hover triggers."
+        style={pageBackgroundCss(page.background, { variant: 'presentation' })}
+        onClick={(e) => {
+          // Document slides: clicks on the text sheet select text / follow
+          // links and never advance; click the margins (or use →/Space/
+          // Next) to move on. Canvas pages advance on any stage click.
+          if (
+            documentPage &&
+            (e.target as HTMLElement).closest('.presentation-document-sheet')
+          ) {
+            return;
+          }
+          next();
+        }}
+        title={
+          documentPage
+            ? 'Note page: scroll to read, select text freely. Click the margins or press → for the next page.'
+            : 'Click or press → for the next step. Click precedence: </> code script > ⤵ portal > ⚡ animation trigger > advance. Hover ⚡ objects to fire hover triggers.'
+        }
       >
+        {documentPage ? (
+          <div className="presentation-document">
+            <div className="presentation-document-sheet">
+              <h1 className="presentation-document-title">📝 {page.name}</h1>
+              {(page.markdown ?? '').trim() ? (
+                // renderMarkdown escapes source HTML first (see core/markdown).
+                <div
+                  className="md document-md"
+                  dangerouslySetInnerHTML={{ __html: renderMarkdown(page.markdown ?? '') }}
+                />
+              ) : (
+                <p className="muted">This note page is empty.</p>
+              )}
+            </div>
+          </div>
+        ) : (
         <div
           className="world presentation-world"
           style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})` }}
@@ -464,6 +499,7 @@ export function Presentation({
               );
             })}
         </div>
+        )}
       </div>
 
       <div className="presentation-progress" aria-hidden>

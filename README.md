@@ -11,7 +11,7 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md).
 
-## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server (stdio + authenticated HTTP, story/group tools) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots) + image upload & asset management
+## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server (stdio + authenticated HTTP, story/group tools) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots) + image upload & asset management + page design (backgrounds, page folders, note pages) + usability (dock/float/hide/resize panels, tablet touch, wheel/pinch zoom, command palette)
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
@@ -36,7 +36,9 @@ behind a portal container — double-click **⤵ Dive inside DNS** to dive in)
 so the studio is alive immediately.
 The pyramid blocks are pre-grouped to showcase grouping; page 1 has a
 markdown note and a hand-drawn underline to showcase notes + drawing.
-Page 1 also has animations and a 4-step story — hit **▶ Present**.
+Page 1 also has animations and a 4-step story — hit **▶ Present**. It also
+showcases page design: a subtle indigo-gradient + dots background, and all
+three pages filed in a **Story** sidebar folder (see *Page design* below).
 
 ### Multi-select, grouping & layers
 
@@ -304,6 +306,59 @@ Pages form a **tree**: any page can contain nested pages, up to 8 levels deep.
   undoable. Import validation repairs dangling/cyclic/over-deep hierarchies
   and invalid portal links, reporting each fix.
 
+### Page design: backgrounds, page folders & note pages
+
+Three additive format-v1 page features (`src/core/pageFeatures.ts`); pages
+without them behave exactly as before.
+
+- **Page backgrounds** — click empty canvas (nothing selected) and the
+  inspector becomes **Page settings**: name, sidebar folder, and background
+  design — color swatches + custom color, pattern (`dots` / `grid` /
+  `lines` / `none`) with its own color, and an optional gradient
+  (from/to/angle). Backgrounds render on the editor canvas (the pattern
+  pans/zooms with the world), on the presentation stage, and in SVG/PNG
+  export (gradient + pattern defs). No background set = the classic dark
+  dotted look, unchanged. Edits are undoable and coalesce while picking.
+- **Page folders (groups)** — 🗂 above the page list creates a folder;
+  headers carry a color dot (click to recolor), collapse chevron, page
+  count, double-click rename, and × delete (**deleting a folder ungroups
+  its pages, never deletes them**). File a page via the 🗂 menu on its row
+  (or the folder select in Page settings); unfiled pages collect under
+  **Ungrouped**. Folders are *organizational only and orthogonal to
+  nesting*: a page has at most one folder and at most one parent, neither
+  implies the other, and **presentation/search order is always the
+  depth-first page order**, never folder order. In the sidebar every page
+  appears exactly once, in its own folder's section; nesting indent is
+  preserved, and a page whose parent lives in another folder is promoted
+  to its section's top level keeping its depth indent. All folder
+  operations are undoable. (Moving pages between folders is menu-based,
+  not drag-and-drop — the tree's ⇥/⇤ reparenting is likewise buttons.)
+- **Note (document) pages** — **＋** above the page list offers *Canvas
+  page* or *📝 Note page* (the per-page ＋ still adds a nested canvas page;
+  note pages can be nested and filed like any page). A note page replaces
+  the canvas with a Markdown editor (CodeMirror) + rendered preview
+  (Edit / Split / Preview), title field, word/character count, and the
+  same autosave/undo as canvas edits; its page background paints behind
+  the sheet. Canvas-only tools (palette, draw, group, timeline, assets,
+  zoom) disable contextually with an explanatory hint, and Layers/Steps
+  panels hide. In presentation a note page is one readable, scrollable
+  slide: **clicks on the text sheet select text and never advance** —
+  click the margins, use →/Space, or the Next button. Search indexes the
+  full Markdown (and folder names); **Export → Download note as Markdown
+  (.md)** is the faithful export, while SVG/PNG export a clearly-labeled
+  rendered-text picture. Kind is chosen at creation — there is no
+  canvas↔note conversion — and note pages keep objects/connections/steps
+  empty (import drops stray canvas content with a warning). Markdown is
+  capped at 200,000 chars.
+
+Agents get the same surface: MCP `create_page` takes
+`kind`/`markdown`/`background`/`group_id`, `get_page`/`update_page` read
+and patch them, and `list_page_groups`/`create_page_group`/
+`update_page_group`/`delete_page_group` manage folders (write scope;
+delete is admin + confirm). Code Studio `pages.list()`/`page.current()`
+expose `kind`, `groupId`/`groupName`, `background`, and capped read-only
+`markdown`; scripts cannot create objects on note pages.
+
 ### Import, export, backup & snapshots (Phase 9)
 
 - **Import** (toolbar, or **drag-and-drop** a `.json` file anywhere on the
@@ -564,8 +619,13 @@ enabled”, in the editor, presentation, search, layers, and SVG/PNG export.
 
 Built-in examples (install from the manager, source visible):
 **🔺 Pyramid Builder** (tool), **🟨 Sticky Note Pro** (custom object type +
-add tool), **📊 Project Stats** (read/write/pages/storage). Plugin logs and
-errors land in the manager's plugin console, with a toast in the editor.
+add tool), **📊 Project Stats** (read/write/pages/storage),
+**🧠 Mind Map Builder** (radial topic + branches from an editable list),
+**🎨 Color Palette** (swatch object type + harmony generator cycling via
+storage), **🗂️ Task Board** (checklist board type + selected-notes-to-
+checklist tool), **🎲 Idea Dice** (random prompt card, rolls counted in
+storage). Plugin logs and errors land in the manager's plugin console, with
+a toast in the editor.
 
 Limitations: no persistent/background plugin state, no custom plugin UI
 beyond host-rendered cards and palette buttons, no network access by
@@ -583,9 +643,10 @@ an agent edits it you get the usual conflict banner instead of a silent
 overwrite. Two transports: **stdio** (default, trusted local) and
 **streamable HTTP** (bearer-token auth with scopes).
 
-**37 tools**, grouped: guide (`get_studio_guide`), projects
-(list/get/create/rename/delete), pages (list/create/rename/delete,
-nesting included), objects (list/get/create/update/delete), batch
+**43 tools**, grouped: guide (`get_studio_guide`), projects
+(list/get/create/rename/delete), pages (list/get/create/update/rename/
+delete, nesting, backgrounds, note pages included), page folders
+(list/create/update/delete — delete ungroups, admin + confirm), objects (list/get/create/update/delete), batch
 building (`create_objects`, and `create_diagram` — objects + connections
 + story steps + groups with temp ids, validated all-or-nothing, so an
 agent can ship a full presentation in one call), connections, story
@@ -675,11 +736,66 @@ photosynthesis as a connected diagram with story steps."* Tests:
 (protocol-level MCP tests spawn the real server over stdio and HTTP;
 HTTP regression tests pin the FastAPI behavior).
 
+### Panels, tablet touch, zoom & command palette (usability)
+
+- **Panels you can rearrange:** the left (pages & objects) and right
+  (layers & inspector) panels each have a header grip (⠿). **Drag the
+  header** to a screen edge to dock there (either panel can dock either
+  side; a drop zone highlights), or drop it in the middle to **float** it
+  as a draggable overlay window. Header buttons dock left/right,
+  float/dock, and hide; the canvas-facing edge is a **resize handle**
+  (200–540px). **Hide/show** with the header ×, the toolbar ◧/◨ buttons,
+  **`[` / `]`**, or **Ctrl/Cmd+\** for both; hidden panels leave a
+  vertical **edge tab** to reopen them. Layout (dock/float/position/
+  width/visibility) persists per browser (`ves.ui.panels.v1`);
+  **⋯ More → Reset panel layout** restores defaults. Collapsible
+  sections keep working in every mode. Pure state logic:
+  `src/core/panelLayout.ts`.
+- **Tablet/narrow (≤1024px):** panels stop squeezing the canvas — they
+  start as edge tabs and open as **overlay drawers**; tapping the canvas
+  closes them. The toolbar scrolls horizontally, modals/drawers go
+  near-full-width, and coarse pointers get ≥44px targets (buttons,
+  palette, page rows, resize handles, pen swatches) via
+  `@media (pointer: coarse)`.
+- **Touch:** one finger pans the background, drags/resizes objects, and
+  taps to select; **double-tap** an object for the double-click actions
+  (enter group / edit note / dive through portal) and double-tap the
+  background to zoom in. **Long-press** (550ms) an object toggles it in
+  the multi-selection — the touch Shift+click — with a highlight pulse +
+  toast (moving or lifting cancels). The draw tool works with finger or
+  stylus; pen pressure shapes the live stroke and the finished stroke
+  takes the mean pressure-scaled width (the model stores one
+  `strokeWidth`, so per-point width variation is not saved).
+- **Zoom:** plain **wheel zooms to the cursor**, **Shift+wheel** pans
+  horizontally, **Ctrl/Cmd+wheel** (trackpad pinch) zooms faster,
+  **two-finger pinch** zooms+pans around the midpoint (a second finger
+  cancels any in-progress drag, reverting it), **double-click/tap**
+  background zooms in a step, **Alt+double-click** zooms out. Toolbar
+  − / % / ＋ / **Fit** / **100%** remain; every path clamps to
+  15%–300%. Math: `src/core/viewport.ts` (`zoomAtPoint`, `pinchView`,
+  `wheelGesture`). On **note (document) pages** wheel/pinch are left to
+  the browser, so the document scrolls/zooms naturally.
+- **Command palette:** Ctrl/Cmd+K is now search **and** commands. Type
+  **`>`** for commands only (recent commands first when the query is
+  empty), or just type — matching commands appear as a section above
+  project search results. ~40 commands cover add
+  text/block/circle/note/container/image, draw, new canvas/note/nested
+  page, present, export JSON/SVG/PNG/Markdown, backup, library/assets/
+  plugins/Code Studio/timeline, panel toggles + reset layout, zoom
+  fit/100/in/out, group/ungroup, align, distribute, duplicate, delete,
+  select-all, undo/redo, save, import, search. Fuzzy subsequence
+  matching with shortcut hints; commands that can't run right now
+  (note page, no selection, nothing to undo…) stay visible, disabled,
+  with the reason. Recents persist (`ves.ui.recentCommands.v1`). Touch
+  users get a toolbar **⌘ Commands** button. Registry + ranking:
+  `src/core/commands.ts`.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
 |---|---|
-| Ctrl/Cmd+K | Search this project / library (↑↓ + Enter to jump) |
+| Ctrl/Cmd+K | Search + command palette (`>` = commands only; ↑↓ + Enter) |
+| `[` · `]` · Ctrl/Cmd+\ | Toggle left panel · right panel · both panels |
 | Ctrl/Cmd+Z · Ctrl+Shift+Z / Ctrl+Y | Undo · redo |
 | Shift/Ctrl/Cmd+click | Toggle object in selection |
 | Shift+drag (empty canvas) | Marquee select |
@@ -692,7 +808,9 @@ HTTP regression tests pin the FastAPI behavior).
 | ▶ Present: ←/→/Space · Home/End · Esc | Prev/next step · first/last · exit (clicking a `</>` object runs its script instead of advancing) |
 | Code Studio: Ctrl/Cmd+Enter · Tab | Run script in sandbox · insert spaces |
 | Delete / Backspace | Delete selection (locked objects are kept) |
-| Space+drag / drag background · scroll | Pan · zoom |
+| Space+drag / drag background · wheel | Pan · zoom to cursor (Shift+wheel pans, Ctrl+wheel = trackpad pinch) |
+| Pinch (2 fingers) · double-click/tap background · Alt+double-click | Zoom+pan · zoom in step · zoom out |
+| Long-press object (touch) | Toggle object in multi-selection |
 | Esc (menu open) | Close Export / More / animation-library menu |
 
 ## Architecture
@@ -710,6 +828,7 @@ src/
     api.ts       Typed backend client (offline vs HTTP errors, timeouts)
     sync.ts      Pure sync-decision logic (divergence detection)
     search.ts    In-project search index, ranking, snippets
+    pageFeatures.ts Page backgrounds, page folders, note pages (pure logic)
     backup.ts    Backup bundles, filenames, snapshot rotation (pure logic)
     exportPage.ts Page → standalone SVG (PNG renders from the SVG)
     code.ts      Code Studio: protocol, mutation validation, sandbox srcdoc, examples
@@ -721,7 +840,9 @@ src/
     spawn.ts     Spawn placement: least-overlap spot near center/drop point
     culling.ts   Viewport culling geometry (large-page DOM cap)
   components/
-    Sidebar.tsx    Project name, pages, object palette
+    Sidebar.tsx    Project name, pages + folders, object palette
+    PageSettings.tsx Inspector page settings (name, folder, background)
+    DocumentPage.tsx Note-page Markdown editor + preview
     Inspector.tsx  Single-object properties / multi-selection bulk actions
     LayersPanel.tsx Layers: reorder, visibility, lock, groups
     StepsPanel.tsx  Story steps: add/rename/note/reorder/preview
@@ -741,6 +862,7 @@ backend/
   app/objects.py Shared object/page validation + batch/diagram logic
   mcp_server.py  MCP server (stdio + streamable HTTP) — agent front door onto the same library
   tests/         Protocol-level MCP tests + HTTP regression tests
+scripts/         One-command setup+start: start.sh (Linux/macOS), start.ps1/.bat (Windows)
 docs/ROADMAP.md  Vision, architecture, phased roadmap
 docs/KONVA-EVALUATION.md  Renderer benchmarks + Konva decision/triggers
 AGENT.md         How AI agents should read/modify projects safely
@@ -759,8 +881,30 @@ light install, obvious design tokens; Tailwind remains an option in Phase 1+.
 
 ## Run it
 
-Two terminals — backend first (optional but recommended; without it the app
-runs local-only and syncs when the backend appears):
+**One command** (prerequisites: Python 3.10+ and Node.js 18+). The start
+script creates `backend/.venv`, installs backend/frontend dependencies on
+first run (repeat runs skip installs while `backend/requirements.txt` and
+`package-lock.json` are unchanged), starts both servers, waits until they
+answer, prints the URLs, opens your browser, and stops both on Ctrl+C:
+
+```bash
+# Linux / macOS
+./scripts/start.sh
+
+# Windows (PowerShell; start.bat is the same thing for cmd.exe / double-click)
+.\scripts\start.ps1
+scripts\start.bat
+```
+
+Options: `--setup-only` / `-SetupOnly` (install, don't start), `--no-open` /
+`-NoOpen`, `--backend-port` / `-BackendPort`, `--frontend-port` /
+`-FrontendPort`, `--help` / `-Help`. The scripts work from any directory and
+honor `VES_DB_PATH` (backend SQLite location, default `backend/studio.db`).
+Note the backend CORS allowlist covers frontend ports 5173/4173 only, so a
+custom frontend port runs local-only (no library sync).
+
+**Manual (two terminals)** — backend first (optional but recommended;
+without it the app runs local-only and syncs when the backend appears):
 
 ```bash
 # Terminal 1 — backend (FastAPI + SQLite library)
@@ -816,7 +960,12 @@ Projects are versioned JSON documents. Stable ids, no embedded binaries
 }
 ```
 
-Pages may also carry `steps` (story beats: `{id, title, objectIds, camera?, note?}`),
+Pages may also carry `background`
+(`{color, pattern: dots|grid|lines|none, patternColor?, gradient?: {from, to, angle}}`),
+`groupId` (sidebar folder; folders live in `project.pageGroups`:
+`{id, name, color?, collapsed?}` — organizational only, orthogonal to
+`parentPageId` nesting), `kind: "document"` + `markdown` (note pages;
+canvas is the default), and `steps` (story beats: `{id, title, objectIds, camera?, note?}`),
 objects may carry `properties.animation` (`{preset, delayMs, durationMs,
 easing, repeat, direction?}`), `properties.keyframes`, and
 `properties.triggers` (event-triggered animations), and code lives in `project.code` /
@@ -850,8 +999,8 @@ stores an explicit camera.
 
 0. **Prototype** — validate concepts/rendering (this MVP's SVG/DOM hybrid).
 1. **Foundation & Project Core** — object model, format, state, history, FastAPI/SQLite. ← *this codebase*
-2. Workspace engine — grouping ✓, layers panel ✓, multi-select ✓, nested pages/workspaces (page tree + portals) ✓; performance next.
-3. Basic objects & content — drawing ✓, markdown notes ✓, image upload & asset management ✓.
+2. Workspace engine — grouping ✓, layers panel ✓, multi-select ✓, nested pages/workspaces (page tree + portals) ✓, page backgrounds + page folders ✓, dock/float/hide/resize panels + tablet touch + wheel/pinch zoom + command palette ✓.
+3. Basic objects & content — drawing ✓, markdown notes ✓, note (document) pages ✓, image upload & asset management ✓.
 4. Connections & advanced structures — flowcharts, composite structures, custom nodes.
 5. Animation & interactive explanation — presets + keyframe timeline editor + event-triggered animations + story/presentation mode ✓ (rAF runtime; GSAP not needed).
 6. Code Studio — sandboxed JavaScript per object/project ✓ (studio API v1; CodeMirror 6 editor, lazy chunk).

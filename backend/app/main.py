@@ -136,12 +136,21 @@ def list_pages(project_id: str) -> list[dict[str, Any]]:
     with db() as conn:
         project = _require(conn, project_id)
     paths = store.page_paths(project.get("pages", []))
+    group_names = {
+        g.get("id"): g.get("name")
+        for g in project.get("pageGroups", []) or []
+        if isinstance(g, dict)
+    }
     return [
         {
             "id": page.get("id"),
             "name": page.get("name"),
             "parentPageId": page.get("parentPageId"),
             "path": paths.get(page.get("id"), page.get("name")),
+            "kind": "document" if page.get("kind") == "document" else "canvas",
+            "groupId": page.get("groupId"),
+            "groupName": group_names.get(page.get("groupId")),
+            "background": page.get("background"),
             "objectCount": len(page.get("objects", [])),
             "connectionCount": len(page.get("connections", [])),
         }
@@ -187,6 +196,11 @@ def add_object(project_id: str, payload: ObjectIn) -> dict[str, Any]:
         page = next((p for p in project.get("pages", []) if p.get("id") == payload.page_id), None)
         if page is None:
             raise HTTPException(status_code=404, detail="Page not found")
+        if page.get("kind") == "document":
+            raise HTTPException(
+                status_code=422,
+                detail="That page is a document (note) page — it holds Markdown, not objects",
+            )
         if any(o.get("id") == obj["id"] for o in page.get("objects", [])):
             raise HTTPException(status_code=409, detail="Object id already exists on this page")
         page.setdefault("objects", []).append(obj)
