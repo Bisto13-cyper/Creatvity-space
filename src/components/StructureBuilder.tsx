@@ -5,7 +5,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { Page, StructureConfig, StructureItem, StructureKind } from '../core/types';
+import type { Page, StructureConfig, StructureItem, StructureKind, StudioObject } from '../core/types';
 import {
   STRUCTURE_LIBRARY_KEY,
   STRUCTURE_META,
@@ -22,12 +22,18 @@ import {
   type SavedStructure,
 } from '../core/structures';
 import { StructureView } from './StructureView';
+import { inferStructureConfig } from '../core/structureConvert';
 
 interface Props {
   /** Config to start editing (existing object / insert), or null = gallery. */
   initial: StructureConfig | null;
   /** True when editing an object already on the page. */
   editing: boolean;
+  /**
+   * Implode mode: objects being converted. Picking a kind re-infers the
+   * draft from them (labels/colors, reading order) instead of defaults.
+   */
+  implodeObjects?: StudioObject[] | null;
   pages: Page[];
   onDone: (config: StructureConfig) => void;
   onClose: () => void;
@@ -67,7 +73,7 @@ function loadSaved(): SavedStructure[] {
  * preview, then Done puts it on the page as ONE object (or Save keeps it
  * in the reusable library for another page/project).
  */
-export function StructureBuilder({ initial, editing, pages, onDone, onClose, notify }: Props) {
+export function StructureBuilder({ initial, editing, implodeObjects, pages, onDone, onClose, notify }: Props) {
   const [tab, setTab] = useState<Tab>(initial ? 'editor' : 'gallery');
   const [draft, setDraft] = useState<StructureConfig>(
     () => initial ?? defaultStructure('cycle'),
@@ -133,7 +139,11 @@ export function StructureBuilder({ initial, editing, pages, onDone, onClose, not
   };
 
   const pickKind = (kind: StructureKind) => {
-    setDraft(defaultStructure(kind));
+    setDraft(
+      implodeObjects && implodeObjects.length > 0
+        ? inferStructureConfig(implodeObjects, kind, draft.title)
+        : defaultStructure(kind),
+    );
     setTab('editor');
   };
 
@@ -247,7 +257,7 @@ export function StructureBuilder({ initial, editing, pages, onDone, onClose, not
         <span className="structure-builder-grip" aria-hidden>⠿</span>
         <strong>🎨 Customization</strong>
         <span className="structure-builder-subtitle">
-          {editing ? `Editing ${meta.label}` : 'Structure Builder'}
+          {implodeObjects?.length ? `Convert ${implodeObjects.length} object(s) to ${meta.label}` : editing ? `Editing ${meta.label}` : 'Structure Builder'}
         </span>
         <span className="structure-builder-head-actions">
           <button type="button" onClick={() => setMinimized((m) => !m)} title={minimized ? 'Expand' : 'Minimize'}>
@@ -641,7 +651,7 @@ export function StructureBuilder({ initial, editing, pages, onDone, onClose, not
               onClick={done}
               disabled={tab !== 'editor' || !normalized}
             >
-              ✓ Done — {editing ? 'update object' : 'add to page'}
+              ✓ Done — {implodeObjects?.length ? 'replace selection' : editing ? 'update object' : 'add to page'}
             </button>
           </div>
           <div

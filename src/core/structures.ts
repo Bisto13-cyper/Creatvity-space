@@ -1,4 +1,5 @@
 import type {
+  ExplodedFrom,
   StructureConfig,
   StructureItem,
   StructureKind,
@@ -481,6 +482,26 @@ export function structureConfigError(raw: unknown): string | null {
   const normalized = normalizeStructure(raw, warnings, 'structure');
   if (!normalized) return warnings[0] ?? 'invalid structure config';
   return null;
+}
+
+/**
+ * Normalize an explode round-trip snapshot ({config, bounds}) from an
+ * untrusted source; undefined when unusable. See core/structureConvert.ts.
+ */
+export function normalizeExplodedFrom(raw: unknown): ExplodedFrom | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const config = normalizeStructure(r.config);
+  const b = r.bounds as Record<string, unknown> | undefined;
+  if (!config || !b || typeof b !== 'object') return undefined;
+  const bounds = {
+    x: Number(b.x), y: Number(b.y),
+    width: Number(b.width), height: Number(b.height),
+  };
+  if (!Object.values(bounds).every(Number.isFinite)) return undefined;
+  bounds.width = Math.max(24, bounds.width);
+  bounds.height = Math.max(24, bounds.height);
+  return { config, bounds };
 }
 
 export function cloneStructure(config: StructureConfig): StructureConfig {

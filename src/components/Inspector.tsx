@@ -72,6 +72,14 @@ interface Props {
   onEditCode: (object: StudioObject) => void;
   /** Open the 🎨 Customization builder on this structure object. */
   onEditStructure: (object: StudioObject) => void;
+  /** 💥 Explode this structure into native editable objects. */
+  onExplodeStructure: (object: StudioObject) => void;
+  /** 🎨 Implode: open the builder to convert these objects to a structure. */
+  onConvertToStructure: (ids: string[]) => void;
+  /** ↩ Exact restore of an exploded structure. */
+  onRestoreStructure: (ids: string[]) => void;
+  /** Selection carries an exploded-structure snapshot. */
+  hasExplodedSnapshot: boolean;
   /** Run this object's script in the sandbox now. */
   onRunCode: (object: StudioObject) => void;
   codeRunning: boolean;
@@ -132,6 +140,24 @@ export function Inspector(p: Props) {
           )}
           <button className="btn" onClick={() => p.onDuplicate(ids)}>Duplicate all</button>
           <button className="btn danger" onClick={() => p.onDelete(ids)}>Delete all</button>
+        </div>
+        <div className="btn-row">
+          <button
+            className="btn"
+            onClick={() => p.onConvertToStructure(ids)}
+            title="Open the Structure Builder prefilled from this selection; Done replaces it with one structure object"
+          >
+            🎨 Convert to structure…
+          </button>
+          {p.hasExplodedSnapshot && (
+            <button
+              className="btn"
+              onClick={() => p.onRestoreStructure(ids)}
+              title="This group came from exploding a structure — restore the exact original config and bounds"
+            >
+              ↩ Restore original structure
+            </button>
+          )}
         </div>
         </CollapsibleSection>
         <CollapsibleSection id="inspector.align" title="Align">
@@ -294,7 +320,18 @@ export function Inspector(p: Props) {
               >
                 🎨 Edit structure…
               </button>
+              <button
+                className="btn"
+                onClick={() => p.onExplodeStructure(o)}
+                title="Replace this structure with native editable objects (grouped, one undo step). Convert back to restore it exactly."
+              >
+                💥 Explode into objects
+              </button>
             </div>
+            <p className="muted small">
+              Exploding keeps the layout, colors, and arrows as ordinary
+              shapes/notes/containers you can edit freely.
+            </p>
           </div>
         );
       })()}
@@ -482,6 +519,26 @@ export function Inspector(p: Props) {
         </div>
       </div>
 
+      <div className="btn-row">
+        {o.type !== 'structure' && (
+          <button
+            className="btn"
+            onClick={() => p.onConvertToStructure([o.id])}
+            title="Convert this object into a structure (builder opens prefilled)"
+          >
+            🎨 Convert to structure…
+          </button>
+        )}
+        {p.hasExplodedSnapshot && (
+          <button
+            className="btn"
+            onClick={() => p.onRestoreStructure([o.id])}
+            title="Restore the exact structure this group was exploded from"
+          >
+            ↩ Restore original structure
+          </button>
+        )}
+      </div>
       <div className="btn-row">
         <button className="btn" onClick={() => p.onDuplicate([o.id])}>Duplicate</button>
         <button className="btn" onClick={() => p.onReorder(o.id, 1)} title="Bring forward">↑ Layer</button>

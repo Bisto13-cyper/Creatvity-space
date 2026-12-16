@@ -26,6 +26,13 @@ import type { Command } from './core/commands';
 import { PluginsModal } from './components/PluginsModal';
 import { StructureBuilder } from './components/StructureBuilder';
 import { STRUCTURE_META, cloneStructure, normalizeStructure } from './core/structures';
+import {
+  explodeStructure,
+  explodedSnapshotFor,
+  inferStructureConfig,
+  selectionBounds,
+  suggestStructureKind,
+} from './core/structureConvert';
 import { AssetsModal } from './components/AssetsModal';
 import { api, ApiError } from './core/api';
 import {
@@ -249,6 +256,9 @@ export default function App() {
     editingId: string | null;
     initial: StructureConfig | null;
     nonce: number;
+    /** Implode mode: Done replaces these objects with one structure. */
+    implodeIds?: string[] | null;
+    implodeObjects?: StudioObject[] | null;
   } | null>(null);
   /** Assets manager: closed, inserting a new image, or replacing one. */
   /** Bumped on asset upload/delete so canvas images refetch (see ObjectView). */
@@ -611,6 +621,262 @@ export default function App() {
     [openCustomization],
   );
 
+  /**
+   * 💥 Explode a structure into native editable objects (one undo step).
+   * External connections/triggers retarget to the representative
+   * (title/center) object; story steps expand to the whole group.
+   */
+  const explodeStructureObject = useCallback(
+    (obj: StudioObject) => {
+      if (isLocked(obj)) {
+        setSearchNote('🔒 Unlock the structure before exploding it.');
+        return;
+      }
+      const result = explodeStructure(obj);
+      if (!result) {
+        setSearchNote('That structure config is invalid — double-click to rebuild it first.');
+        return;
+      }
+      const idx = page.objects.findIndex((o) => o.id === obj.id);
+      const objects = page.objects
+        .filter((o) => o.id !== obj.id)
+        .map((o) =>
+          o.properties.triggers
+            ? {
+                ...o,
+                properties: {
+                  ...o.properties,
+                  triggers: o.properties.triggers.map((tr) =>
+                    tr.action.targetId === obj.id
+                      ? { ...tr, action: { ...tr.action, targetId: result.representativeId } }
+                      : tr,
+                  ),
+                },
+              }
+            : o,
+        );
+      // Representative's inherited triggers may target the old structure id.
+      for (const o of result.objects) {
+        if (o.properties.triggers) {
+          o.properties = {
+            ...o.properties,
+            triggers: o.properties.triggers.map((tr) =>
+              tr.action.targetId === obj.id
+                ? { ...tr, action: { ...tr.action, targetId: undefined } }
+                : tr,
+            ),
+          };
+        }
+      }
+      objects.splice(Math.max(0, idx), 0, ...result.objects);
+      const seenConn = new Set<string>();
+      const connections = [
+        ...page.connections
+          .filter((c) => c.fromId !== obj.id && c.toId !== obj.id)
+          .map((c) => c),
+        ...page.connections
+          .filter((c) => c.fromId === obj.id || c.toId === obj.id)
+          .map((c) => ({
+            ...c,
+            fromId: c.fromId === obj.id ? result.representativeId : c.fromId,
+            toId: c.toId === obj.id ? result.representativeId : c.toId,
+          })),
+        ...result.connections,
+      ].filter((c) => {
+        if (c.fromId === c.toId) return false;
+        const key = `${c.fromId}->${c.toId}:${c.label ?? ''}`;
+        if (seenConn.has(key)) return false;
+        seenConn.add(key);
+        return true;
+      });
+      updatePage({
+        ...page,
+        objects,
+        groups: [...page.groups, result.group],
+        connections,
+        steps: (page.steps ?? []).map((step) => ({
+          ...step,
+          objectIds: step.objectIds.flatMap((id) =>
+            id === obj.id ? result.objects.map((o) => o.id) : [id],
+          ),
+        })),
+      });
+      setSelectedIds(result.objects.map((o) => o.id));
+      setEnteredGroupId(null);
+      setSearchNote(
+        `💥 Exploded “${result.config.title}” into ${result.objects.length} editable objects (grouped — ungroup to edit freely, or convert back to restore it exactly).`,
+      );
+    },
+    [page, isLocked, updatePage],
+  );
+
+  /**
+   * 🎨 Implode: replace `ids` with one structure object (one undo step).
+   * External connections/triggers retarget to the new structure; internal
+   * connections drop; steps collapse to the structure id.
+   */
+  const implodeToStructure = useCallback(
+    (
+      config: StructureConfig,
+      ids: string[],
+      boundsOverride?: { x: number; y: number; width: number; height: number },
+    ) => {
+      const removed = page.objects.filter((o) => ids.includes(o.id));
+      if (removed.length === 0) return;
+      if (removed.some((o) => isLocked(o))) {
+        setSearchNote('🔒 Unlock the selected objects before converting them to a structure.');
+        return;
+      }
+      const removedIds = new Set(removed.map((o) => o.id));
+      const bounds = boundsOverride ?? selectionBounds(removed);
+      const representative =
+        removed.find((o) => o.properties.explodedFrom) ?? removed[0];
+      const inheritedTriggers = removed
+        .flatMap((o) => o.properties.triggers ?? [])
+        .map((tr) =>
+          tr.action.targetId && removedIds.has(tr.action.targetId)
+            ? { ...tr, action: { ...tr.action, targetId: undefined } }
+            : tr,
+        )
+        .slice(0, 8);
+      const structureObj = createObject(
+        'structure',
+        { x: bounds.x, y: bounds.y },
+        {
+          size: {
+            width: Math.max(240, bounds.width),
+            height: Math.max(160, bounds.height),
+          },
+          properties: {
+            text: config.title,
+            fontSize: 16,
+            color: '#f4f4f8',
+            structure: config,
+            ...(representative.properties.animation
+              ? { animation: representative.properties.animation }
+              : {}),
+            ...(representative.properties.keyframes
+              ? { keyframes: representative.properties.keyframes }
+              : {}),
+            ...(representative.properties.code
+              ? {
+                  code: representative.properties.code,
+                  codeTrigger: representative.properties.codeTrigger,
+                }
+              : {}),
+            ...(inheritedTriggers.length > 0 ? { triggers: inheritedTriggers } : {}),
+          },
+        },
+      );
+      const idx = Math.min(...removed.map((o) => page.objects.indexOf(o)));
+      const objects = page.objects
+        .filter((o) => !removedIds.has(o.id))
+        .map((o) =>
+          o.properties.triggers
+            ? {
+                ...o,
+                properties: {
+                  ...o.properties,
+                  triggers: o.properties.triggers.map((tr) =>
+                    tr.action.targetId && removedIds.has(tr.action.targetId)
+                      ? { ...tr, action: { ...tr.action, targetId: structureObj.id } }
+                      : tr,
+                  ),
+                },
+              }
+            : o,
+        );
+      objects.splice(Math.max(0, idx), 0, structureObj);
+      const seenConn = new Set<string>();
+      const connections = page.connections
+        .map((c) => ({
+          ...c,
+          fromId: removedIds.has(c.fromId) ? structureObj.id : c.fromId,
+          toId: removedIds.has(c.toId) ? structureObj.id : c.toId,
+        }))
+        .filter((c) => {
+          if (c.fromId === c.toId) return false;
+          const key = `${c.fromId}->${c.toId}:${c.label ?? ''}`;
+          if (seenConn.has(key)) return false;
+          seenConn.add(key);
+          return true;
+        });
+      const pruned = pruneGroups(objects, page.groups);
+      updatePage({
+        ...page,
+        objects: pruned.objects,
+        groups: pruned.groups,
+        connections,
+        steps: (page.steps ?? []).map((step) => ({
+          ...step,
+          objectIds: [
+            ...new Set(
+              step.objectIds.map((id) => (removedIds.has(id) ? structureObj.id : id)),
+            ),
+          ],
+        })),
+      });
+      setSelectedIds([structureObj.id]);
+      setEnteredGroupId(null);
+      setSearchNote(
+        `🎨 Converted ${removed.length} object(s) into one ${STRUCTURE_META[config.kind].label} structure “${config.title}”.`,
+      );
+    },
+    [page, isLocked, updatePage],
+  );
+
+  /** Open the builder in implode mode, prefilled by inference/snapshot. */
+  const convertSelectionToStructure = useCallback(
+    (ids: string[]) => {
+      const objects = page.objects.filter((o) => ids.includes(o.id));
+      if (objects.length === 0) return;
+      if (objects.some((o) => isLocked(o))) {
+        setSearchNote('🔒 Unlock the selected objects before converting them to a structure.');
+        return;
+      }
+      const snapshot = explodedSnapshotFor(page, ids);
+      const group = page.groups.find((g) =>
+        objects.some((o) => o.groupId === g.id),
+      );
+      const initial = snapshot
+        ? cloneStructure(snapshot.config)
+        : inferStructureConfig(objects, suggestStructureKind(objects), group?.name);
+      setBuilder({
+        editingId: null,
+        initial,
+        nonce: Date.now(),
+        implodeIds: ids,
+        implodeObjects: objects,
+      });
+      setSearchNote(
+        snapshot
+          ? '🎨 This group came from an exploded structure — Done restores it exactly (or pick another kind to re-infer).'
+          : '🎨 Pick a structure kind — items were inferred from the selection in reading order. Done replaces the selection.',
+      );
+    },
+    [page, isLocked],
+  );
+
+  /** One-click exact restore for an exploded group/selection. */
+  const restoreExplodedStructure = useCallback(
+    (ids: string[]) => {
+      const snapshot = explodedSnapshotFor(page, ids);
+      if (!snapshot) {
+        setSearchNote('No exploded-structure snapshot on this selection — use Convert to structure instead.');
+        return;
+      }
+      // Restore replaces the whole exploded group when we can find it.
+      const group = page.groups.find(
+        (g) => g.explodedFrom && page.objects.some((o) => ids.includes(o.id) && o.groupId === g.id),
+      );
+      const replaceIds = group
+        ? page.objects.filter((o) => o.groupId === group.id).map((o) => o.id)
+        : ids;
+      implodeToStructure(cloneStructure(snapshot.config), replaceIds, snapshot.bounds);
+    },
+    [page, implodeToStructure],
+  );
+
   /** Builder Done: insert as ONE object, or update the edited object. */
   const handleBuilderDone = useCallback(
     (config: StructureConfig) => {
@@ -619,6 +885,14 @@ export default function App() {
         current.pages.find((pg) => pg.id === current.activePageId) ?? current.pages[0];
       if (isDocumentPage(active)) {
         setSearchNote('📝 Note pages hold Markdown, not objects — switch to a canvas page first.');
+        return;
+      }
+      if (builder?.implodeIds && builder.implodeIds.length > 0) {
+        const snapshot = explodedSnapshotFor(active, builder.implodeIds);
+        const exact =
+          snapshot && snapshot.config.kind === config.kind ? snapshot.bounds : undefined;
+        implodeToStructure(config, builder.implodeIds, exact);
+        setBuilder(null);
         return;
       }
       const editingId = builder?.editingId ?? null;
@@ -668,7 +942,7 @@ export default function App() {
       }
       setBuilder(null);
     },
-    [builder, store, updateObject, viewportWorldRect],
+    [builder, store, updateObject, viewportWorldRect, implodeToStructure],
   );
 
   /* ---------- image assets ---------- */
@@ -1137,6 +1411,8 @@ export default function App() {
     renameGroup,
     reorderLayer,
     nudgeLayer,
+    convertSelectionToStructure,
+    restoreExplodedStructure,
   });
   layersHandlersRef.current = {
     toggleObjectVisible,
@@ -1146,6 +1422,8 @@ export default function App() {
     renameGroup,
     reorderLayer,
     nudgeLayer,
+    convertSelectionToStructure,
+    restoreExplodedStructure,
   };
   const stableToggleObjectVisible = useCallback(
     (id: string) => layersHandlersRef.current.toggleObjectVisible(id),
@@ -1174,6 +1452,14 @@ export default function App() {
   );
   const stableNudgeLayer = useCallback(
     (key: string, dir: 1 | -1) => layersHandlersRef.current.nudgeLayer(key, dir),
+    [],
+  );
+  const stableConvertGroup = useCallback(
+    (ids: string[]) => layersHandlersRef.current.convertSelectionToStructure(ids),
+    [],
+  );
+  const stableRestoreGroup = useCallback(
+    (ids: string[]) => layersHandlersRef.current.restoreExplodedStructure(ids),
     [],
   );
 
@@ -2925,6 +3211,9 @@ export default function App() {
     { id: 'open-customization', title: 'Open Customization (Structure Builder)', icon: '🎨', keywords: 'structure diagram cycle flow pyramid radial nested comparison toggles timeline funnel matrix kanban venn staircase builder', disabledReason: docReason, run: () => openCustomization() },
     { id: 'insert-structure', title: 'Insert structure…', icon: '🎨', keywords: 'add diagram cycle flow pyramid toggles customization', disabledReason: docReason, run: () => openCustomization() },
     { id: 'edit-structure', title: 'Edit selected structure', icon: '🎨', keywords: 'customization builder diagram', disabledReason: docReason ?? (selectedObjects.length === 1 && selectedObjects[0].type === 'structure' ? null : 'Select one structure object first'), run: () => { const sel = selectedObjects[0]; if (sel) editStructureObject(sel); } },
+    { id: 'explode-structure', title: 'Explode structure into objects', icon: '💥', keywords: 'convert ungroup editable native split customization', disabledReason: docReason ?? (selectedObjects.length === 1 && selectedObjects[0].type === 'structure' ? null : 'Select one structure object first'), run: () => { const sel = selectedObjects[0]; if (sel) explodeStructureObject(sel); } },
+    { id: 'implode-structure', title: 'Convert selection to structure…', icon: '🎨', keywords: 'implode combine customization builder diagram', disabledReason: docReason ?? (selectedIds.length >= 1 ? null : 'Select objects first'), run: () => convertSelectionToStructure(selectedIds) },
+    { id: 'restore-structure', title: 'Restore exploded structure (exact)', icon: '↩', keywords: 'implode round-trip original customization', disabledReason: docReason ?? (explodedSnapshotFor(page, selectedIds) ? null : 'Selection has no exploded-structure snapshot'), run: () => restoreExplodedStructure(selectedIds) },
     { id: 'open-plugins', title: 'Open plugins', icon: '🧩', keywords: 'extensions tools install', run: () => setPluginsOpen(true) },
     { id: 'open-code', title: codeStudioOpen ? 'Close Code Studio' : 'Open Code Studio', icon: '</>', keywords: 'script javascript program api', run: () => { setTimelineOpen(false); setCodeStudioOpen((cur) => !cur); } },
     { id: 'open-timeline', title: timelineOpen ? 'Close keyframe timeline' : 'Open keyframe timeline', icon: '🎬', keywords: 'animation keyframes motion', disabledReason: docReason, run: () => { if (timelineOpen) setTimelineOpen(false); else openTimeline(); } },
@@ -3106,6 +3395,8 @@ export default function App() {
           onRenameGroup={stableRenameGroup}
           onReorderLayer={stableReorderLayer}
           onNudgeLayer={stableNudgeLayer}
+          onConvertGroupToStructure={stableConvertGroup}
+          onRestoreGroupStructure={stableRestoreGroup}
         />
         </CollapsibleSection>
         <CollapsibleSection
@@ -3214,6 +3505,10 @@ export default function App() {
           onChangeMany={updateObjectsMany}
           onEditCode={openCodeStudioFor}
           onEditStructure={editStructureObject}
+          onExplodeStructure={explodeStructureObject}
+          onConvertToStructure={convertSelectionToStructure}
+          onRestoreStructure={restoreExplodedStructure}
+          hasExplodedSnapshot={explodedSnapshotFor(page, selectedIds) !== null}
           onRunCode={(obj) => void runObjectCode(obj, page.id)}
           codeRunning={codeRunner.running}
           onRenamePage={(pageId, name) =>
@@ -3879,7 +4174,8 @@ export default function App() {
         <StructureBuilder
           key={builder.nonce}
           initial={builder.initial}
-          editing={builder.editingId !== null}
+          editing={builder.editingId !== null || (builder.implodeIds?.length ?? 0) > 0}
+          implodeObjects={builder.implodeObjects ?? null}
           pages={project.pages}
           onDone={handleBuilderDone}
           onClose={() => setBuilder(null)}

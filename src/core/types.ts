@@ -84,6 +84,20 @@ export interface StructureConfig {
   items: StructureItem[];
   options?: StructureOptions;
 }
+
+/**
+ * Round-trip snapshot left behind when a structure is exploded into
+ * native objects (💥 Explode). Stored on the exploded Group record AND
+ * mirrored on the representative (title/center) object's
+ * `properties.explodedFrom`, so exact restore survives ungrouping as long
+ * as the representative survives. `bounds` is the structure object's
+ * original position/size, so restore lands exactly where it was.
+ * See core/structureConvert.ts.
+ */
+export interface ExplodedFrom {
+  config: StructureConfig;
+  bounds: { x: number; y: number; width: number; height: number };
+}
 export type ShapeKind = 'rect' | 'circle';
 
 /** Entrance/ambient animation presets (Phase 5). See core/animation.ts. */
@@ -302,6 +316,12 @@ export interface ObjectProperties {
    * Double-clicking reopens the Customization builder to edit it.
    */
   structure?: StructureConfig;
+  /**
+   * Set on the representative object of an exploded structure: the exact
+   * config + bounds to restore on implode. Additive; cleared when the
+   * object is converted back. See ExplodedFrom / core/structureConvert.ts.
+   */
+  explodedFrom?: ExplodedFrom;
   [key: string]: unknown;
 }
 
@@ -335,6 +355,11 @@ export interface Group {
   visible?: boolean;
   /** Group-level lock; locking a group locks all members. Default false. */
   locked?: boolean;
+  /**
+   * Present when this group was created by exploding a structure object:
+   * the exact config + bounds implode restores. Additive optional field.
+   */
+  explodedFrom?: ExplodedFrom;
 }
 
 export interface Connection {

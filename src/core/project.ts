@@ -12,7 +12,7 @@ import {
 } from './types';
 import { normalizeAnimation, normalizeKeyframes, normalizeSteps } from './animation';
 import { normalizeTriggers } from './triggers';
-import { defaultStructure, normalizeStructure } from './structures';
+import { defaultStructure, normalizeExplodedFrom, normalizeStructure } from './structures';
 import { normalizePageHierarchy } from './pages';
 import {
   normalizePageBackground,
@@ -380,6 +380,16 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
           );
         }
       }
+      if (properties.explodedFrom !== undefined) {
+        const snapshot = normalizeExplodedFrom(properties.explodedFrom);
+        if (snapshot) properties.explodedFrom = snapshot;
+        else {
+          delete properties.explodedFrom;
+          warnings.push(
+            `Object “${id}” on “${pageName}” had an invalid exploded-structure snapshot; removed it.`,
+          );
+        }
+      }
       if (o.type === 'plugin') {
         // Identity only; a missing/disabled plugin never drops the card.
         normalizePluginObjectProps(properties, warnings, `plugin object “${id}”`);
@@ -458,11 +468,15 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
         continue;
       }
       groupIds.add(g.id);
+      const explodedFrom = normalizeExplodedFrom(
+        (g as { explodedFrom?: unknown }).explodedFrom,
+      );
       groups.push({
         id: g.id,
         name: typeof g.name === 'string' ? g.name : 'Group',
         visible: g.visible !== false,
         locked: g.locked === true,
+        ...(explodedFrom ? { explodedFrom } : {}),
       });
     }
     let danglingGroupRefs = 0;

@@ -92,7 +92,10 @@ button, input, textarea, select { font: inherit; color: inherit; }
   position: absolute; top: 62px; left: 50%; transform: translateX(-50%); z-index: 5;
   background: var(--accent); color: #fff; padding: 8px 16px; border-radius: 999px;
   font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.4);
+  /* Status toasts must never block toolbar/canvas clicks beneath them. */
+  pointer-events: none;
 }
+.connect-banner .banner-btn { pointer-events: auto; }
 .canvas {
   flex: 1; position: relative; overflow: hidden; cursor: grab; touch-action: none;
   background-color: #10121d;

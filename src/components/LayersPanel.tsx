@@ -23,6 +23,10 @@ interface Props {
   /** Move the dragged layer block (object id or `group:<id>`) to the target row. */
   onReorderLayer: (dragKey: string, targetKey: string) => void;
   onNudgeLayer: (key: string, dir: 1 | -1) => void;
+  /** 🎨 Convert this group's members into one structure (builder). */
+  onConvertGroupToStructure: (memberIds: string[]) => void;
+  /** ↩ Exact restore for a group exploded from a structure. */
+  onRestoreGroupStructure: (memberIds: string[]) => void;
 }
 
 const TYPE_ICON: Record<StudioObject['type'], string> = {
@@ -388,6 +392,29 @@ export const LayersPanel = memo(function LayersPanel(p: Props) {
         <span className="layer-name">
           {g.name} <span className="muted">({members.length})</span>
         </span>
+        {g.explodedFrom ? (
+          <button
+            className="layer-toggle"
+            title="Restore the exact structure this group was exploded from"
+            onClick={(e) => {
+              e.stopPropagation();
+              p.onRestoreGroupStructure(members.map((m) => m.id));
+            }}
+          >
+            ↩
+          </button>
+        ) : (
+          <button
+            className="layer-toggle"
+            title="Convert this group into a structure (Customization builder)"
+            onClick={(e) => {
+              e.stopPropagation();
+              p.onConvertGroupToStructure(members.map((m) => m.id));
+            }}
+          >
+            🎨
+          </button>
+        )}
         {nudge(key)}
         {eyeLock(
           g.visible !== false,

@@ -845,6 +845,29 @@ Structures (7 requested + 6 creative additions):
   Core: `src/core/structures.ts`; renderer
   `src/components/StructureView.tsx`; builder
   `src/components/StructureBuilder.tsx`.
+- **💥 Explode ⇄ 🎨 implode:** Inspector → **💥 Explode into objects**
+  (or Ctrl/Cmd+K → *Explode structure into objects*) replaces a structure
+  with native editable objects in its exact bounds — shapes/notes/
+  containers positioned and colored from the layout, connections where
+  the structure had arrows (cycle/flow/radial/timeline/staircase),
+  toggle page-links become portal containers, comparison/kanban/matrix
+  become column containers with rows/cards, nested layers become
+  concentric containers, venn becomes translucent overlapping circles.
+  The pieces arrive **grouped** (named after the structure) so they move
+  together; ungroup to edit freely. External connections/triggers
+  retarget to the representative title/center object, and story steps
+  expand to the whole group. One undo step.
+  **Convert back:** select the group (or any objects) → Inspector /
+  layers group row / Ctrl/Cmd+K → **🎨 Convert to structure…** opens the
+  builder prefilled by inference (labels/colors in reading order,
+  containers become columns, title-bar+note pairs fold back into
+  toggles); picking another kind re-infers. Done replaces the selection
+  with one structure at the selection bounds. Because explode stores an
+  `explodedFrom` snapshot (config + bounds) on the group and its
+  representative object, **↩ Restore original structure** brings back the
+  exact original — even after moving pieces around, and after ungrouping
+  as long as the representative survives. Core:
+  `src/core/structureConvert.ts`.
 
 ### Keyboard shortcuts
 
