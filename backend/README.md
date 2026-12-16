@@ -67,8 +67,8 @@ for divergence detection.
   above and `app/assets.py`.)
 
 Search parses stored project JSON and substring-matches extracted text
-(object text, page names, step titles/notes, connection labels, group
-names). That is fine at local-library scale; migrate to SQLite FTS5 if
+(object text, structure title/item labels/children/toggle content, page
+names, step titles/notes, connection labels, group names). That is fine at local-library scale; migrate to SQLite FTS5 if
 projects grow large.
 
 
@@ -88,7 +88,11 @@ assetsDeduped, assetsSkipped, assetIdMap}`.
 `mcp_server.py` exposes the library to AI agents over the Model Context
 Protocol (official `mcp` SDK): 43 tools (projects, nested pages,
 page backgrounds/folders/note pages,
-objects, atomic batch/diagram creation incl. story steps + groups,
+objects — incl. `structure` diagram objects via a `structure` config
+param on `create_object`/`update_object` (13 kinds: cycle, flow,
+pyramid, radial, nested, comparison, toggles, timeline, funnel, matrix,
+kanban, venn, staircase; strictly validated in `app/objects.py`, no
+dedicated tool) — atomic batch/diagram creation incl. story steps + groups,
 step/group management, connections, search, export, backup/restore,
 assets: `list_assets`/`upload_asset`/`delete_asset`)
 plus `studio://guide` and `studio://projects` resources. Destructive
@@ -136,3 +140,6 @@ validation, read-only session scope); `tests/test_mcp_http_auth.py`
 does the same over streamable HTTP (401s, scope enforcement, startup
 refusal, rate limiting, token-config parsing); `tests/test_backend_api.py` pins the HTTP
 behavior with FastAPI's TestClient. Both use throwaway databases.
+`tests/test_structures.py` covers structure-object validation/normalization,
+update-replaces-config, library search over structure text, and an MCP
+create→update→search round-trip.

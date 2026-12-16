@@ -94,8 +94,36 @@ in the app dives into that page (never its own page or an ancestor).
   a data:image/ URL; never raw binary in the project. Set `alt` text.
 - `container` — frame / portal doorway (default 420x300)
 - `drawing` — freehand stroke: `points` are {x, y} relative to position
+- `structure` — a whole diagram as ONE object (see Structures below)
 Existing `plugin` objects are host-stamped cards: preserve them, you cannot
 create new ones.
+
+## Structures (diagram-in-one-object)
+Prefer a `structure` over hand-placing boxes when the content is a known
+diagram shape. Create with `create_object` type="structure" plus a
+`structure` config (also works in `create_objects`/`create_diagram` specs);
+replace the whole config via `update_object` `structure` (no partial item
+edits). There is deliberately no dedicated create_structure tool — the
+config param keeps one object-creation path. Shape:
+{kind, title (≤120), items: [{id?, label (≤80, required), description?
+(≤240), color?, icon?, children? (≤8 strings ≤80 — sub-branches/points/
+cards/traits)}], options?: {direction: horizontal|vertical, variant?,
+accent?, showTitle?, centerLabel?}}. Kinds and item counts: cycle 3-10,
+flow 2-8 (variant arrow|chevron), pyramid 2-8 (pyramid|inverted), radial
+2-8 (children = sub-branches), nested 2-7, comparison 2-3 (children =
+points), toggles 1-10, timeline 2-8, funnel 2-7, matrix exactly 4
+(children = points), kanban 2-5 (children = cards), venn 2-3 (children =
+traits), staircase 2-8 (up|down). Missing item colors get palette colors;
+`text` mirrors the title unless you pass text explicitly. Default size is
+per kind; pass width/height to override. Invalid configs (unknown kind,
+wrong item count, missing/oversize label, bad color) are rejected with a
+message saying how to fix the call — nothing is silently trimmed.
+**Toggles** items additionally carry contentType:
+markdown|page|explanation|workflow (default explanation), `content`
+(≤4000 chars; Markdown or explanation text), `pageId` (page to open), and
+`steps` (≤10 strings ≤80; workflow mini-flow). Those keys are rejected on
+other kinds. Structure title/labels/children/toggle content are searchable
+via `search_library`.
 
 ## Layout sense
 Default block ≈ 200x120; leave ≥40 units between objects; titles at the
@@ -665,7 +693,12 @@ _OBJECT_PARAMS_DOC = (
     "preset name or object, keyframes timeline object (overrides "
     "animation), rotation static degrees, triggers event-triggered animations, "
     "code + code_trigger for a Code Studio script "
-    "(inert data), linked_page_id to make a container a portal."
+    "(inert data), linked_page_id to make a container a portal, "
+    "structure config {kind, title, items, options?} for type=structure "
+    "diagram objects (kinds: cycle flow pyramid radial nested comparison "
+    "toggles timeline funnel matrix kanban venn staircase; see "
+    "get_studio_guide for item counts/caps — on update it replaces the "
+    "whole config)."
 )
 
 
@@ -723,7 +756,13 @@ def create_object(
     page_id: PageId,
     type: Annotated[
         str,
-        Field(description="Object type: text, shape, note, image, container, or drawing."),
+        Field(
+            description=(
+                "Object type: text, shape, note, image, container, drawing, "
+                "or structure (diagram-in-one-object; requires the structure "
+                "config param)."
+            )
+        ),
     ],
     text: str | None = None,
     alt: str | None = None,
@@ -748,6 +787,20 @@ def create_object(
     code: str | None = None,
     code_trigger: str | None = None,
     linked_page_id: str | None = None,
+    structure: Annotated[
+        Any | None,
+        Field(
+            description=(
+                "Structure config for type=structure: {kind, title, "
+                "items: [{label, description?, color?, icon?, children?, "
+                "contentType?/content?/pageId?/steps? (toggles only)}], "
+                "options?: {direction?, variant?, accent?, showTitle?, "
+                "centerLabel?}}. Kinds: cycle flow pyramid radial nested "
+                "comparison toggles timeline funnel matrix kanban venn "
+                "staircase (per-kind item counts in get_studio_guide)."
+            )
+        ),
+    ] = None,
 ) -> dict[str, Any]:
     _require_scope("write", "create_object")
     spec = _object_spec(
@@ -759,7 +812,7 @@ def create_object(
             "visible": visible, "locked": locked, "animation": animation,
             "keyframes": keyframes, "rotation": rotation, "triggers": triggers,
             "code": code, "codeTrigger": code_trigger,
-            "linkedPageId": linked_page_id,
+            "linkedPageId": linked_page_id, "structure": structure,
         }
     )
 
@@ -808,6 +861,20 @@ def update_object(
     code: str | None = None,
     code_trigger: str | None = None,
     linked_page_id: str | None = None,
+    structure: Annotated[
+        Any | None,
+        Field(
+            description=(
+                "Structure config for type=structure: {kind, title, "
+                "items: [{label, description?, color?, icon?, children?, "
+                "contentType?/content?/pageId?/steps? (toggles only)}], "
+                "options?: {direction?, variant?, accent?, showTitle?, "
+                "centerLabel?}}. Kinds: cycle flow pyramid radial nested "
+                "comparison toggles timeline funnel matrix kanban venn "
+                "staircase (per-kind item counts in get_studio_guide)."
+            )
+        ),
+    ] = None,
     clear_animation: bool = False,
     clear_keyframes: bool = False,
     clear_triggers: bool = False,
@@ -824,7 +891,7 @@ def update_object(
             "visible": visible, "locked": locked, "animation": animation,
             "keyframes": keyframes, "rotation": rotation, "triggers": triggers,
             "code": code, "codeTrigger": code_trigger,
-            "linkedPageId": linked_page_id,
+            "linkedPageId": linked_page_id, "structure": structure,
         }
     )
     clear = tuple(
@@ -896,7 +963,8 @@ def create_objects(
         Field(
             description=(
                 "Array of object specs, each {type, text?, x?, y?, width?, "
-                "height?, fill?, color?, fontSize?, shape?, src?, ...} "
+                "height?, fill?, color?, fontSize?, shape?, src?, "
+                "structure? (required for type=structure), ...} "
                 "(snake_case keys like font_size also accepted). Max 100. "
                 "All specs are validated before any object is created."
             )

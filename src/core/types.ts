@@ -9,7 +9,81 @@
 export const PROJECT_FORMAT = 'visual-explanation-studio';
 export const PROJECT_FORMAT_VERSION = 1;
 
-export type ObjectType = 'text' | 'shape' | 'note' | 'image' | 'container' | 'drawing' | 'plugin';
+export type ObjectType =
+  | 'text'
+  | 'shape'
+  | 'note'
+  | 'image'
+  | 'container'
+  | 'drawing'
+  | 'plugin'
+  | 'structure';
+
+/** Structure kinds built in the 🎨 Customization builder (core/structures.ts). */
+export type StructureKind =
+  | 'cycle'
+  | 'flow'
+  | 'pyramid'
+  | 'radial'
+  | 'nested'
+  | 'comparison'
+  | 'toggles'
+  | 'timeline'
+  | 'funnel'
+  | 'matrix'
+  | 'kanban'
+  | 'venn'
+  | 'staircase';
+
+/** What a toggle's expanded block holds. */
+export type ToggleContentType = 'markdown' | 'page' | 'explanation' | 'workflow';
+
+export interface StructureItem {
+  id: string;
+  label: string;
+  description?: string;
+  /** CSS color for this item's block. */
+  color?: string;
+  /** Short emoji/icon shown before the label. */
+  icon?: string;
+  /**
+   * Sub-labels: radial sub-branches, comparison rows, kanban cards,
+   * matrix points, venn overlap notes. Max 8, each ≤ 80 chars.
+   */
+  children?: string[];
+  /** Toggles only: what the expanded block holds. Default 'explanation'. */
+  contentType?: ToggleContentType;
+  /** Toggles: markdown source or explanation text (≤ 4000 chars). */
+  content?: string;
+  /** Toggles with contentType 'page': page the Open button jumps to. */
+  pageId?: string;
+  /** Toggles with contentType 'workflow': mini flow steps (max 10). */
+  steps?: string[];
+}
+
+export interface StructureOptions {
+  direction?: 'horizontal' | 'vertical';
+  /** Kind-specific variant, e.g. pyramid 'inverted', flow 'chevron'. */
+  variant?: string;
+  /** Accent CSS color (arrows, center, badges). */
+  accent?: string;
+  /** Show the structure title above the diagram. Default true. */
+  showTitle?: boolean;
+  /** Center label (cycle/radial); falls back to title. */
+  centerLabel?: string;
+}
+
+/**
+ * A whole diagram as ONE object (Customization builder). Host-rendered
+ * from data like plugin cards — config is validated/capped on every entry
+ * path (import, code, plugins, backend/MCP). See core/structures.ts.
+ */
+export interface StructureConfig {
+  kind: StructureKind;
+  title: string;
+  items: StructureItem[];
+  options?: StructureOptions;
+}
 export type ShapeKind = 'rect' | 'circle';
 
 /** Entrance/ambient animation presets (Phase 5). See core/animation.ts. */
@@ -222,6 +296,12 @@ export interface ObjectProperties {
   pluginType?: string;
   pluginTitle?: string;
   pluginIcon?: string;
+  /**
+   * For type === 'structure': the whole diagram config. `text` mirrors
+   * structure.title so layers/search/inspector have a plain label.
+   * Double-clicking reopens the Customization builder to edit it.
+   */
+  structure?: StructureConfig;
   [key: string]: unknown;
 }
 

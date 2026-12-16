@@ -23,7 +23,7 @@ from .store import PROJECT_FORMAT, PROJECT_FORMAT_VERSION, StudioError, now, pag
 # Object types an agent may create. `plugin` is deliberately absent: plugin
 # identity is host-stamped by the app when a plugin creates its own card, so
 # agents preserve existing plugin objects but never mint new ones.
-CREATABLE_TYPES = ("text", "shape", "note", "image", "container", "drawing")
+CREATABLE_TYPES = ("text", "shape", "note", "image", "container", "drawing", "structure")
 ALL_TYPES = CREATABLE_TYPES + ("plugin",)
 
 MAX_PAGE_DEPTH = 8
@@ -66,6 +66,37 @@ CODE_TRIGGERS = ("manual", "click", "present-step")
 TRIGGER_EVENTS = ("click", "hover", "step-enter", "after-delay")
 MAX_TRIGGERS_PER_OBJECT = 8
 MAX_TRIGGER_DELAY_MS = 60_000
+# Structure Builder (properties.structure on type "structure"); mirror
+# STRUCTURE_META + caps in src/core/structures.ts. kind ->
+# (label, min items, max items, default size, variants or None).
+STRUCTURE_KINDS: dict[str, tuple[str, int, int, dict[str, int], tuple[str, ...] | None]] = {
+    "cycle": ("Cycle", 3, 10, {"width": 460, "height": 420}, None),
+    "flow": ("Flow", 2, 8, {"width": 680, "height": 240}, ("arrow", "chevron")),
+    "pyramid": ("Pyramid", 2, 8, {"width": 480, "height": 420}, ("pyramid", "inverted")),
+    "radial": ("Radial Tree", 2, 8, {"width": 560, "height": 460}, None),
+    "nested": ("Nested Layers", 2, 7, {"width": 500, "height": 400}, None),
+    "comparison": ("Comparison", 2, 3, {"width": 620, "height": 420}, None),
+    "toggles": ("Toggles", 1, 10, {"width": 520, "height": 380}, None),
+    "timeline": ("Timeline", 2, 8, {"width": 700, "height": 300}, None),
+    "funnel": ("Funnel", 2, 7, {"width": 460, "height": 440}, None),
+    "matrix": ("Matrix 2×2", 4, 4, {"width": 540, "height": 460}, None),
+    "kanban": ("Kanban", 2, 5, {"width": 640, "height": 420}, None),
+    "venn": ("Venn", 2, 3, {"width": 540, "height": 400}, None),
+    "staircase": ("Staircase", 2, 8, {"width": 640, "height": 400}, ("up", "down")),
+}
+STRUCTURE_PALETTE = (
+    "#4f6df5", "#7c5cff", "#0ea47a", "#ffb020",
+    "#ff6b7a", "#22b8cf", "#f06595", "#94d82d",
+)
+TOGGLE_CONTENT_TYPES = ("markdown", "page", "explanation", "workflow")
+MAX_STRUCTURE_TITLE = 120
+MAX_STRUCTURE_ITEM_LABEL = 80
+MAX_STRUCTURE_ITEM_DESCRIPTION = 240
+MAX_STRUCTURE_CHILDREN = 8
+MAX_STRUCTURE_CHILD_LABEL = 80
+MAX_TOGGLE_CONTENT = 4_000
+MAX_TOGGLE_STEPS = 10
+MAX_STRUCTURE_ICON = 8
 
 # Same defaults as the frontend (src/core/project.ts createObject).
 _TYPE_DEFAULTS: dict[str, dict[str, Any]] = {
@@ -104,6 +135,12 @@ _TYPE_DEFAULTS: dict[str, dict[str, Any]] = {
         "size": {"width": 200, "height": 120},
         "properties": {"points": [], "stroke": "#ffb020", "strokeWidth": 3},
     },
+    # Size is per-kind (STRUCTURE_KINDS); this is only a fallback.
+    # properties.structure is required at create and text mirrors its title.
+    "structure": {
+        "size": {"width": 520, "height": 400},
+        "properties": {"text": ""},
+    },
 }
 
 # Spec keys accepted by build_object / apply_object_patch. Agents may use
@@ -120,7 +157,7 @@ _SPEC_KEYS = {
     "text", "alt", "x", "y", "width", "height", "position", "size", "fill", "color",
     "fontSize", "shape", "src", "stroke", "strokeWidth", "points", "visible",
     "locked", "animation", "keyframes", "rotation", "triggers", "code", "codeTrigger",
-    "linkedPageId",
+    "linkedPageId", "structure",
 }
 
 _COLOR_RE = re.compile(
@@ -475,6 +512,261 @@ def _validate_triggers(
 
 
 
+# --- Structure Builder -------------------------------------------------------
+# A whole diagram as ONE object (type "structure", properties.structure).
+# Mirrors normalizeStructure in src/core/structures.ts, but strict where the
+# frontend repairs on import: anything the app would drop, pad, trim away, or
+# clamp is an error here with a fix-it message, so an agent learns the shape
+# instead of silently storing a different diagram than it asked for. The
+# frontend's *fills* are kept: missing title -> kind label, missing item
+# color -> palette by index, missing toggle contentType -> "explanation",
+# missing/duplicate item ids -> fresh ids. Stored config is normalized
+# (trimmed, unknown/empty optional fields omitted).
+
+_STRUCTURE_COLOR_RE = re.compile(
+    r"^(#[0-9a-fA-F]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%]+\)|[a-zA-Z]{3,20})$"
+)
+_STRUCTURE_KEYS = {"kind", "title", "items", "options"}
+_STRUCTURE_ITEM_KEYS = {
+    "id", "label", "description", "color", "icon", "children",
+    "contentType", "content", "pageId", "steps",
+}
+_STRUCTURE_OPTION_KEYS = {"direction", "variant", "accent", "showTitle", "centerLabel"}
+_TOGGLE_ONLY_KEYS = ("contentType", "content", "pageId", "steps")
+
+
+def _structure_color(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not _STRUCTURE_COLOR_RE.match(value.strip()):
+        raise ValidationError(
+            f'"{field}" must be a CSS color like "#4f6df5", "rgba(124, 92, 255, 0.5)", '
+            f'or "tomato", got {value!r}.'
+        )
+    return value.strip()
+
+
+def _structure_text(value: Any, field: str, limit: int, *, required: bool = False) -> str:
+    """Trimmed string; oversize/empty-required are errors, never clamped."""
+    if not isinstance(value, str):
+        raise ValidationError(f'"{field}" must be a string, got {value!r}.')
+    text = value.strip()
+    if required and not text:
+        raise ValidationError(f'"{field}" must not be empty.')
+    if len(text) > limit:
+        raise ValidationError(
+            f'"{field}" is too long ({len(text)} chars; max {limit}). Shorten it.'
+        )
+    return text
+
+
+def _structure_str_list(
+    value: Any, field: str, *, max_items: int, max_len: int, noun: str
+) -> list[str]:
+    if not isinstance(value, list):
+        raise ValidationError(f'"{field}" must be an array of {noun} strings.')
+    if len(value) > max_items:
+        raise ValidationError(
+            f'"{field}" has {len(value)} {noun}; max {max_items}. Remove some.'
+        )
+    return [
+        _structure_text(entry, f"{field}[{i}]", max_len, required=True)
+        for i, entry in enumerate(value)
+    ]
+
+
+def _validate_structure_item(raw: Any, index: int, kind: str) -> dict[str, Any]:
+    at = f"structure.items[{index}]"
+    if not isinstance(raw, dict):
+        raise ValidationError(f'"{at}" must be an object {{label, ...}}, got {raw!r}.')
+    unknown = sorted(set(raw) - _STRUCTURE_ITEM_KEYS)
+    if unknown:
+        raise ValidationError(
+            f'Unknown key(s) {", ".join(unknown)} in {at}. Valid item keys: '
+            + ", ".join(sorted(_STRUCTURE_ITEM_KEYS))
+            + "."
+        )
+    if kind != "toggles":
+        present = [key for key in _TOGGLE_ONLY_KEYS if raw.get(key) is not None]
+        if present:
+            raise ValidationError(
+                f'"{at}.{present[0]}" is only allowed on toggles items; '
+                f'this structure kind is "{kind}". Remove it, or use kind "toggles".'
+            )
+    if "label" not in raw:
+        raise ValidationError(
+            f'"{at}.label" is required: every structure item needs a label '
+            f"(max {MAX_STRUCTURE_ITEM_LABEL} chars)."
+        )
+    item: dict[str, Any] = {
+        "id": raw["id"] if isinstance(raw.get("id"), str) and raw["id"] else uid("item"),
+        "label": _structure_text(
+            raw["label"], f"{at}.label", MAX_STRUCTURE_ITEM_LABEL, required=True
+        ),
+        "color": (
+            _structure_color(raw["color"], f"{at}.color")
+            if raw.get("color") is not None
+            else STRUCTURE_PALETTE[index % len(STRUCTURE_PALETTE)]
+        ),
+    }
+    if "id" in raw and raw["id"] is not None and not (isinstance(raw["id"], str) and raw["id"]):
+        raise ValidationError(f'"{at}.id" must be a non-empty string (or omit it).')
+    if raw.get("description") is not None:
+        description = _structure_text(
+            raw["description"], f"{at}.description", MAX_STRUCTURE_ITEM_DESCRIPTION
+        )
+        if description:
+            item["description"] = description
+    if raw.get("icon") is not None:
+        icon = _structure_text(raw["icon"], f"{at}.icon", MAX_STRUCTURE_ICON)
+        if icon:
+            item["icon"] = icon
+    if raw.get("children") is not None:
+        children = _structure_str_list(
+            raw["children"], f"{at}.children",
+            max_items=MAX_STRUCTURE_CHILDREN,
+            max_len=MAX_STRUCTURE_CHILD_LABEL,
+            noun="sub-items",
+        )
+        if children:
+            item["children"] = children
+    if kind == "toggles":
+        content_type = raw.get("contentType", "explanation")
+        if content_type not in TOGGLE_CONTENT_TYPES:
+            raise ValidationError(
+                f'"{at}.contentType" must be one of: {", ".join(TOGGLE_CONTENT_TYPES)}; '
+                f"got {content_type!r}."
+            )
+        item["contentType"] = content_type
+        if raw.get("content") is not None:
+            if not isinstance(raw["content"], str):
+                raise ValidationError(f'"{at}.content" must be a string.')
+            if len(raw["content"]) > MAX_TOGGLE_CONTENT:
+                raise ValidationError(
+                    f'"{at}.content" is too long ({len(raw["content"])} chars; '
+                    f"max {MAX_TOGGLE_CONTENT}). Shorten it or split it across toggles."
+                )
+            if raw["content"]:
+                item["content"] = raw["content"]
+        if raw.get("pageId") is not None:
+            if not isinstance(raw["pageId"], str) or not raw["pageId"]:
+                raise ValidationError(
+                    f'"{at}.pageId" must be a page id string (for contentType "page").'
+                )
+            item["pageId"] = raw["pageId"]
+        if raw.get("steps") is not None:
+            steps = _structure_str_list(
+                raw["steps"], f"{at}.steps",
+                max_items=MAX_TOGGLE_STEPS,
+                max_len=MAX_STRUCTURE_ITEM_LABEL,
+                noun="steps",
+            )
+            if steps:
+                item["steps"] = steps
+    return item
+
+
+def validate_structure(value: Any) -> dict[str, Any]:
+    """Validate + normalize a structure config, or raise ValidationError.
+
+    Shape: {kind, title?, items: [{id?, label, description?, color?, icon?,
+    children?, contentType?/content?/pageId?/steps? (toggles only)}],
+    options?: {direction?, variant?, accent?, showTitle?, centerLabel?}}.
+    Per-kind item counts live in STRUCTURE_KINDS (matrix exactly 4,
+    comparison/venn 2-3, toggles 1-10, cycle 3-10, kanban 2-5, ...).
+    """
+    if not isinstance(value, dict):
+        raise ValidationError(
+            '"structure" must be an object {kind, title, items: [{label, ...}], '
+            f"options?}}, got {value!r}. Valid kinds: {', '.join(STRUCTURE_KINDS)}."
+        )
+    unknown = sorted(set(value) - _STRUCTURE_KEYS)
+    if unknown:
+        raise ValidationError(
+            f'Unknown key(s) {", ".join(unknown)} in structure. Valid keys: '
+            + ", ".join(sorted(_STRUCTURE_KEYS))
+            + "."
+        )
+    kind = value.get("kind")
+    if kind not in STRUCTURE_KINDS:
+        raise ValidationError(
+            f'Unknown structure kind {kind!r}. Valid kinds: {", ".join(STRUCTURE_KINDS)}.'
+        )
+    label, min_items, max_items, _size, variants = STRUCTURE_KINDS[kind]
+    raw_items = value.get("items")
+    if not isinstance(raw_items, list):
+        raise ValidationError(
+            f'"structure.items" must be an array of item objects '
+            f"({label} needs {min_items}-{max_items} items)."
+        )
+    if len(raw_items) < min_items or len(raw_items) > max_items:
+        need = (
+            f"exactly {min_items}" if min_items == max_items
+            else f"{min_items}-{max_items}"
+        )
+        raise ValidationError(
+            f'"{kind}" structure needs {need} items; got {len(raw_items)}. '
+            + ("Add items." if len(raw_items) < min_items else "Remove items.")
+        )
+    items = [_validate_structure_item(raw, i, kind) for i, raw in enumerate(raw_items)]
+    seen_ids: set[str] = set()
+    for item in items:  # later duplicates get fresh ids, like the frontend
+        if item["id"] in seen_ids:
+            item["id"] = uid("item")
+        seen_ids.add(item["id"])
+    title = (
+        _structure_text(value["title"], "structure.title", MAX_STRUCTURE_TITLE, required=True)
+        if value.get("title") is not None
+        else label
+    )
+    config: dict[str, Any] = {"kind": kind, "title": title, "items": items}
+    raw_options = value.get("options")
+    if raw_options is not None:
+        if not isinstance(raw_options, dict):
+            raise ValidationError('"structure.options" must be an object.')
+        unknown_opts = sorted(set(raw_options) - _STRUCTURE_OPTION_KEYS)
+        if unknown_opts:
+            raise ValidationError(
+                f'Unknown key(s) {", ".join(unknown_opts)} in structure.options. '
+                "Valid keys: " + ", ".join(sorted(_STRUCTURE_OPTION_KEYS)) + "."
+            )
+        options: dict[str, Any] = {}
+        direction = raw_options.get("direction")
+        if direction is not None:
+            if direction not in ("horizontal", "vertical"):
+                raise ValidationError(
+                    '"structure.options.direction" must be "horizontal" or "vertical".'
+                )
+            options["direction"] = direction
+        variant = raw_options.get("variant")
+        if variant is not None:
+            if variants is not None and variant not in variants:
+                raise ValidationError(
+                    f'"structure.options.variant" for "{kind}" must be one of: '
+                    + ", ".join(variants)
+                    + f"; got {variant!r}."
+                )
+            options["variant"] = _structure_text(
+                variant, "structure.options.variant", 24, required=True
+            )
+        if raw_options.get("accent") is not None:
+            options["accent"] = _structure_color(
+                raw_options["accent"], "structure.options.accent"
+            )
+        if raw_options.get("showTitle") is not None:
+            if not isinstance(raw_options["showTitle"], bool):
+                raise ValidationError('"structure.options.showTitle" must be true or false.')
+            options["showTitle"] = raw_options["showTitle"]
+        if raw_options.get("centerLabel") is not None:
+            center = _structure_text(
+                raw_options["centerLabel"], "structure.options.centerLabel",
+                MAX_STRUCTURE_ITEM_LABEL,
+            )
+            if center:
+                options["centerLabel"] = center
+        if options:
+            config["options"] = options
+    return config
+
+
 def normalize_spec(raw: Any, *, context: str = "object") -> dict[str, Any]:
     """Validate spec keys and canonicalize aliases. Values checked later."""
     if not isinstance(raw, dict):
@@ -525,6 +817,7 @@ def _spec_position_size(
 def _spec_properties(
     spec: dict[str, Any],
     *,
+    obj_type: str | None = None,
     valid_target_ids: set[str] | None = None,
     self_id: str | None = None,
 ) -> dict[str, Any]:
@@ -574,6 +867,18 @@ def _spec_properties(
         if not isinstance(target, str) or not target:
             raise ValidationError('"linkedPageId" must be a page id string (or use clear to unlink).')
         props["linkedPageId"] = target
+    if "structure" in spec:
+        if obj_type != "structure":
+            raise ValidationError(
+                '"structure" config is only allowed on objects of type "structure"; '
+                f'this object is type "{obj_type}". Create one with '
+                'type="structure" and a structure config instead.'
+            )
+        props["structure"] = validate_structure(spec["structure"])
+        # text mirrors the structure title unless explicitly given, so
+        # layers/search/inspector have a plain label (see core/types.ts).
+        if "text" not in spec:
+            props["text"] = props["structure"]["title"]
     return props
 
 
@@ -682,7 +987,7 @@ def build_object(
         raise ValidationError(
             'Agents cannot create "plugin" objects: plugin identity is host-stamped '
             "by the app. Preserve existing plugin objects; create text/shape/note/"
-            "image/container/drawing instead."
+            "image/container/drawing/structure instead."
         )
     if obj_type not in CREATABLE_TYPES:
         raise ValidationError(
@@ -691,19 +996,31 @@ def build_object(
     spec = normalize_spec(
         {k: v for k, v in raw_spec.items() if k != "type"}, context=context
     )
+    if obj_type == "structure" and "structure" not in spec:
+        raise ValidationError(
+            'Creating a "structure" object requires a "structure" config: '
+            "{kind, title, items: [{label, ...}], options?}. Valid kinds: "
+            + ", ".join(STRUCTURE_KINDS)
+            + "."
+        )
     defaults = _TYPE_DEFAULTS[obj_type]
     position, size = _spec_position_size(spec, obj_type, None)
     properties = dict(defaults["properties"])
     page_object_ids = {
         o.get("id") for o in page.get("objects", []) or [] if isinstance(o, dict)
     }
-    for key, value in _spec_properties(spec, valid_target_ids=page_object_ids).items():
+    for key, value in _spec_properties(
+        spec, obj_type=obj_type, valid_target_ids=page_object_ids
+    ).items():
         if value is None:
             properties.pop(key, None)
         else:
             properties[key] = value
     if "linkedPageId" in properties:
         _validate_portal(project, page, obj_type, properties["linkedPageId"])
+    if size is None and obj_type == "structure":
+        # Per-kind default footprint (STRUCTURE_META.defaultSize).
+        size = dict(STRUCTURE_KINDS[properties["structure"]["kind"]][3])
     obj: dict[str, Any] = {
         "id": uid(obj_type),
         "type": obj_type,
@@ -736,9 +1053,16 @@ def apply_object_patch(
     """Apply a validated patch to an existing object in place.
 
     ``clear`` names properties to remove (animation/keyframes/triggers/code/linkedPageId).
-    Locked objects refuse everything except unlocking (locked=false),
-    mirroring the app.
+    A structure object's config is replaced wholesale by passing a new
+    ``structure`` (never cleared — delete the object instead). Locked
+    objects refuse everything except unlocking (locked=false), mirroring
+    the app.
     """
+    if "structure" in clear:
+        raise ValidationError(
+            'A structure config cannot be cleared; pass a replacement "structure" '
+            "config, or delete the object."
+        )
     spec = normalize_spec(raw_spec, context="update")
     flags = _spec_flags(spec)
     if _is_locked(page, obj) and flags.get("locked") is not False:
@@ -751,7 +1075,10 @@ def apply_object_patch(
         o.get("id") for o in page.get("objects", []) or [] if isinstance(o, dict)
     }
     properties = _spec_properties(
-        spec, valid_target_ids=page_object_ids, self_id=str(obj.get("id"))
+        spec,
+        obj_type=str(obj.get("type")),
+        valid_target_ids=page_object_ids,
+        self_id=str(obj.get("id")),
     )
     if "linkedPageId" in properties:
         _validate_portal(project, page, str(obj.get("type")), properties["linkedPageId"])

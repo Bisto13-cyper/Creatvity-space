@@ -40,6 +40,8 @@ interface Props {
   onPluginTool: (tool: PluginToolRegistration) => void;
   onAddPluginObject: (type: PluginObjectTypeRegistration) => void;
   onOpenPlugins: () => void;
+  /** Open 🎨 Customization (Structure Builder). */
+  onOpenCustomization: () => void;
 }
 
 const PALETTE: Array<{ label: string; icon: string; type: ObjectType; shape?: 'rect' | 'circle' }> = [
@@ -415,6 +417,15 @@ export function Sidebar(p: Props) {
             {item.label}
           </button>
         ))}
+        <button
+          className="palette-btn"
+          disabled={onDocumentPage}
+          title={onDocumentPage ? 'Note pages hold Markdown, not objects' : '🎨 Customization — build a cycle, flow, pyramid, toggles… as one object'}
+          onClick={() => p.onOpenCustomization()}
+        >
+          <span className="palette-icon">🎨</span>
+          Structure…
+        </button>
       </div>
       {onDocumentPage && (
         <p className="muted small">

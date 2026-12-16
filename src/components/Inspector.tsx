@@ -34,6 +34,7 @@ import type { AnimationClipboardApi } from '../core/useAnimationLibrary';
 import { AnimationLibraryMenu } from './AnimationLibraryMenu';
 import { CollapsibleSection } from './CollapsibleSection';
 import { PageSettings } from './PageSettings';
+import { STRUCTURE_META, normalizeStructure } from '../core/structures';
 
 interface Props {
   /** Currently selected objects (0, 1, or many). */
@@ -69,6 +70,8 @@ interface Props {
   onTestTrigger: (object: StudioObject, trigger: AnimationTrigger) => void;
   /** Open the Code Studio on this object. */
   onEditCode: (object: StudioObject) => void;
+  /** Open the 🎨 Customization builder on this structure object. */
+  onEditStructure: (object: StudioObject) => void;
   /** Run this object's script in the sandbox now. */
   onRunCode: (object: StudioObject) => void;
   codeRunning: boolean;
@@ -223,7 +226,7 @@ export function Inspector(p: Props) {
       <fieldset className="inspector-fields" disabled={o.locked === true}>
       {o.type !== 'image' && o.type !== 'drawing' && (
         <>
-          <label className="field-label">{o.type === 'note' ? 'Markdown' : 'Text'}</label>
+          <label className="field-label">{o.type === 'note' ? 'Markdown' : o.type === 'structure' ? 'Structure title' : 'Text'}</label>
           {o.type === 'note' ? (
             <CodeEditor
               id={`inspector-text-${o.id}`}
@@ -239,7 +242,21 @@ export function Inspector(p: Props) {
               className="text-input"
               rows={3}
               value={o.properties.text ?? ''}
-              onChange={(e) => setProp({ text: e.target.value }, `text-${o.id}`)}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (o.type === 'structure') {
+                  const config = normalizeStructure(o.properties.structure);
+                  setProp(
+                    {
+                      text: value,
+                      ...(config ? { structure: { ...config, title: value } } : {}),
+                    },
+                    `text-${o.id}`,
+                  );
+                } else {
+                  setProp({ text: value }, `text-${o.id}`);
+                }
+              }}
             />
           )}
           {o.type === 'note' && (
@@ -259,6 +276,28 @@ export function Inspector(p: Props) {
           disabled or uninstalled — manage plugins via 🧩 Plugins in the toolbar.
         </p>
       )}
+      {o.type === 'structure' && (() => {
+        const config = normalizeStructure(o.properties.structure);
+        const meta = config ? STRUCTURE_META[config.kind] : null;
+        return (
+          <div>
+            <p className="muted small">
+              🎨 {meta ? `${meta.icon} ${meta.label}` : 'Structure'} ·{' '}
+              {config ? `${config.items.length} items` : 'invalid config'} — one object,
+              built in Customization. Double-click it on the canvas to edit.
+            </p>
+            <div className="btn-row">
+              <button
+                className="btn"
+                onClick={() => p.onEditStructure(o)}
+                title="Open the Structure Builder on this object"
+              >
+                🎨 Edit structure…
+              </button>
+            </div>
+          </div>
+        );
+      })()}
       {o.type === 'drawing' && (
         <p className="muted small">
           Freehand stroke · {Array.isArray(o.properties.points) ? o.properties.points.length : 0} points.

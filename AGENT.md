@@ -9,7 +9,7 @@ project JSON export or access to the local backend API.
 **Everything is an object.** A *Project* contains *Pages*, and pages form a
 **tree**: a page may be nested inside another page (nested workspaces), and a
 container object can be a **portal** — a doorway into a nested page. A Page contains
-*Objects* (text, shapes, notes, images, containers, drawings) placed freely on a 2D
+*Objects* (text, shapes, notes, images, containers, drawings, structures) placed freely on a 2D
 workspace, plus *Connections* (labeled arrows) between objects. Coordinates
 are in workspace units; `position` is the object's top-left corner.
 
@@ -61,7 +61,7 @@ are in workspace units; `position` is the object's top-left corner.
 ```jsonc
 {
   "id": "shape-xxxxxxxx",        // stable, unique within the project
-  "type": "shape",               // text | shape | note | image | container | drawing | plugin
+  "type": "shape",               // text | shape | note | image | container | drawing | structure | plugin
   "position": { "x": 60, "y": 170 },
   "size": { "width": 200, "height": 120 },
   "properties": {
@@ -117,6 +117,8 @@ are in workspace units; `position` is the object's top-left corner.
     "pluginType": "sticky",      // plugin only: registered type id
     "pluginTitle": "Sticky Note",// plugin only: card title (host-rendered)
     "pluginIcon": "🟨",          // plugin only: card icon (text only)
+    "structure": { /* structure only: whole-diagram config, see
+                      "Structures" below; "text" mirrors structure.title */ },
     "linkedPageId": "page-…"     // container only: portal target page;
                                  // double-click dives in. Must not be the
                                  // container's own page or an ancestor
@@ -284,6 +286,88 @@ under the same format validation.
   `position`/`size` to it, and store points relative to its top-left.
   `stroke`/`strokeWidth` style it. Agents may create/edit drawings like any
   object; preserve point order (it is the stroke path).
+
+### Structures (diagram-in-one-object)
+
+A `structure` object is a whole diagram stored as data in
+`properties.structure` and host-rendered (like plugin cards, but authored
+by anyone). Prefer it over hand-placing boxes when the content is a known
+diagram shape. `properties.text` mirrors `structure.title` so layers,
+search, and the inspector have a plain label.
+
+```jsonc
+"structure": {
+  "kind": "cycle",              // see kind table below
+  "title": "The Loop",          // ≤120 chars; absent = kind label
+  "items": [                    // per-kind count (table); order = diagram order
+    { "id": "item-…",           // optional; generated when absent/duplicated
+      "label": "Plan",          // required, ≤80 chars
+      "description": "…",       // optional, ≤240 chars
+      "color": "#4f6df5",       // optional CSS color; absent = palette by index
+      "icon": "💡",             // optional, ≤8 chars
+      "children": ["…"]         // optional sub-labels: ≤8 strings, each ≤80
+                                // (radial sub-branches, comparison/matrix
+                                // points, kanban cards, venn traits)
+    }
+  ],
+  "options": {                  // optional
+    "direction": "horizontal",  // horizontal | vertical (flow/timeline/staircase)
+    "variant": "chevron",       // flow: arrow|chevron; pyramid: pyramid|inverted;
+                                // staircase: up|down
+    "accent": "#7c5cff",        // accent CSS color (arrows, center, badges)
+    "showTitle": true,
+    "centerLabel": "Iterate"    // cycle/radial center; ≤80; falls back to title
+  }
+}
+```
+
+| kind | items | use |
+|---|---|---|
+| `cycle` | 3–10 | ring with arrows — loops, lifecycles |
+| `flow` | 2–8 | steps in a line — processes |
+| `pyramid` | 2–8 | stacked layers — hierarchy, priority |
+| `radial` | 2–8 | center topic + branches (`children` = sub-branches) |
+| `nested` | 2–7 | concentric layers — scopes, onion models |
+| `comparison` | 2–3 | columns with a VS badge (`children` = points) |
+| `toggles` | 1–10 | accordion: title bars expand to a big block (below) |
+| `timeline` | 2–8 | milestones along a line |
+| `funnel` | 2–7 | stages narrowing down — conversion |
+| `matrix` | exactly 4 | 2×2 quadrants — SWOT, Eisenhower (`children` = points) |
+| `kanban` | 2–5 | columns of cards (`children` = cards) |
+| `venn` | 2–3 | overlapping circles (`children` = traits) |
+| `staircase` | 2–8 | ascending steps — levels, maturity |
+
+**Toggles items** additionally carry: `contentType`
+(`markdown` | `page` | `explanation` | `workflow`; default `explanation`),
+`content` (≤4000 chars — Markdown source or explanation text), `pageId`
+(for `page`: the page the Open button jumps to), and `steps` (for
+`workflow`: ≤10 strings, each ≤80 — a mini flow). Those four keys are
+rejected on other kinds.
+
+Validation mirrors the app's `normalizeStructure`
+(`src/core/structures.ts`) but is **strict** on agent write paths (MCP /
+backend): unknown kind, too few/many items (matrix is exactly 4 — no
+padding), missing/empty/oversize label/title/description/children/content/
+steps, bad item/accent colors, bad toggle `contentType`, unknown keys, and
+a `structure` config on a non-`structure` object (or a missing config on
+create) are all errors with fix-it messages — nothing is silently trimmed
+or dropped. The app's fills still apply: missing title → kind label,
+missing item color → palette, missing `contentType` → `explanation`,
+missing/duplicate item ids → fresh ids; stored config is trimmed with
+empty optionals omitted. Default size is per kind (e.g. cycle 460×420,
+flow 680×240, matrix 540×460); pass `width`/`height` to override. Title,
+item labels/descriptions, children, and toggle content/steps are
+full-text searchable. On import the app repairs instead of rejecting
+(clamps, pads matrix, drops bad items, with warnings), so hand-edited
+files should still respect the caps above.
+
+**MCP usage:** there is deliberately no dedicated `create_structure` tool
+— one object-creation path. Use `create_object` with
+`type="structure"` + a `structure` config; the same spec works inside
+`create_objects`/`create_diagram`. `update_object` with a `structure`
+config replaces the whole config (no partial item edits; it cannot be
+cleared — delete the object instead) and re-mirrors `text` to the new
+title unless you pass `text` explicitly.
 
 ### Code Studio scripts & the `studio` API (v1)
 
@@ -469,7 +553,9 @@ and page folders.
   `background` and `group_id` file/design it), `update_page`
   (name/background/markdown/folder; `clear_background`/`ungroup` to
   clear), `create_page_group`/`update_page_group` (sidebar folders),
-  `create_object`, `update_object`, and especially
+  `create_object`, `update_object` (both take a `structure` config for
+  diagram-in-one-object `structure` objects — see "Structures" above;
+  there is no dedicated structure tool), and especially
   **`create_diagram`** — objects with `temp_id`s plus connections, story
   `steps` ({title, object_temp_ids/object_ids, note?}), and `groups`
   ({name, object_temp_ids/object_ids}) referencing them, validated
@@ -508,6 +594,7 @@ and page folders.
   the \"X\" scope", tell the user which scope to grant — do not retry
   the same call or look for a workaround.
 - Validation mirrors the app: unknown types/properties, bad colors,
+  invalid structure configs (kind/item counts/caps/colors),
   disallowed image schemes, oversized text, invalid portals, and
   step/group members from another page are rejected with a message
   saying how to fix the call — nothing is half-applied. You cannot

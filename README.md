@@ -11,7 +11,7 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md).
 
-## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server (stdio + authenticated HTTP, story/group tools) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots) + image upload & asset management + page design (backgrounds, page folders, note pages) + usability (dock/float/hide/resize panels, tablet touch, wheel/pinch zoom, command palette)
+## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server (stdio + authenticated HTTP, story/group tools) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots) + image upload & asset management + page design (backgrounds, page folders, note pages) + usability (dock/float/hide/resize panels, tablet touch, wheel/pinch zoom, command palette) + 🎨 Customization Structure Builder (13 diagram-in-one-object structures incl. interactive toggles)
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
@@ -790,6 +790,62 @@ HTTP regression tests pin the FastAPI behavior).
   users get a toolbar **⌘ Commands** button. Registry + ranking:
   `src/core/commands.ts`.
 
+### 🎨 Customization — Structure Builder
+
+**Customization** (toolbar, sidebar **🎨 Structure…**, or Ctrl/Cmd+K →
+*Open Customization*) opens a **small movable window** (drag by header —
+mouse or touch — resize from the corner, minimize/close) for building a
+whole diagram as **one object**. Pick from the gallery (live mini
+previews), edit in the same window — title, items (add/remove/reorder,
+label + optional icon/description/color, sub-points where relevant),
+kind options (direction, variant, center label, accent, show title) —
+with a **live preview** beside the form. **Done** drops it on the page
+as a single `structure` object (move/resize/group/layer/animate/
+keyframe/trigger/connect/search/export like any object);
+**Save as reusable** stores it in a per-browser library
+(`ves.structureLibrary.v1`, **Saved** tab: insert independent copies,
+edit, rename, delete, export/import JSON). **Double-click** a structure
+(or Inspector → **🎨 Edit structure…**) reopens the builder; Done
+updates it in place.
+
+Structures (7 requested + 6 creative additions):
+
+| Kind | What it shows |
+|---|---|
+| 🔄 Cycle | Items in a ring with arc arrows around a center label |
+| ➡️ Flow | Steps with arrows (horizontal/vertical) or chevrons |
+| 🔺 Pyramid | Stacked trapezoid layers (or inverted) |
+| 🌳 Radial Tree | Center topic, branches radiating with sub-points |
+| 🧅 Nested Layers | Concentric onion layers, outer → core |
+| ⚖️ Comparison | 2–3 columns of points, VS badge for two |
+| 🎛️ Toggles | Accordion: each title expands to a big block — **explanation** text, **markdown** (safe renderer), **page link** (Open jumps to the page), or **workflow** mini-flow steps |
+| 🕰️ Timeline | Milestones on a line (horizontal/vertical) |
+| 🫗 Funnel | Wide top narrowing down — conversion/drop-off |
+| 🪟 Matrix 2×2 | Four quadrants (SWOT-ready) |
+| 📋 Kanban | Columns with cards |
+| ⭕ Venn | 2–3 overlapping circles with traits |
+| 🪜 Staircase | Ascending (or descending) steps |
+
+- **Toggles interaction:** in presentation (and builder preview) click a
+  title to expand/collapse in place — it never advances the story;
+  page-link toggles jump to that page's first frame. In the editor the
+  chevron expands (so the title bar still drags/selects the object) and
+  **Open** navigates. The sample's *Inside DNS* page carries an
+  **Explore DNS** toggles object (explanation + workflow + page link).
+- **Everywhere else:** search indexes title + item labels + sub-points +
+  toggle content; SVG/PNG export renders the resting pose (toggles
+  expanded as text); Code Studio/plugins can create/patch structures
+  with a validated `structure` config (snapshot exposes it); MCP
+  `create_object`/`update_object` accept the same config (backend
+  validates strictly — see `AGENT.md` → Structures). Import repairs
+  invalid configs with warnings instead of dropping the object.
+- **Caps:** per-kind item counts (e.g. cycle 3–10, matrix exactly 4),
+  title ≤120, labels ≤80, toggle content ≤4000 chars. Format stays
+  additive v1. Saved library is per-browser (export/import to move it).
+  Core: `src/core/structures.ts`; renderer
+  `src/components/StructureView.tsx`; builder
+  `src/components/StructureBuilder.tsx`.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -803,6 +859,7 @@ HTTP regression tests pin the FastAPI behavior).
 | Ctrl/Cmd+G · Ctrl+Shift+G | Group · ungroup |
 | Double-click group · Esc | Enter group · exit / clear |
 | Double-click portal container · Alt+← | Dive into linked page · back to previous page |
+| Double-click 🎨 structure | Reopen Structure Builder to edit it in place |
 | Ctrl/Cmd+D | Duplicate selection |
 | P · Esc | Toggle draw mode · exit draw/connect/group/step-preview |
 | ▶ Present: ←/→/Space · Home/End · Esc | Prev/next step · first/last · exit (clicking a `</>` object runs its script instead of advancing) |

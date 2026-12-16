@@ -12,6 +12,7 @@ import {
 } from './types';
 import { normalizeAnimation, normalizeKeyframes, normalizeSteps } from './animation';
 import { normalizeTriggers } from './triggers';
+import { defaultStructure, normalizeStructure } from './structures';
 import { normalizePageHierarchy } from './pages';
 import {
   normalizePageBackground,
@@ -72,6 +73,15 @@ export function createObject(
     drawing: {
       size: { width: 200, height: 120 },
       properties: { points: [], stroke: '#ffb020', strokeWidth: 3 },
+    },
+    structure: {
+      size: { width: 460, height: 420 },
+      properties: {
+        text: 'The Cycle',
+        fontSize: 16,
+        color: '#f4f4f8',
+        structure: defaultStructure('cycle'),
+      },
     },
     plugin: {
       size: { width: 220, height: 150 },
@@ -198,6 +208,7 @@ const KNOWN_OBJECT_TYPES = new Set<ObjectType>([
   'container',
   'drawing',
   'plugin',
+  'structure',
 ]);
 
 /**
@@ -348,6 +359,25 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
         } else {
           delete properties.rotation;
           warnings.push(`Object “${id}” on “${pageName}” had an invalid rotation; removed it.`);
+        }
+      }
+      if (o.type === 'structure') {
+        const structure = normalizeStructure(
+          properties.structure,
+          warnings,
+          `structure object “${id}”`,
+        );
+        if (structure) {
+          properties.structure = structure;
+          properties.text = structure.title;
+        } else {
+          // Keep the object (position/size/selection survive) with a
+          // rebuildable default rather than dropping user work.
+          properties.structure = defaultStructure('cycle');
+          properties.text = 'The Cycle';
+          warnings.push(
+            `Structure object “${id}” on “${pageName}” was reset to a default Cycle; double-click to rebuild it.`,
+          );
         }
       }
       if (o.type === 'plugin') {
@@ -809,7 +839,47 @@ export function sampleProject(): Project {
       fontSize: 15,
     },
   });
-  dnsPage.objects = [dnsTitle, resolver, cache, root, dnsNote];
+  // 🎨 Customization showcase: a Toggles structure as ONE object —
+  // double-click to edit it in the builder; in presentation its titles
+  // expand in place and the page-link toggle jumps to the pyramid page.
+  const dnsToggles = createObject('structure', { x: 720, y: 330 }, {
+    size: { width: 340, height: 310 },
+    properties: {
+      text: 'Explore DNS',
+      fontSize: 16,
+      color: '#f4f4f8',
+      structure: {
+        kind: 'toggles',
+        title: 'Explore DNS',
+        items: [
+          {
+            id: 'sample-toggle-why',
+            label: 'Why caching matters',
+            color: '#f59e0b',
+            contentType: 'explanation',
+            content:
+              'Most lookups never leave your machine: the resolver remembers recent answers, so repeat visits skip the whole tree walk.',
+          },
+          {
+            id: 'sample-toggle-walk',
+            label: 'The lookup walk',
+            color: '#4f6df5',
+            contentType: 'workflow',
+            steps: ['Ask cache', 'Ask root', 'Ask .com', 'Ask domain'],
+          },
+          {
+            id: 'sample-toggle-next',
+            label: 'Next: the pyramid',
+            color: '#0ea47a',
+            contentType: 'page',
+            content: 'Data becomes wisdom, layer by layer.',
+            pageId: page2.id,
+          },
+        ],
+      },
+    },
+  });
+  dnsPage.objects = [dnsTitle, resolver, cache, root, dnsNote, dnsToggles];
   dnsPage.connections = [
     link(resolver, cache, 'seen it before?'),
     link(cache, root, 'not cached — ask up the tree'),
@@ -824,8 +894,8 @@ export function sampleProject(): Project {
     {
       id: uid('step'),
       title: 'Asking the root',
-      objectIds: [root.id, dnsNote.id],
-      note: 'On a cache miss the resolver walks the tree: root, then .com, then the domain\'s own servers.',
+      objectIds: [root.id, dnsNote.id, dnsToggles.id],
+      note: 'On a cache miss the resolver walks the tree: root, then .com, then the domain\'s own servers. (Click the 🎛️ Explore DNS toggles — they expand in place.)',
     },
   ];
   project.pages.push(dnsPage);

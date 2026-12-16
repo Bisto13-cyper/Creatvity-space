@@ -380,6 +380,24 @@ def _project_search_matches(project: dict[str, Any], terms: list[str]) -> list[d
             props = o.get("properties") or {}
             # Image alt text + src (incl. asset:<id> refs) are searchable.
             parts = [props.get("text"), props.get("alt"), props.get("src")]
+            # Structure diagrams: title, kind, item labels/descriptions,
+            # children, and toggle content/steps (mirrors
+            # structureSearchText in src/core/structures.ts). Defensive:
+            # stored configs may predate validation.
+            structure = props.get("structure")
+            if isinstance(structure, dict):
+                parts += [structure.get("title"), structure.get("kind")]
+                options = structure.get("options")
+                if isinstance(options, dict):
+                    parts.append(options.get("centerLabel"))
+                for item in structure.get("items") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    parts += [item.get("label"), item.get("description"), item.get("content")]
+                    for key in ("children", "steps"):
+                        values = item.get(key)
+                        if isinstance(values, list):
+                            parts += [v for v in values if isinstance(v, str)]
             return "\n".join(str(part) for part in parts if part)
 
         group_name = ""

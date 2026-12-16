@@ -66,6 +66,10 @@ export function Presentation({
   imageEpoch = 0,
 }: Props) {
   const frames = useMemo(() => buildPresentation(project), [project]);
+  const pageNameById = useMemo(
+    () => new Map(project.pages.map((pg) => [pg.id, pg.name])),
+    [project.pages],
+  );
   const startIndex = Math.max(
     0,
     frames.findIndex((f) => f.pageId === initialPageId),
@@ -342,7 +346,7 @@ export function Presentation({
         title={
           documentPage
             ? 'Note page: scroll to read, select text freely. Click the margins or press → for the next page.'
-            : 'Click or press → for the next step. Click precedence: </> code script > ⤵ portal > ⚡ animation trigger > advance. Hover ⚡ objects to fire hover triggers.'
+            : 'Click or press → for the next step. Click precedence: </> code script > ⤵ portal > ⚡ animation trigger > advance. 🎛️ Toggle titles expand in place. Hover ⚡ objects to fire hover triggers.'
         }
       >
         {documentPage ? (
@@ -495,6 +499,12 @@ export function Presentation({
                   animationStyle={sample ? sampleToStyle(sample, obj.properties.rotation ?? 0) : undefined}
                   drawProgress={sample?.drawProgress}
                   imageEpoch={imageEpoch}
+                  pageNameById={pageNameById}
+                  interactiveToggles
+                  onOpenPage={(pageId) => {
+                    const idx = frames.findIndex((f) => f.pageId === pageId);
+                    if (idx >= 0) go(idx);
+                  }}
                 />
               );
             })}

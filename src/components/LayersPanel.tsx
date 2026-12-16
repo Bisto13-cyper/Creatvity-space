@@ -33,6 +33,7 @@ const TYPE_ICON: Record<StudioObject['type'], string> = {
   container: '▦',
   drawing: '✏️',
   plugin: '🧩',
+  structure: '🎨',
 };
 
 /** Fixed row geometry (mirrored in styles.css) — windowing math needs it. */

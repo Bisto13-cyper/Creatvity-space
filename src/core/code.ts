@@ -34,10 +34,12 @@ import type {
   Project,
   ShapeKind,
   StudioObject,
+  StructureConfig,
 } from './types';
 import { defaultAnimation, normalizeAnimation, normalizeKeyframes } from './animation';
 import { pageDepth, pagePathLabel } from './pages';
 import { normalizeTriggers, pruneDanglingTriggers } from './triggers';
+import { defaultStructure, normalizeStructure, structureConfigError } from './structures';
 
 /* ---------------- limits ---------------- */
 
@@ -64,7 +66,7 @@ export const CODE_TRIGGERS: Array<{ value: CodeTrigger; label: string }> = [
 ];
 
 const TRIGGER_SET = new Set<string>(CODE_TRIGGERS.map((t) => t.value));
-const OBJECT_TYPES = new Set<string>(['text', 'shape', 'note', 'image', 'container', 'drawing', 'plugin']);
+const OBJECT_TYPES = new Set<string>(['text', 'shape', 'note', 'image', 'container', 'drawing', 'plugin', 'structure']);
 const ANIMATION_PRESET_SET = new Set<string>([
   'fade-in',
   'slide-in',
@@ -145,6 +147,8 @@ export interface ObjectSnapshot {
   rotation?: number;
   /** Event-triggered animations, when set (see core/triggers.ts). */
   triggers?: AnimationTrigger[];
+  /** Structure diagram config (type 'structure' only). */
+  structure?: StructureConfig;
 }
 
 export interface PageSnapshot {
@@ -208,6 +212,9 @@ export function snapshotObject(object: StudioObject, pageId: string): ObjectSnap
     ...(typeof p.rotation === 'number' ? { rotation: p.rotation } : {}),
     ...(Array.isArray(p.triggers) && p.triggers.length > 0
       ? { triggers: JSON.parse(JSON.stringify(p.triggers)) as AnimationTrigger[] }
+      : {}),
+    ...(object.type === 'structure' && p.structure
+      ? { structure: JSON.parse(JSON.stringify(p.structure)) as StructureConfig }
       : {}),
   };
 }
@@ -296,6 +303,8 @@ export interface ObjectPatch {
   rotation?: number;
   /** null removes all event triggers. */
   triggers?: AnimationTrigger[] | null;
+  /** Structure diagram config (type 'structure'; validated, capped). */
+  structure?: StructureConfig;
 }
 
 export type CodeMutationRequest =
@@ -470,7 +479,7 @@ function assertTriggerTargets(
 const PATCH_KEYS = new Set([
   'text', 'x', 'y', 'width', 'height', 'position', 'size', 'fill', 'color',
   'fontSize', 'shape', 'src', 'alt', 'stroke', 'strokeWidth', 'points', 'visible',
-  'locked', 'animation', 'keyframes', 'rotation', 'triggers',
+  'locked', 'animation', 'keyframes', 'rotation', 'triggers', 'structure',
 ]);
 
 /** Validate + normalize an update patch (also used for create specs). */
@@ -536,6 +545,19 @@ export function validateObjectPatch(raw: unknown, current?: StudioObject): Objec
     patch.rotation = clamp(finiteNumber(raw.rotation, 'rotation'), -3600, 3600);
   }
   if (raw.triggers !== undefined) patch.triggers = validateTriggersPatch(raw.triggers);
+  if (raw.structure !== undefined) {
+    const error = structureConfigError(raw.structure);
+    if (error) {
+      throw new CodeApiError(
+        `Invalid "structure": ${error} Pass {kind, title, items:[{label, description?, color?, children?}]} — kinds: cycle, flow, pyramid, radial, nested, comparison, toggles, timeline, funnel, matrix, kanban, venn, staircase.`,
+      );
+    }
+    patch.structure = normalizeStructure(raw.structure)!;
+    // Title is the object's plain label everywhere else.
+    if (patch.text === undefined) patch.text = patch.structure.title;
+  } else if (patch.text !== undefined && current?.type === 'structure' && current.properties.structure) {
+    patch.structure = { ...current.properties.structure, title: patch.text };
+  }
   return patch;
 }
 
@@ -567,6 +589,7 @@ const CREATE_DEFAULTS: Record<ObjectType, { size: { width: number; height: numbe
   container: { size: { width: 420, height: 300 }, properties: { text: 'Container', fill: 'rgba(124, 92, 255, 0.08)', color: '#c9bcff', fontSize: 16 } },
   drawing: { size: { width: 200, height: 120 }, properties: { points: [], stroke: '#ffb020', strokeWidth: 3 } },
   plugin: { size: { width: 220, height: 150 }, properties: { text: 'Plugin card', fill: '#2a2e45', color: '#f4f4f8', fontSize: 16 } },
+  structure: { size: { width: 460, height: 420 }, properties: { text: 'The Cycle', fontSize: 16, color: '#f4f4f8', structure: defaultStructure('cycle') } },
 };
 
 function mapPage(project: Project, pageId: string, fn: (page: Page) => Page): Project {

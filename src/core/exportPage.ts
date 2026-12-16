@@ -1,7 +1,18 @@
 import { parseAssetRef } from './assets';
 import { strokePath } from './drawing';
 import { isDocumentPage, pageBackgroundSvg } from './pageFeatures';
-import type { Page, Project, StudioObject } from './types';
+import type { Page, Project, StudioObject, StructureConfig } from './types';
+import {
+  columnBoxes,
+  cyclePositions,
+  funnelWidths,
+  matrixBoxes,
+  nestedRects,
+  normalizeStructure,
+  pyramidWidths,
+  staircaseBoxes,
+  vennCircles,
+} from './structures';
 
 /**
  * Standalone SVG export of one page (Phase 9).
@@ -112,6 +123,166 @@ function textBlock(
   return `<text font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="${num(fontSize)}" fill="${escapeXml(color)}" text-anchor="${anchor}"${options.bold ? ' font-weight="650"' : ''}>${tspans}</text>`;
 }
 
+
+/** Structure diagram as SVG (resting pose; toggles export expanded text). */
+function structureSvg(
+  config: StructureConfig,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  pageNameById?: Map<string, string>,
+): string {
+  const accent = config.options?.accent ?? '#7c5cff';
+  const showTitle = config.options?.showTitle !== false && config.title.trim();
+  const titleH = showTitle ? Math.min(44, h * 0.12) : 0;
+  const bx = x + 12;
+  const by = y + titleH + 8;
+  const bw = w - 24;
+  const bh = h - titleH - 20;
+  const parts: string[] = [
+    `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="16" fill="#171a2b" stroke="#343a5e"/>`,
+  ];
+  if (showTitle) {
+    parts.push(textBlock(config.title, x, y + 4, w, titleH, Math.min(24, Math.max(13, w / 22)), '#f4f4f8', { anchor: 'middle', bold: true }));
+  }
+  const box = (
+    rx: number, ry: number, rw: number, rh: number, fill: string,
+    label: string, desc?: string, children?: string[],
+  ) => {
+    const lines = [label, ...(desc ? [desc] : []), ...(children ?? []).map((c) => `• ${c}`)].join('\n');
+    return (
+      `<rect x="${num(rx)}" y="${num(ry)}" width="${num(rw)}" height="${num(rh)}" rx="12" fill="${escapeXml(fill)}"/>` +
+      textBlock(lines, rx, ry, rw, rh, Math.min(17, Math.max(10, rw / 11)), '#ffffff', { anchor: 'middle', bold: true })
+    );
+  };
+  const items = config.items;
+  switch (config.kind) {
+    case 'cycle':
+    case 'radial': {
+      const cx = bx + bw / 2;
+      const cy = by + bh / 2;
+      const radius = Math.min(bw, bh) * 0.36;
+      const positions = cyclePositions(items.length, cx, cy, radius);
+      if (config.kind === 'radial') {
+        for (const [i, pos] of positions.entries()) {
+          parts.push(`<line x1="${num(cx)}" y1="${num(cy)}" x2="${num(pos.x)}" y2="${num(pos.y)}" stroke="${escapeXml(items[i].color ?? accent)}" stroke-width="2.5"/>`);
+        }
+      } else {
+        parts.push(`<circle cx="${num(cx)}" cy="${num(cy)}" r="${num(radius)}" fill="none" stroke="${escapeXml(accent)}" stroke-width="2.5" stroke-dasharray="7 6"/>`);
+      }
+      const nodeW = Math.min(150, bw * 0.3);
+      const nodeH = Math.min(76, bh * 0.24);
+      items.forEach((it, i) => {
+        parts.push(box(positions[i].x - nodeW / 2, positions[i].y - nodeH / 2, nodeW, nodeH, it.color ?? '#4f6df5', it.label, undefined, config.kind === 'radial' ? it.children : undefined));
+      });
+      const cr = Math.min(bw, bh) * 0.14;
+      parts.push(`<circle cx="${num(cx)}" cy="${num(cy)}" r="${num(cr)}" fill="${escapeXml(accent)}"/>`);
+      parts.push(textBlock(config.options?.centerLabel ?? config.title, cx - cr, cy - cr, cr * 2, cr * 2, Math.min(18, Math.max(10, cr / 3.4)), '#ffffff', { anchor: 'middle', bold: true }));
+      break;
+    }
+    case 'pyramid':
+    case 'funnel': {
+      const widths = config.kind === 'pyramid'
+        ? pyramidWidths(items.length, bw, config.options?.variant === 'inverted')
+        : funnelWidths(items.length, bw);
+      const lh = bh / items.length;
+      items.forEach((it, i) => {
+        parts.push(box(bx + (bw - widths[i]) / 2, by + i * lh, widths[i], lh - 3, it.color ?? '#4f6df5', it.label, it.description));
+      });
+      break;
+    }
+    case 'nested': {
+      const rects = nestedRects(items.length, bw, bh, bw * 0.07, bh * 0.11);
+      // Draw outer first, labels at each layer's top edge.
+      rects.forEach((r, i) => {
+        parts.push(`<rect x="${num(bx + r.x)}" y="${num(by + r.y)}" width="${num(r.width)}" height="${num(r.height)}" rx="14" fill="${escapeXml(items[i].color ?? '#4f6df5')}" fill-opacity="0.22" stroke="${escapeXml(items[i].color ?? '#4f6df5')}" stroke-width="2"/>`);
+        parts.push(textBlock(items[i].label, bx + r.x + 8, by + r.y + 2, r.width - 16, 26, 15, items[i].color ?? '#f4f4f8', { bold: true, pad: 2 }));
+      });
+      break;
+    }
+    case 'comparison':
+    case 'kanban':
+    case 'matrix': {
+      const boxes = config.kind === 'matrix' ? matrixBoxes(bw, bh) : columnBoxes(items.length, bw, bh);
+      boxes.forEach((b, i) => {
+        const it = items[i];
+        if (!it) return;
+        parts.push(`<rect x="${num(bx + b.x)}" y="${num(by + b.y)}" width="${num(b.width)}" height="${num(b.height)}" rx="12" fill="#1f2338" stroke="#343a5e"/>`);
+        parts.push(box(bx + b.x, by + b.y, b.width, Math.min(52, b.height * 0.22), it.color ?? '#4f6df5', it.label));
+        const lines = [...(it.description ? [it.description] : []), ...(it.children ?? []).map((c) => `• ${c}`)].join('\n');
+        if (lines) {
+          parts.push(textBlock(lines, bx + b.x, by + b.y + Math.min(56, b.height * 0.24), b.width, b.height * 0.7, 14, '#dfe3f5'));
+        }
+      });
+      if (config.kind === 'comparison' && items.length === 2) {
+        parts.push(`<circle cx="${num(bx + bw / 2)}" cy="${num(by + bh / 2)}" r="24" fill="${escapeXml(accent)}"/>`);
+        parts.push(textBlock('VS', bx + bw / 2 - 24, by + bh / 2 - 24, 48, 48, 16, '#ffffff', { anchor: 'middle', bold: true }));
+      }
+      break;
+    }
+    case 'toggles': {
+      let cy = by;
+      const rowH = bh / items.length;
+      items.forEach((it) => {
+        const detail =
+          it.contentType === 'page'
+            ? `⤵ Open ${it.pageId ? pageNameById?.get(it.pageId) ?? 'linked page' : 'linked page'}`
+            : it.contentType === 'workflow'
+              ? (it.steps ?? []).join(' → ')
+              : markdownToPlainText(it.content ?? it.description ?? '');
+        parts.push(`<rect x="${num(bx)}" y="${num(cy)}" width="${num(bw)}" height="${num(rowH - 6)}" rx="10" fill="#1f2338" stroke="#343a5e"/>`);
+        parts.push(`<rect x="${num(bx)}" y="${num(cy)}" width="6" height="${num(rowH - 6)}" fill="${escapeXml(it.color ?? accent)}"/>`);
+        parts.push(textBlock(`▸ ${it.label}`, bx + 8, cy + 2, bw - 16, 30, 16, '#f4f4f8', { bold: true }));
+        if (detail) parts.push(textBlock(detail, bx + 8, cy + 30, bw - 16, Math.max(20, rowH - 38), 13, '#c6cbe0'));
+        cy += rowH;
+      });
+      break;
+    }
+    case 'venn': {
+      const circles = vennCircles(items.length, bw, bh);
+      circles.forEach((c, i) => {
+        parts.push(`<circle cx="${num(bx + c.cx)}" cy="${num(by + c.cy)}" r="${num(c.r)}" fill="${escapeXml(items[i].color ?? '#4f6df5')}" fill-opacity="0.38" stroke="${escapeXml(items[i].color ?? '#4f6df5')}" stroke-width="2"/>`);
+        const lines = [items[i].label, ...(items[i].children ?? [])].join('\n');
+        parts.push(textBlock(lines, bx + c.cx - c.r * 0.7, by + c.cy - c.r * 0.55, c.r * 1.4, c.r * 1.1, 15, '#ffffff', { anchor: 'middle', bold: true }));
+      });
+      break;
+    }
+    case 'staircase': {
+      const boxes = staircaseBoxes(items.length, bw, bh, config.options?.variant === 'down');
+      boxes.forEach((b, i) => {
+        parts.push(box(bx + b.x, by + b.y, b.width - 4, b.height, items[i].color ?? '#4f6df5', items[i].label, items[i].description));
+      });
+      break;
+    }
+    case 'flow':
+    case 'timeline':
+    default: {
+      const vertical = config.options?.direction === 'vertical';
+      if (vertical) {
+        const rowH = bh / items.length;
+        items.forEach((it, i) => {
+          parts.push(box(bx + bw * 0.12, by + i * rowH, bw * 0.76, rowH - 12, it.color ?? '#4f6df5', `${i + 1}. ${it.label}`, it.description));
+          if (i < items.length - 1) {
+            parts.push(textBlock('↓', bx, by + (i + 1) * rowH - 14, bw, 20, 18, accent, { anchor: 'middle', bold: true }));
+          }
+        });
+      } else {
+        const boxes = columnBoxes(items.length, bw, Math.min(bh, 190), 26);
+        const top = by + Math.max(0, (bh - Math.min(bh, 190)) / 2);
+        boxes.forEach((b, i) => {
+          parts.push(box(bx + b.x, top, b.width, b.height, items[i].color ?? '#4f6df5', `${i + 1}. ${items[i].label}`, items[i].description));
+          if (i < items.length - 1) {
+            parts.push(textBlock('→', bx + b.x + b.width - 4, top + b.height / 2 - 14, 34, 28, 22, accent, { anchor: 'middle', bold: true }));
+          }
+        });
+      }
+      break;
+    }
+  }
+  return parts.join('');
+}
+
 function objectSvg(
   obj: StudioObject,
   pageNameById?: Map<string, string>,
@@ -188,6 +359,16 @@ function objectSvg(
         textBlock(text, x, y + fontSize * 1.9, w, Math.max(20, h - fontSize * 3.4), fontSize, color) +
         textBlock(footer, x, y + h - 30, w, 30, 11, '#9aa0b8')
       );
+    }
+    case 'structure': {
+      const config = normalizeStructure(p.structure);
+      if (!config) {
+        return (
+          `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="14" fill="#1d2033" stroke="#343a5e"/>` +
+          textBlock('🎨 Structure', x, y, w, h, fontSize, color, { anchor: 'middle', bold: true })
+        );
+      }
+      return structureSvg(config, x, y, w, h, pageNameById);
     }
     case 'text':
     default:

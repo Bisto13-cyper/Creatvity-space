@@ -24,6 +24,8 @@ import {
 import { pinchView, wheelGesture, zoomAtPoint, type PinchStart } from './core/viewport';
 import type { Command } from './core/commands';
 import { PluginsModal } from './components/PluginsModal';
+import { StructureBuilder } from './components/StructureBuilder';
+import { STRUCTURE_META, cloneStructure, normalizeStructure } from './core/structures';
 import { AssetsModal } from './components/AssetsModal';
 import { api, ApiError } from './core/api';
 import {
@@ -132,6 +134,7 @@ import type {
   PageBackground,
   PageKind,
   Project,
+  StructureConfig,
   StudioObject,
   Vec2,
 } from './core/types';
@@ -240,6 +243,13 @@ export default function App() {
   const panelActionsRef = useRef({ togglePanelById, toggleBothPanels });
   panelActionsRef.current = { togglePanelById, toggleBothPanels };
   const [pluginsOpen, setPluginsOpen] = useState(false);
+  /** 🎨 Customization builder: null closed; editingId set when editing an
+   *  existing structure object. nonce remounts the window per open. */
+  const [builder, setBuilder] = useState<{
+    editingId: string | null;
+    initial: StructureConfig | null;
+    nonce: number;
+  } | null>(null);
   /** Assets manager: closed, inserting a new image, or replacing one. */
   /** Bumped on asset upload/delete so canvas images refetch (see ObjectView). */
   const [imageEpoch, setImageEpoch] = useState(0);
@@ -353,6 +363,10 @@ export default function App() {
     [page.objects],
   );
   const groupById = useMemo(() => new Map(page.groups.map((g) => [g.id, g])), [page.groups]);
+  const pageNameById = useMemo(
+    () => new Map(project.pages.map((pg) => [pg.id, pg.name])),
+    [project.pages],
+  );
   const selectedObjects = useMemo(
     () => page.objects.filter((o) => selectedIds.includes(o.id)),
     [page.objects, selectedIds],
@@ -578,6 +592,84 @@ export default function App() {
     setEnteredGroupId(null);
     setDrawMode(false);
   };
+
+  /* ---------- 🎨 Customization: Structure Builder ---------- */
+
+  const openCustomization = useCallback(
+    (initial: StructureConfig | null = null, editingId: string | null = null) => {
+      setBuilder({ editingId, initial, nonce: Date.now() });
+    },
+    [],
+  );
+
+  const editStructureObject = useCallback(
+    (obj: StudioObject) => {
+      const config = normalizeStructure(obj.properties.structure);
+      openCustomization(config ? cloneStructure(config) : null, obj.id);
+      setSelectedIds([obj.id]);
+    },
+    [openCustomization],
+  );
+
+  /** Builder Done: insert as ONE object, or update the edited object. */
+  const handleBuilderDone = useCallback(
+    (config: StructureConfig) => {
+      const current = projectRef.current;
+      const active =
+        current.pages.find((pg) => pg.id === current.activePageId) ?? current.pages[0];
+      if (isDocumentPage(active)) {
+        setSearchNote('📝 Note pages hold Markdown, not objects — switch to a canvas page first.');
+        return;
+      }
+      const editingId = builder?.editingId ?? null;
+      const existing = editingId
+        ? active.objects.find((o) => o.id === editingId)
+        : undefined;
+      if (existing) {
+        const kindChanged =
+          normalizeStructure(existing.properties.structure)?.kind !== config.kind;
+        updateObject({
+          ...existing,
+          ...(kindChanged ? { size: { ...STRUCTURE_META[config.kind].defaultSize } } : {}),
+          properties: { ...existing.properties, text: config.title, structure: config },
+        });
+        setSelectedIds([existing.id]);
+        setSearchNote(
+          `🎨 Updated ${STRUCTURE_META[config.kind].label} “${config.title}”.`,
+        );
+      } else {
+        const size = { ...STRUCTURE_META[config.kind].defaultSize };
+        const position = findSpawnPosition(
+          active.objects.map((o) => ({ ...o.position, ...o.size })),
+          viewportWorldRect(),
+          size,
+        );
+        const obj = createObject('structure', position, {
+          size,
+          properties: {
+            text: config.title,
+            fontSize: 16,
+            color: '#f4f4f8',
+            structure: config,
+          },
+        });
+        store.commit({
+          ...current,
+          pages: current.pages.map((pg) =>
+            pg.id === active.id ? { ...pg, objects: [...pg.objects, obj] } : pg,
+          ),
+        });
+        setSelectedIds([obj.id]);
+        setEnteredGroupId(null);
+        setDrawMode(false);
+        setSearchNote(
+          `🎨 Added ${STRUCTURE_META[config.kind].label} “${config.title}” as one object. Double-click to edit.`,
+        );
+      }
+      setBuilder(null);
+    },
+    [builder, store, updateObject, viewportWorldRect],
+  );
 
   /* ---------- image assets ---------- */
 
@@ -1924,6 +2016,10 @@ export default function App() {
       navigateToPage(obj.properties.linkedPageId);
       return;
     }
+    if (obj.type === 'structure' && !isLocked(obj)) {
+      editStructureObject(obj);
+      return;
+    }
     if (obj.groupId && obj.groupId !== enteredGroupId) {
       setEnteredGroupId(obj.groupId);
       setSelectedIds([obj.id]);
@@ -2826,6 +2922,9 @@ export default function App() {
     { id: 'backup-library', title: 'Backup library (all projects)', icon: '⬇', keywords: 'download archive restore', run: () => void backupLibrary() },
     { id: 'open-library', title: 'Open project library', icon: '📚', keywords: 'projects snapshots open', run: () => setLibraryOpen(true) },
     { id: 'open-assets', title: 'Open image assets', icon: '🖼', keywords: 'images upload library', disabledReason: docReason, run: () => setAssetsMode({ kind: 'insert' }) },
+    { id: 'open-customization', title: 'Open Customization (Structure Builder)', icon: '🎨', keywords: 'structure diagram cycle flow pyramid radial nested comparison toggles timeline funnel matrix kanban venn staircase builder', disabledReason: docReason, run: () => openCustomization() },
+    { id: 'insert-structure', title: 'Insert structure…', icon: '🎨', keywords: 'add diagram cycle flow pyramid toggles customization', disabledReason: docReason, run: () => openCustomization() },
+    { id: 'edit-structure', title: 'Edit selected structure', icon: '🎨', keywords: 'customization builder diagram', disabledReason: docReason ?? (selectedObjects.length === 1 && selectedObjects[0].type === 'structure' ? null : 'Select one structure object first'), run: () => { const sel = selectedObjects[0]; if (sel) editStructureObject(sel); } },
     { id: 'open-plugins', title: 'Open plugins', icon: '🧩', keywords: 'extensions tools install', run: () => setPluginsOpen(true) },
     { id: 'open-code', title: codeStudioOpen ? 'Close Code Studio' : 'Open Code Studio', icon: '</>', keywords: 'script javascript program api', run: () => { setTimelineOpen(false); setCodeStudioOpen((cur) => !cur); } },
     { id: 'open-timeline', title: timelineOpen ? 'Close keyframe timeline' : 'Open keyframe timeline', icon: '🎬', keywords: 'animation keyframes motion', disabledReason: docReason, run: () => { if (timelineOpen) setTimelineOpen(false); else openTimeline(); } },
@@ -2983,6 +3082,7 @@ export default function App() {
         onPluginTool={runPluginTool}
         onAddPluginObject={addPluginObject}
         onOpenPlugins={() => setPluginsOpen(true)}
+        onOpenCustomization={() => openCustomization()}
       />
       ) : (
       <div className="right-panel">
@@ -3113,6 +3213,7 @@ export default function App() {
           onApplyLibraryAnimation={applyLibraryAnimation}
           onChangeMany={updateObjectsMany}
           onEditCode={openCodeStudioFor}
+          onEditStructure={editStructureObject}
           onRunCode={(obj) => void runObjectCode(obj, page.id)}
           codeRunning={codeRunner.running}
           onRenamePage={(pageId, name) =>
@@ -3238,6 +3339,14 @@ export default function App() {
               title={onDocumentPage ? 'Note pages have no objects to animate' : 'Keyframe timeline — author per-object keyframed animation (opacity, position, scale, rotation)'}
             >
               🎬 Timeline
+            </button>
+            <button
+              className={`btn ${builder ? 'is-active' : ''}`}
+              disabled={onDocumentPage}
+              onClick={() => (builder ? setBuilder(null) : openCustomization())}
+              title={onDocumentPage ? 'Note pages hold Markdown, not objects' : '🎨 Customization — build cycle/flow/pyramid/radial/nested/comparison/toggles structures as one object'}
+            >
+              🎨 Customization
             </button>
             <button
               className={`btn ${pluginsOpen ? 'is-active' : ''}`}
@@ -3584,6 +3693,8 @@ export default function App() {
                     plugins.enabledIds.has(obj.properties.pluginId ?? '')
                   }
                   imageEpoch={imageEpoch}
+                  pageNameById={pageNameById}
+                  onOpenPage={navigateToPage}
                 />
               );
             })}
@@ -3629,7 +3740,7 @@ export default function App() {
           <span>{page.connections.length} connections</span>
           <span>{selectedIds.length} selected</span>
           <span className="muted">
-            Ctrl+K search/&gt;commands · [ ] panels · wheel zoom · Shift+wheel pan · pinch zoom · double-click bg zoom · long-press multi-select · P draw · Ctrl+G group · Alt+← back · {'</>'} Code scripts it · 🧩 Plugins extend it · ▶ Present tells the story
+            Ctrl+K search/&gt;commands · [ ] panels · wheel zoom · Shift+wheel pan · pinch zoom · double-click bg zoom · long-press multi-select · P draw · Ctrl+G group · Alt+← back · {'</>'} Code scripts it · 🎨 Customization builds structures · 🧩 Plugins extend it · ▶ Present tells the story
           </span>
           <span className="muted">{sync.statusLabel} · format v{project.version}</span>
         </footer>
@@ -3761,6 +3872,18 @@ export default function App() {
             }
             setAssetsMode(null);
           }}
+        />
+      )}
+
+      {builder && (
+        <StructureBuilder
+          key={builder.nonce}
+          initial={builder.initial}
+          editing={builder.editingId !== null}
+          pages={project.pages}
+          onDone={handleBuilderDone}
+          onClose={() => setBuilder(null)}
+          notify={(message) => showCodeToast(message, 'log')}
         />
       )}
 

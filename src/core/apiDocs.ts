@@ -202,6 +202,7 @@ export const OBJECT_TYPE_VALUES: EnumValue[] = [
   { value: 'image', detail: 'Image by URL (src)' },
   { value: 'container', detail: 'Frame / portal doorway to a nested page' },
   { value: 'drawing', detail: 'Freehand stroke (points, stroke, strokeWidth)' },
+  { value: 'structure', detail: '🎨 Whole diagram as one object (structure config: cycle/flow/pyramid/radial/nested/comparison/toggles/…)' },
 ];
 export const PLUGIN_OBJECT_TYPE_VALUE: EnumValue = {
   value: 'plugin',
@@ -321,6 +322,13 @@ export const CREATE_PROPS: PropDoc[] = [
     'object',
     'Keyframed timeline animation (overrides animation): {durationMs, delayMs?, repeat?, tracks: {opacity|x|y|scale|rotation: [{t: 0..1, value, easing?}]}}. x/y are world-unit offsets, scale a multiplier, rotation degrees added to rotation.',
     'keyframes: {\n  durationMs: ${1:1200},\n  tracks: { y: [{ t: 0, value: 0 }, { t: 0.5, value: -40 }, { t: 1, value: 0 }] },\n}',
+  ),
+  p(
+    'structure',
+    'StructureConfig',
+    "Diagram config for type: 'structure' — {kind: 'cycle'|'flow'|'pyramid'|'radial'|'nested'|'comparison'|'toggles'|'timeline'|'funnel'|'matrix'|'kanban'|'venn'|'staircase', title, items: [{label, description?, color?, icon?, children?, contentType?, content?, pageId?, steps?}], options?}. Validated + capped like the 🎨 Customization builder.",
+    "structure: {\n  kind: '${1:cycle}', title: '${2:Cycle}',\n  items: [{ label: '${3:Plan}' }, { label: '${4:Build}' }, { label: '${5:Learn}' }],\n}",
+    ['structure'],
   ),
   p('rotation', 'number', 'Static rotation in degrees around the center (keyframe rotation adds on top).', 'rotation: ${1:0}'),
   p(

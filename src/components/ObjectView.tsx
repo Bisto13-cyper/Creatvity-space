@@ -1,10 +1,12 @@
-import { memo, useState, type MouseEvent, type PointerEvent } from 'react';
+import { memo, useMemo, useState, type MouseEvent, type PointerEvent } from 'react';
 import type { StudioObject } from '../core/types';
 import { API_BASE_URL } from '../core/api';
 import { parseAssetRef, resolveImageSrc } from '../core/assets';
 import { renderMarkdown } from '../core/markdown';
 import { strokePath } from '../core/drawing';
 import { triggersOf } from '../core/triggers';
+import { StructureView } from './StructureView';
+import { normalizeStructure } from '../core/structures';
 
 interface Props {
   object: StudioObject;
@@ -40,6 +42,12 @@ interface Props {
    *  (bypassing the immutable HTTP cache) and placeholders appear/clear
    *  immediately instead of on reload. */
   imageEpoch?: number;
+  /** Page names by id (structure toggle page-link labels). */
+  pageNameById?: Map<string, string>;
+  /** Structure toggles expand on title click (presentation). */
+  interactiveToggles?: boolean;
+  /** Structure toggle page-link Open button. */
+  onOpenPage?: (pageId: string) => void;
 }
 
 /**
@@ -49,7 +57,7 @@ interface Props {
  * objects re-rendering each one per frame is the DOM renderer's main cost
  * (see docs/KONVA-EVALUATION.md). Callers must pass stable callbacks.
  */
-export const ObjectView = memo(function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, onPointerEnter, onPointerLeave, portalLabel, pluginActive, imageEpoch = 0 }: Props) {
+export const ObjectView = memo(function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, onPointerEnter, onPointerLeave, portalLabel, pluginActive, imageEpoch = 0, pageNameById, interactiveToggles, onOpenPage }: Props) {
   const p = object.properties;
   // Broken-image state, keyed by src so replacing the image retries.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -180,6 +188,18 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
           {pluginActive === false ? ' · plugin not enabled' : ''}
         </div>
       </div>
+    );
+  } else if (object.type === 'structure') {
+    const config = useMemo(() => normalizeStructure(p.structure), [p.structure]);
+    body = config ? (
+      <StructureView
+        config={config}
+        pageNameById={pageNameById}
+        interactiveToggles={interactiveToggles}
+        onOpenPage={onOpenPage}
+      />
+    ) : (
+      <div className="obj-image-empty">🎨 Structure (invalid config — double-click to rebuild)</div>
     );
   } else if (object.type === 'container') {
     body = (

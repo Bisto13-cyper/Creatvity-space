@@ -438,6 +438,15 @@ Tasks:
 
 **Deliverable:** Users can build connected diagrams and structured visual systems.
 
+**Status:** Implemented. Connections/arrows ✓; composite structures ✓
+via 🎨 Customization Structure Builder (2026-12-16): 13 diagram-in-one-
+object structures (cycle, flow, pyramid, radial tree, nested layers,
+comparison, toggles, timeline, funnel, matrix, kanban, venn, staircase)
+built in a movable window, reusable library, interactive toggles in
+presentation, validated in frontend/code/plugins/backend/MCP. Custom
+node types ✓ via plugins. Reusable components: saved-structure library
+(per-browser) ✓; project-level components still future.
+
 ## Phase 5 — Animation & Interactive Explanation
 
 **Goal:** Turn static explanations into animated and interactive experiences.

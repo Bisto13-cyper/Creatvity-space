@@ -1,6 +1,7 @@
 import type { Page, Project, StudioObject } from './types';
 import { markdownPreview } from './markdown';
 import { depthFirstPages, pagePathLabel } from './pages';
+import { normalizeStructure, structureSearchText, STRUCTURE_META } from './structures';
 
 /**
  * In-project search: pure index building, querying, ranking, and snippet
@@ -57,10 +58,15 @@ const TYPE_ICON: Record<StudioObject['type'], string> = {
   container: '▦',
   drawing: '✏️',
   plugin: '🧩',
+  structure: '🎨',
 };
 
 export function objectSearchTitle(o: StudioObject): string {
   if (o.type === 'drawing') return 'Drawing';
+  if (o.type === 'structure') {
+    const config = normalizeStructure(o.properties.structure);
+    return config?.title || o.properties.text || 'Structure';
+  }
   if (o.type === 'plugin') {
     const raw = (o.properties.text ?? '').split('\n')[0].trim().slice(0, 80);
     return raw || o.properties.pluginTitle || 'Plugin card';
@@ -79,6 +85,10 @@ function objectBody(o: StudioObject): string {
   }
   if (o.type === 'plugin') {
     parts.push(o.properties.pluginTitle ?? '', o.properties.pluginId ?? '', o.properties.pluginType ?? '');
+  }
+  if (o.type === 'structure') {
+    const config = normalizeStructure(o.properties.structure);
+    if (config) parts.push(structureSearchText(config));
   }
   return parts.join('\n');
 }
@@ -123,7 +133,7 @@ export function buildSearchIndex(project: Project): SearchEntry[] {
         groupId: o.groupId ?? undefined,
         title: objectSearchTitle(o),
         body: o.properties.linkedPageId ? `${objectBody(o)}\nportal ⤵ ${path}` : objectBody(o),
-        icon: o.type === 'plugin' ? (o.properties.pluginIcon ?? TYPE_ICON.plugin) : TYPE_ICON[o.type],
+        icon: o.type === 'plugin' ? (o.properties.pluginIcon ?? TYPE_ICON.plugin) : o.type === 'structure' ? (STRUCTURE_META[normalizeStructure(o.properties.structure)?.kind ?? 'cycle'].icon) : TYPE_ICON[o.type],
         hidden: o.visible === false || group?.visible === false,
         locked: o.locked === true || group?.locked === true,
       });
