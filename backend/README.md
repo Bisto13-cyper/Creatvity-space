@@ -4,8 +4,9 @@ Local FastAPI + SQLite service. Stores projects as versioned JSON with
 queryable metadata, and exposes agent-friendly endpoints over pages/objects.
 The same library is also served to AI agents over MCP (`mcp_server.py`,
 below); both front doors share `app/store.py` (persistence/search/backup),
-`app/objects.py` (validation/batch logic), and `app/assets.py`
-(image asset storage/validation).
+`app/objects.py` (validation/batch logic), `app/assets.py`
+(image asset storage/validation), and `app/plugins.py` (plugin
+manifest/registry validation, checksums, installed-plugin records).
 
 ## Run
 
@@ -49,6 +50,12 @@ That directory is git-ignored too.
 | DELETE | `/assets/{id}` | Delete asset file + row (204) |
 | GET | `/backup` | Whole-library backup bundle (`ves-library-backup` v1 JSON, incl. base64 `assets`) |
 | POST | `/restore` | Restore a backup bundle; project collisions become copies, asset ids preserved/remapped with reference rewriting, bad entries skipped/reported; malformed bundle 400, >200 projects/assets / >96 MiB 413 |
+| GET | `/plugins` | Installed plugin records `{manifest, enabled, installedAt, updatedAt, source, sha256}` |
+| POST | `/plugins` | Install/update a plugin `{manifest, enabled?, source?, sha256?}` → 201 record; strict manifest validation, checksum verified, upsert preserves `installedAt` (and enabled/source when omitted); body >256 KiB → 413 |
+| PUT | `/plugins/{id}` | Patch `{enabled?, manifest?, source?}`; 404 absent, manifest id must match path |
+| DELETE | `/plugins/{id}` | Uninstall (204; 404 absent; plugin objects remain as cards) |
+| GET | `/plugins/catalog` | Bundled plugin registry (`../catalog/registry.json`, validated on serve; `VES_PLUGIN_CATALOG` overrides path) |
+| POST | `/plugins/catalog/import` | Validate an external registry document, return entry summaries (`hasManifest`/`hasDownloadUrl`, no entry code), install nothing; >2 MiB → 413, >200 entries → 422 |
 
 CORS allows the Vite dev server (`http://localhost:5173`) and preview
 (`http://localhost:4173`), on both `localhost` and `127.0.0.1`.
@@ -86,7 +93,7 @@ assetsDeduped, assetsSkipped, assetIdMap}`.
 ## MCP server (agents)
 
 `mcp_server.py` exposes the library to AI agents over the Model Context
-Protocol (official `mcp` SDK): 43 tools (projects, nested pages,
+Protocol (official `mcp` SDK): 47 tools (projects, nested pages,
 page backgrounds/folders/note pages,
 objects — incl. `structure` diagram objects via a `structure` config
 param on `create_object`/`update_object` (13 kinds: cycle, flow,
@@ -94,7 +101,8 @@ pyramid, radial, nested, comparison, toggles, timeline, funnel, matrix,
 kanban, venn, staircase; strictly validated in `app/objects.py`, no
 dedicated tool) — atomic batch/diagram creation incl. story steps + groups,
 step/group management, connections, search, export, backup/restore,
-assets: `list_assets`/`upload_asset`/`delete_asset`)
+assets: `list_assets`/`upload_asset`/`delete_asset`,
+plugins: `list_plugins`/`install_plugin`/`set_plugin_enabled`/`uninstall_plugin`)
 plus `studio://guide` and `studio://projects` resources. Destructive
 tools require `confirm=true` and the `admin` scope; writes are
 validated with the app's own rules; project/plugin code is never
@@ -112,8 +120,9 @@ python mcp_server.py --transport http      # 127.0.0.1:8765
 ```
 
 Scopes are hierarchical (`read` < `write` < `admin`): read = list/get/
-search/export/backup/`list_assets`, write = create/update/reorder/
-ungroup/`upload_asset`, admin = deletes (incl. `delete_asset`) + restore. Single-token shortcut: `VES_MCP_TOKEN` +
+search/export/backup/`list_assets`/`list_plugins`, write = create/update/reorder/
+ungroup/`upload_asset`/`install_plugin`/`set_plugin_enabled`, admin = deletes
+(incl. `delete_asset`/`uninstall_plugin`) + restore. Single-token shortcut: `VES_MCP_TOKEN` +
 `VES_MCP_SCOPES`. HTTP refuses to start without tokens unless
 `--allow-unauthenticated-localhost` is passed with a loopback bind.
 Per-token rate limiting (`VES_MCP_RATE_LIMIT`/min, default 300),
@@ -142,4 +151,28 @@ refusal, rate limiting, token-config parsing); `tests/test_backend_api.py` pins 
 behavior with FastAPI's TestClient. Both use throwaway databases.
 `tests/test_structures.py` covers structure-object validation/normalization,
 update-replaces-config, library search over structure text, and an MCP
-create→update→search round-trip.
+create→update→search round-trip. `tests/test_plugins_marketplace.py` covers
+manifest/registry validation, canonical checksums, plugin CRUD + catalog
+endpoints, and the MCP plugin tools incl. scope gating.
+
+## Plugins (marketplace groundwork)
+
+Installed plugins live in the `installed_plugins` table in the same
+SQLite library; `app/plugins.py` is the shared implementation for REST
+and MCP. Manifests are strictly validated (mirroring
+`src/core/plugins.ts`), stored as data, and **never executed
+server-side** — entry code runs only in the app's permission-gated
+sandbox. Each record carries the canonical-JSON `sha256` of its
+normalized manifest and optional install provenance (`source`).
+
+The bundled catalog (`../catalog/registry.json`, the seven example
+plugins with embedded manifests) is generated from `EXAMPLE_PLUGINS` in
+`src/core/plugins.ts` — the single source of truth:
+
+```bash
+node scripts/generate-plugin-catalog.mjs           # from the repo root
+node scripts/generate-plugin-catalog.mjs --check   # fail if stale
+```
+
+Registry format, trust model, publishing guide, and the future signing
+design are in `../docs/PLUGIN-MARKETPLACE.md`.

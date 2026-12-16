@@ -24,6 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from . import assets as asset_store
+from . import plugins as plugin_store
 from . import store
 from .store import StudioError
 
@@ -337,6 +338,128 @@ def delete_asset(asset_id: str) -> None:
             asset_store.delete_asset(conn, asset_id)
         except StudioError as err:
             raise _http(err) from err
+
+
+# --- Plugins (marketplace groundwork) -------------------------------------
+# Validation, checksums, registry format, and the installed_plugins table
+# live in app.plugins (shared with MCP); see docs/PLUGIN-MARKETPLACE.md.
+# Plugin entry code is stored as data and never executed server-side.
+
+
+async def _json_body(request: Request, max_bytes: int, label: str) -> Any:
+    body = await request.body()
+    if len(body) > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"{label} is too large (max {max_bytes // 1024} KiB).",
+        )
+    try:
+        return json.loads(body)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"{label} is not valid JSON.")
+
+
+@app.get("/plugins")
+def list_plugins() -> dict[str, Any]:
+    """Installed plugin records: {manifest, enabled, installedAt,
+    updatedAt, source, sha256}."""
+    with db() as conn:
+        return {"plugins": plugin_store.list_plugins(conn)}
+
+
+@app.post("/plugins", status_code=201)
+async def install_plugin(request: Request) -> dict[str, Any]:
+    """Install or update a plugin: {manifest, enabled?, source?, sha256?}.
+
+    Upserts by manifest id, preserving installedAt; omitted enabled/source
+    preserve the existing record on update (never silently re-enables).
+    A supplied sha256 must match the canonical-manifest checksum.
+    """
+    payload = await _json_body(
+        request, plugin_store.MAX_PLUGIN_BODY_BYTES, "Plugin install body"
+    )
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Body must be a JSON object.")
+    with db() as conn:
+        try:
+            return plugin_store.install_plugin(
+                conn,
+                payload.get("manifest"),
+                enabled=payload.get("enabled", plugin_store.UNSET),
+                source=payload.get("source", plugin_store.UNSET),
+                sha256=payload.get("sha256"),
+            )
+        except StudioError as err:
+            raise _http(err) from err
+
+
+# Catalog routes precede /plugins/{plugin_id} so "catalog" is never an id.
+@app.get("/plugins/catalog")
+def plugin_catalog() -> dict[str, Any]:
+    """The bundled plugin registry (catalog/registry.json, validated)."""
+    try:
+        return plugin_store.load_bundled_catalog()
+    except StudioError as err:
+        raise _http(err) from err
+
+
+@app.post("/plugins/catalog/import")
+async def import_plugin_catalog(request: Request) -> dict[str, Any]:
+    """Validate an external registry document WITHOUT installing anything.
+
+    Returns entry summaries (metadata + hasManifest/hasDownloadUrl, no
+    embedded manifest code) so the UI can present it for review; installs
+    then go through POST /plugins one plugin at a time.
+    """
+    payload = await _json_body(
+        request, plugin_store.MAX_REGISTRY_BODY_BYTES, "Registry document"
+    )
+    registry, errors = plugin_store.validate_registry(payload)
+    if registry is None:
+        raise HTTPException(status_code=422, detail="; ".join(errors))
+    result: dict[str, Any] = {"name": registry["name"]}
+    if registry.get("description"):
+        result["description"] = registry["description"]
+    if registry.get("homepage"):
+        result["homepage"] = registry["homepage"]
+    result["count"] = len(registry["plugins"])
+    result["plugins"] = [
+        plugin_store.registry_entry_summary(entry) for entry in registry["plugins"]
+    ]
+    return result
+
+
+@app.put("/plugins/{plugin_id}")
+async def update_plugin(plugin_id: str, request: Request) -> dict[str, Any]:
+    """Patch an installed plugin: {enabled?, manifest?, source?} (404 if
+    absent; a supplied manifest's id must match the path)."""
+    payload = await _json_body(
+        request, plugin_store.MAX_PLUGIN_BODY_BYTES, "Plugin update body"
+    )
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Body must be a JSON object.")
+    with db() as conn:
+        try:
+            return plugin_store.update_plugin(
+                conn,
+                plugin_id,
+                enabled=payload.get("enabled", plugin_store.UNSET),
+                raw_manifest=payload.get("manifest", plugin_store.UNSET),
+                source=payload.get("source", plugin_store.UNSET),
+            )
+        except StudioError as err:
+            raise _http(err) from err
+
+
+@app.delete("/plugins/{plugin_id}", status_code=204)
+def delete_plugin(plugin_id: str) -> Response:
+    """Uninstall a plugin (404 if absent). Its objects stay as cards."""
+    with db() as conn:
+        try:
+            plugin_store.delete_plugin(conn, plugin_id)
+        except StudioError as err:
+            raise _http(err) from err
+    return Response(status_code=204)
 
 
 # --- Library search -------------------------------------------------------

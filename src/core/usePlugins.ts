@@ -32,13 +32,31 @@ import {
   type PluginManifest,
   type PluginObjectTypeRegistration,
   type PluginRegistrations,
+  type PluginSource,
   type PluginStorageData,
   type PluginToolRegistration,
 } from './plugins';
+import { ApiError, api } from './api';
+import {
+  manifestSha256,
+  mergeInstalledPlugins,
+  parsePluginTombstones,
+  type PluginTombstone,
+} from './marketplace';
 
 const REGISTRY_KEY = 'ves.plugins.v1';
 const STORAGE_KEY = 'ves.pluginStorage.v1';
+const TOMBSTONE_KEY = 'ves.pluginTombstones.v1';
 const LOG_LIMIT = 200;
+
+/** Backend sync health: local-only so far, synced, or backend unreachable. */
+export type PluginSyncStatus = 'local' | 'synced' | 'offline';
+
+export interface InstallPluginMeta {
+  source?: PluginSource | null;
+  /** Verified checksum from the registry entry, when installed via one. */
+  sha256?: string;
+}
 
 export interface PluginLogEntry {
   id: string;
@@ -81,6 +99,15 @@ function loadStorage(): Record<string, PluginStorageData> {
   }
 }
 
+function loadTombstones(): PluginTombstone[] {
+  try {
+    const raw = window.localStorage.getItem(TOMBSTONE_KEY);
+    return raw ? parsePluginTombstones(JSON.parse(raw)) : [];
+  } catch {
+    return [];
+  }
+}
+
 interface SandboxRunResult {
   ok: boolean;
   error?: string;
@@ -103,7 +130,14 @@ interface SandboxRunResult {
  *
  * Installed plugins + plugin.storage persist in localStorage (per browser,
  * deliberately not in the project file — plugin objects in projects
- * degrade to readable labeled cards without their plugin).
+ * degrade to readable labeled cards without their plugin). When the
+ * backend is reachable, installed records also sync there (marketplace
+ * groundwork): localStorage stays the immediate source of truth, every
+ * change writes locally first and syncs fire-and-forget, and load merges
+ * local/backend last-writer-wins on updatedAt (see mergeInstalledPlugins,
+ * incl. tombstones so an offline uninstall still deletes remotely later —
+ * unless a newer remote change resurrects it). Backend failures never
+ * block the UI; they surface as syncStatus 'offline' with a note.
  */
 export function usePlugins(options: Options) {
   const optionsRef = useRef(options);
@@ -112,9 +146,15 @@ export function usePlugins(options: Options) {
   const [runtime, setRuntime] = useState<Record<string, PluginRuntimeState>>({});
   const [logs, setLogs] = useState<PluginLogEntry[]>([]);
   const [runningLabel, setRunningLabel] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<PluginSyncStatus>('local');
+  const [syncNote, setSyncNote] = useState<string | null>(null);
   const storageRef = useRef<Record<string, PluginStorageData>>(loadStorage());
   const busyRef = useRef(false);
-  const registeredOnce = useRef(new Set<string>());
+  /** pluginId → manifest fingerprint already registered this session. */
+  const registeredOnce = useRef(new Map<string, string>());
+  const installedRef = useRef(installed);
+  const tombstonesRef = useRef<PluginTombstone[]>(loadTombstones());
+  const syncStartedRef = useRef(false);
 
   const log = useCallback(
     (plugin: PluginManifest, level: PluginLogEntry['level'], text: string) => {
@@ -128,6 +168,7 @@ export function usePlugins(options: Options) {
   const clearLogs = useCallback(() => setLogs([]), []);
 
   const persistRegistry = useCallback((next: InstalledPlugin[]) => {
+    installedRef.current = next;
     setInstalled(next);
     try {
       window.localStorage.setItem(REGISTRY_KEY, JSON.stringify(next));
@@ -135,6 +176,89 @@ export function usePlugins(options: Options) {
       /* quota: registry stays in memory for the session */
     }
   }, []);
+
+  const persistTombstones = useCallback((next: PluginTombstone[]) => {
+    tombstonesRef.current = next;
+    try {
+      window.localStorage.setItem(TOMBSTONE_KEY, JSON.stringify(next));
+    } catch {
+      /* quota: tombstones stay in memory for the session */
+    }
+  }, []);
+
+  const markSynced = useCallback(() => {
+    setSyncStatus('synced');
+    setSyncNote(null);
+  }, []);
+
+  const markOffline = useCallback((err: unknown) => {
+    setSyncStatus('offline');
+    setSyncNote(
+      err instanceof ApiError && err.status === 404
+        ? 'Backend has no plugin endpoints yet — plugins stay in this browser.'
+        : 'Backend unreachable — plugins stay in this browser and sync when it is back.',
+    );
+  }, []);
+
+  /**
+   * Fire-and-forget backend write for one record. `existsOnBackend` picks
+   * PUT (patch) vs POST (create); a 404 on PUT falls back to POST.
+   */
+  const pushRecord = useCallback(
+    async (record: InstalledPlugin, existsOnBackend: boolean): Promise<boolean> => {
+      try {
+        if (existsOnBackend) {
+          try {
+            await api.updatePlugin(record.manifest.id, {
+              enabled: record.enabled,
+              manifest: record.manifest,
+              source: record.source ?? null,
+            });
+          } catch (err) {
+            if (!(err instanceof ApiError && err.status === 404)) throw err;
+            await api.createPlugin({
+              manifest: record.manifest,
+              enabled: record.enabled,
+              source: record.source ?? null,
+              sha256: record.sha256,
+            });
+          }
+        } else {
+          await api.createPlugin({
+            manifest: record.manifest,
+            enabled: record.enabled,
+            source: record.source ?? null,
+            sha256: record.sha256,
+          });
+        }
+        markSynced();
+        return true;
+      } catch (err) {
+        markOffline(err);
+        return false;
+      }
+    },
+    [markOffline, markSynced],
+  );
+
+  /** Fire-and-forget backend delete; clears the tombstone once it lands. */
+  const deleteRemote = useCallback(
+    async (pluginId: string): Promise<boolean> => {
+      try {
+        await api.deletePlugin(pluginId);
+      } catch (err) {
+        if (!(err instanceof ApiError && err.status === 404)) {
+          markOffline(err);
+          return false;
+        }
+        // Already gone on the backend — that is the goal state.
+      }
+      persistTombstones(tombstonesRef.current.filter((t) => t.id !== pluginId));
+      markSynced();
+      return true;
+    },
+    [markOffline, markSynced, persistTombstones],
+  );
 
   const persistStorage = useCallback(() => {
     try {
@@ -452,17 +576,76 @@ export function usePlugins(options: Options) {
     [runSandbox, log],
   );
 
-  // Register enabled plugins once on load (sequentially, fresh sandbox each).
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      for (const plugin of installed) {
-        if (cancelled) return;
-        if (!plugin.enabled || registeredOnce.current.has(plugin.manifest.id)) continue;
-        registeredOnce.current.add(plugin.manifest.id);
+  /** Register every enabled plugin whose manifest fingerprint is new. */
+  const registerEnabled = useCallback(
+    async (records: InstalledPlugin[], isCancelled: () => boolean = () => false) => {
+      for (const plugin of records) {
+        if (isCancelled()) return;
+        const fingerprint = manifestSha256(plugin.manifest);
+        if (!plugin.enabled) {
+          if (registeredOnce.current.has(plugin.manifest.id)) {
+            registeredOnce.current.delete(plugin.manifest.id);
+            setRuntime((cur) => {
+              const next = { ...cur };
+              delete next[plugin.manifest.id];
+              return next;
+            });
+          }
+          continue;
+        }
+        if (registeredOnce.current.get(plugin.manifest.id) === fingerprint) continue;
+        registeredOnce.current.set(plugin.manifest.id, fingerprint);
         await registerPlugin(plugin.manifest);
       }
-    })();
+    },
+    [registerPlugin],
+  );
+
+  /**
+   * One backend sync round: fetch, merge last-writer-wins, persist the
+   * merge, push local winners, delete tombstoned records, register any
+   * adopted enabled plugins. Never throws — failure = offline status.
+   */
+  const syncWithBackend = useCallback(async (): Promise<boolean> => {
+    let backend: InstalledPlugin[];
+    try {
+      backend = await api.listPlugins();
+    } catch (err) {
+      markOffline(err);
+      return false;
+    }
+    const result = mergeInstalledPlugins(
+      installedRef.current,
+      backend,
+      tombstonesRef.current,
+    );
+    persistRegistry(result.merged);
+    if (result.clearTombstoneIds.length > 0) {
+      persistTombstones(
+        tombstonesRef.current.filter((t) => !result.clearTombstoneIds.includes(t.id)),
+      );
+    }
+    let ok = true;
+    for (const id of result.deleteIds) {
+      if (!(await deleteRemote(id))) ok = false;
+    }
+    for (const { record, existsOnBackend } of result.push) {
+      if (!(await pushRecord(record, existsOnBackend))) ok = false;
+    }
+    if (ok) markSynced();
+    await registerEnabled(result.merged);
+    return ok;
+  }, [deleteRemote, markOffline, markSynced, persistRegistry, persistTombstones, pushRecord, registerEnabled]);
+
+  // Register enabled plugins on load, then merge with the backend (the
+  // merge may adopt newer/extra records, which registerEnabled picks up).
+  useEffect(() => {
+    let cancelled = false;
+    void registerEnabled(installedRef.current, () => cancelled);
+    if (!syncStartedRef.current) {
+      syncStartedRef.current = true;
+      void syncWithBackend();
+    }
     return () => {
       cancelled = true;
     };
@@ -471,38 +654,51 @@ export function usePlugins(options: Options) {
   }, []);
 
   const installPlugin = useCallback(
-    async (manifest: PluginManifest): Promise<boolean> => {
-      const existing = installed.find((p) => p.manifest.id === manifest.id);
-      const next = [
-        ...installed.filter((p) => p.manifest.id !== manifest.id),
-        {
-          manifest,
-          enabled: true,
-          installedAt: existing?.installedAt ?? new Date().toISOString(),
-        },
-      ];
-      persistRegistry(next);
-      registeredOnce.current.add(manifest.id);
+    async (manifest: PluginManifest, meta: InstallPluginMeta = {}): Promise<boolean> => {
+      const current = installedRef.current;
+      const existing = current.find((p) => p.manifest.id === manifest.id);
+      const now = new Date().toISOString();
+      const record: InstalledPlugin = {
+        manifest,
+        enabled: true,
+        installedAt: existing?.installedAt ?? now,
+        updatedAt: now,
+        source: meta.source ?? null,
+        sha256: meta.sha256 ?? manifestSha256(manifest),
+      };
+      persistRegistry([...current.filter((p) => p.manifest.id !== manifest.id), record]);
+      // A reinstall supersedes any pending deletion of the same id.
+      if (tombstonesRef.current.some((t) => t.id === manifest.id)) {
+        persistTombstones(tombstonesRef.current.filter((t) => t.id !== manifest.id));
+      }
+      void pushRecord(record, existing !== undefined);
+      registeredOnce.current.set(manifest.id, manifestSha256(manifest));
       const ok = await registerPlugin(manifest);
       if (ok) {
         optionsRef.current.onToast?.(`🧩 ${manifest.name} installed and enabled.`, 'log');
       }
       return ok;
     },
-    [installed, persistRegistry, registerPlugin],
+    [persistRegistry, persistTombstones, pushRecord, registerPlugin],
   );
 
   const setPluginEnabled = useCallback(
     async (pluginId: string, enabled: boolean) => {
-      const plugin = installed.find((p) => p.manifest.id === pluginId);
+      const current = installedRef.current;
+      const plugin = current.find((p) => p.manifest.id === pluginId);
       if (!plugin) return;
-      persistRegistry(
-        installed.map((p) => (p.manifest.id === pluginId ? { ...p, enabled } : p)),
-      );
+      const record: InstalledPlugin = {
+        ...plugin,
+        enabled,
+        updatedAt: new Date().toISOString(),
+      };
+      persistRegistry(current.map((p) => (p.manifest.id === pluginId ? record : p)));
+      void pushRecord(record, true);
       if (enabled) {
-        registeredOnce.current.add(pluginId);
+        registeredOnce.current.set(pluginId, manifestSha256(plugin.manifest));
         await registerPlugin(plugin.manifest);
       } else {
+        registeredOnce.current.delete(pluginId);
         // Tools/types disappear immediately; objects stay as labeled cards.
         setRuntime((cur) => {
           const next = { ...cur };
@@ -512,13 +708,23 @@ export function usePlugins(options: Options) {
         log(plugin.manifest, 'system', `⏸ ${plugin.manifest.name} disabled.`);
       }
     },
-    [installed, persistRegistry, registerPlugin, log],
+    [persistRegistry, pushRecord, registerPlugin, log],
   );
 
   const uninstallPlugin = useCallback(
     (pluginId: string) => {
-      const plugin = installed.find((p) => p.manifest.id === pluginId);
-      persistRegistry(installed.filter((p) => p.manifest.id !== pluginId));
+      const current = installedRef.current;
+      const plugin = current.find((p) => p.manifest.id === pluginId);
+      persistRegistry(current.filter((p) => p.manifest.id !== pluginId));
+      registeredOnce.current.delete(pluginId);
+      // Tombstone first, then delete remotely: if the backend is offline
+      // the tombstone survives and the next sync finishes the deletion
+      // (unless a newer remote record resurrects the plugin — LWW).
+      persistTombstones([
+        ...tombstonesRef.current.filter((t) => t.id !== pluginId),
+        { id: pluginId, deletedAt: new Date().toISOString() },
+      ]);
+      void deleteRemote(pluginId);
       setRuntime((cur) => {
         const next = { ...cur };
         delete next[pluginId];
@@ -536,7 +742,7 @@ export function usePlugins(options: Options) {
         );
       }
     },
-    [installed, persistRegistry, persistStorage, log],
+    [deleteRemote, persistRegistry, persistStorage, persistTombstones, log],
   );
 
   const invokeTool = useCallback(
@@ -606,6 +812,9 @@ export function usePlugins(options: Options) {
     logs,
     clearLogs,
     runningLabel,
+    syncStatus,
+    syncNote,
+    syncWithBackend,
     installPlugin,
     setPluginEnabled,
     uninstallPlugin,

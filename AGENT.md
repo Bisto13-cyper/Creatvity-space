@@ -499,12 +499,36 @@ or HTML**, so do not write entry code that builds markup.
 
 **Plugin objects in projects:** `type: 'plugin'` with `pluginId` /
 `pluginType` / `pluginTitle` / `pluginIcon` properties. Installed plugins
-live in the browser, not the project file, so these objects must remain
-meaningful without their plugin (readable labeled cards). Agents editing
-projects: preserve plugin identity properties verbatim, never invent a
-`pluginId` for objects you create directly, and treat missing/invalid
-identity as data to keep, not delete (import normalizes it to
-`unknown`/`card` with a warning).
+live in the browser (localStorage) and sync to the backend when reachable
+— never in the project file — so these objects must remain meaningful
+without their plugin (readable labeled cards). Agents editing projects:
+preserve plugin identity properties verbatim, never invent a `pluginId`
+for objects you create directly, and treat missing/invalid identity as
+data to keep, not delete (import normalizes it to `unknown`/`card` with a
+warning).
+
+**Marketplace & publishing:** the plugin manager's Marketplace tab browses
+*registries* — `{kind: "ves-plugin-registry", version: 1, name,
+description?, homepage?, plugins: [{id, name, version, author?,
+description, permissions, tags (≤10), icon?, homepage?, sha256, manifest?
+| downloadUrl?}]}` (≤200 entries, duplicate ids rejected, URLs https or
+`http://localhost` only). The bundled catalog (the 7 examples) is served
+at `GET /plugins/catalog` with a client-generated offline fallback; users
+can add registries by URL (saved/cached in the browser) or import a
+registry file, and ask the backend to validate a registry via
+`POST /plugins/catalog/import` (validation only — installs nothing). To publish a plugin you authored, give the
+user either the `.vesplugin.json` package or a registry entry whose
+`sha256` is the hex sha256 of the manifest's **canonical JSON**
+(recursively sorted keys, arrays preserved, compact, UTF-8) — the manager's
+**Create registry entry** button generates exactly that. Install verifies
+manifest validity, listing↔manifest metadata match, and the checksum
+(downloaded packages ≤256 KiB) *before* the permission review; updates
+show a permission diff and expanded permissions need explicit user
+approval. A checksum is integrity, not a signature — never present a
+registry listing as trusted. Installed records
+`{manifest, enabled, installedAt, updatedAt?, source?, sha256?}` sync via
+`GET/POST /plugins`, `PUT/DELETE /plugins/{id}` (local-first,
+last-writer-wins on `updatedAt`, tombstones for offline uninstalls).
 
 ## Rules for safe modification
 
@@ -548,7 +572,7 @@ identity as data to keep, not delete (import normalizes it to
 If you are connected through the studio's MCP server
 (`backend/mcp_server.py` — stdio, or streamable HTTP at `/mcp`), use its
 tools instead of hand-editing JSON: they enforce every rule in this file
-server-side. 43 tools; `get_project` summaries carry step/group counts
+server-side. 47 tools; `get_project` summaries carry step/group counts
 and page folders.
 
 - Start with `get_studio_guide` (or the `studio://guide` resource) if you
@@ -592,6 +616,11 @@ and page folders.
   refuse edits/deletion). `ungroup` dissolves a group without touching
   its objects, so it needs no confirm. Locked objects cannot be
   regrouped.
+- Plugins: `list_plugins` (read; installed records + bundled catalog),
+  `install_plugin` (write; manifest validated + checksum-verified
+  server-side — the user still reviews permissions in the app before
+  anything runs), `set_plugin_enabled` (write), `uninstall_plugin`
+  (`admin` scope + `confirm=true`).
 - Destructive tools (`admin` scope: `delete_project`, `delete_page`,
   `delete_object`, `delete_connection`, `delete_step`,
   `delete_page_group`, `restore_backup`, `delete_asset`) do nothing
@@ -640,6 +669,12 @@ and page folders.
 | GET | `/assets/{id}` | Image bytes: sniffed content type, `nosniff`, `sandbox` CSP, immutable cache, ETag = sha256 (304 on `If-None-Match`) |
 | DELETE | `/assets/{id}` | Delete file + metadata row (204). Confirm with the user first — referencing objects become placeholders |
 | GET | `/backup` | Whole-library backup bundle: `{kind: "ves-library-backup", version: 1, exportedAt, projects: [...], assets: [...]}` (projects newest first; assets carry base64 bytes) |
+| GET | `/plugins` | Installed plugin records: `{plugins: [{manifest, enabled, installedAt, updatedAt?, source?, sha256?}]}` |
+| POST | `/plugins` | Install/upsert one record: `{manifest, enabled, source, sha256}` (manifest + checksum validated) |
+| PUT | `/plugins/{id}` | Patch a record: `{enabled?, manifest?, source?}` |
+| DELETE | `/plugins/{id}` | Remove a record — destructive; confirm with the user first |
+| GET | `/plugins/catalog` | Bundled marketplace registry (the 7 examples as registry entries) |
+| POST | `/plugins/catalog/import` | Validate a `ves-plugin-registry` document (installs nothing); returns `{name, count, plugins: [entry summaries]}` |
 | POST | `/restore` | Restore a backup bundle. Never overwrites: id collisions are created as copies (new id, “ (copy)” name, `copiedFrom` set). Assets restore first: ids preserved when free, collisions with different content remapped + project references rewritten. Returns `{created: [{id, name, copiedFrom?}], skipped, errors, assetsCreated, assetsDeduped, assetsSkipped, assetIdMap}`; bad entries are skipped/reported, malformed bundles are 400, >200 projects/assets or >96 MiB is 413 |
 
 Create/update return the full project document including `id` and the

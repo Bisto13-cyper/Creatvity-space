@@ -1,0 +1,250 @@
+{
+  "kind": "ves-plugin-registry",
+  "version": 1,
+  "name": "Visual Explanation Studio — Bundled Catalog",
+  "description": "Example plugins bundled with Visual Explanation Studio. Each entry embeds its manifest; sha256 is the canonical-JSON checksum.",
+  "plugins": [
+    {
+      "id": "pyramid-builder",
+      "name": "Pyramid Builder",
+      "version": "1.0.0",
+      "author": "Visual Explanation Studio",
+      "description": "One-click pyramid of labeled blocks on the current page.",
+      "permissions": [
+        "objects:write",
+        "animate",
+        "log"
+      ],
+      "tags": [
+        "diagrams",
+        "pyramid",
+        "builder"
+      ],
+      "icon": "🔺",
+      "sha256": "db95dc4c28cda70c3fb8744c30ddae0033c2bdceeac6912bf325971e89948b3f",
+      "manifest": {
+        "kind": "ves-plugin",
+        "manifestVersion": 1,
+        "id": "pyramid-builder",
+        "name": "Pyramid Builder",
+        "version": "1.0.0",
+        "author": "Visual Explanation Studio",
+        "description": "One-click pyramid of labeled blocks on the current page.",
+        "permissions": [
+          "objects:write",
+          "animate",
+          "log"
+        ],
+        "entry": "// Pyramid Builder — a tool plugin. Top level only registers;\n// the run handler executes in a fresh sandbox on each click.\nplugin.registerTool({\n  id: 'build-pyramid',\n  title: 'Build pyramid',\n  icon: '🔺',\n  async run(ctx) {\n    const levels = [\n      ['Wisdom', '#7c5cff', 200],\n      ['Knowledge', '#4f6df5', 320],\n      ['Information', '#0ea47a', 440],\n      ['Data', '#f59e0b', 560],\n    ];\n    let top = null;\n    for (let i = 0; i < levels.length; i++) {\n      const [label, fill, width] = levels[i];\n      const block = await studio.objects.create({\n        type: 'shape', text: label, fill, color: '#ffffff', fontSize: 20,\n        x: 430 - width / 2, y: 110 + i * 118, width, height: 104,\n      });\n      if (i === 0) top = block;\n    }\n    if (top) await studio.animate(top.id, 'pop');\n    plugin.log('🔺 Pyramid built — one undo removes it all.');\n  },\n});"
+      }
+    },
+    {
+      "id": "sticky-note-pro",
+      "name": "Sticky Note Pro",
+      "version": "1.0.0",
+      "author": "Visual Explanation Studio",
+      "description": "A custom sticky-note object type plus a tool that drops one on the page.",
+      "permissions": [
+        "objects:write",
+        "log"
+      ],
+      "tags": [
+        "notes",
+        "object-types",
+        "productivity"
+      ],
+      "icon": "🟨",
+      "sha256": "ee527e1c022cb7881d8870b72c2d4ed5f86072ee95b216a47cfcdcd8f005006b",
+      "manifest": {
+        "kind": "ves-plugin",
+        "manifestVersion": 1,
+        "id": "sticky-note-pro",
+        "name": "Sticky Note Pro",
+        "version": "1.0.0",
+        "author": "Visual Explanation Studio",
+        "description": "A custom sticky-note object type plus a tool that drops one on the page.",
+        "permissions": [
+          "objects:write",
+          "log"
+        ],
+        "entry": "// Sticky Note Pro — registers a custom object type.\n// The host renders the card; plugins never supply DOM/HTML.\nplugin.registerObjectType({\n  id: 'sticky',\n  title: 'Sticky Note',\n  icon: '🟨',\n  defaults: {\n    text: 'Write it, stick it, ship it.',\n    fill: '#ffe066', color: '#3a2f10', fontSize: 17, width: 210, height: 190,\n  },\n});\nplugin.registerTool({\n  id: 'add-sticky',\n  title: 'Add sticky note',\n  icon: '🟨',\n  async run() {\n    await studio.objects.create({\n      type: 'plugin', pluginType: 'sticky',\n      text: 'New sticky — edit me in the inspector.',\n      x: 160 + Math.round(Math.random() * 240),\n      y: 160 + Math.round(Math.random() * 160),\n    });\n    plugin.log('🟨 Sticky added.');\n  },\n});"
+      }
+    },
+    {
+      "id": "project-stats",
+      "name": "Project Stats",
+      "version": "1.0.0",
+      "author": "Visual Explanation Studio",
+      "description": "Counts pages/objects, remembers how often it ran, and leaves a summary note.",
+      "permissions": [
+        "objects:read",
+        "objects:write",
+        "pages:read",
+        "storage",
+        "log"
+      ],
+      "tags": [
+        "stats",
+        "analysis",
+        "productivity"
+      ],
+      "icon": "📊",
+      "sha256": "21ef84ad639adfdd6212cec80bf74b4856d4fff6c4bb232a9678ad0694b7295e",
+      "manifest": {
+        "kind": "ves-plugin",
+        "manifestVersion": 1,
+        "id": "project-stats",
+        "name": "Project Stats",
+        "version": "1.0.0",
+        "author": "Visual Explanation Studio",
+        "description": "Counts pages/objects, remembers how often it ran, and leaves a summary note.",
+        "permissions": [
+          "objects:read",
+          "objects:write",
+          "pages:read",
+          "storage",
+          "log"
+        ],
+        "entry": "// Project Stats — read + write + storage, all permission-gated.\nplugin.registerTool({\n  id: 'summarize',\n  title: 'Summarize project',\n  icon: '📊',\n  async run() {\n    const pages = await studio.pages.list();\n    const all = await studio.objects.list({ all: true });\n    const byType = {};\n    for (const o of all) byType[o.type] = (byType[o.type] || 0) + 1;\n    const runs = (await plugin.storage.get('runs')) || 0;\n    await plugin.storage.set('runs', runs + 1);\n    const lines = Object.entries(byType)\n      .sort((a, b) => b[1] - a[1])\n      .map(([t, n]) => '- ' + t + ': ' + n);\n    await studio.objects.create({\n      type: 'note', x: 120, y: 120, width: 300, height: 240,\n      text: '## 📊 Project stats\\n\\n' +\n        '- Pages: ' + pages.length + '\\n' +\n        '- Objects: ' + all.length + '\\n' +\n        lines.join('\\n') + '\\n\\n' +\n        '_Stats run #' + (runs + 1) + ' (remembered via plugin.storage)._'\n    });\n    plugin.log('📊', pages.length, 'pages,', all.length, 'objects. Run #' + (runs + 1));\n  },\n});"
+      }
+    },
+    {
+      "id": "mind-map-builder",
+      "name": "Mind Map Builder",
+      "version": "1.0.0",
+      "author": "Visual Explanation Studio",
+      "description": "Central topic with branch nodes arranged radially — edit the list in the source.",
+      "permissions": [
+        "objects:write",
+        "animate",
+        "log"
+      ],
+      "tags": [
+        "diagrams",
+        "mind-map",
+        "brainstorming"
+      ],
+      "icon": "🧠",
+      "sha256": "7b434654ba8a8078414c7a86312e00b1d3a59dd9d3ae267d01b921f22826241c",
+      "manifest": {
+        "kind": "ves-plugin",
+        "manifestVersion": 1,
+        "id": "mind-map-builder",
+        "name": "Mind Map Builder",
+        "version": "1.0.0",
+        "author": "Visual Explanation Studio",
+        "description": "Central topic with branch nodes arranged radially — edit the list in the source.",
+        "permissions": [
+          "objects:write",
+          "animate",
+          "log"
+        ],
+        "entry": "// Mind Map Builder — edit TOPIC and BRANCHES, reinstall, click.\n// Note: the plugin API cannot create connections (yet), so the\n// branches are arranged radially around the topic. Want arrows?\n// Select a branch, use Connect in the inspector, click the topic.\nconst TOPIC = 'How the Internet Works';\nconst BRANCHES = [\n  ['DNS', 'names become addresses'],\n  ['TCP/IP', 'packets find their way'],\n  ['HTTP', 'requests and responses'],\n  ['TLS', 'encryption and trust'],\n  ['Browsers', 'rendering the page'],\n  ['Servers', 'answering requests'],\n];\nconst COLORS = ['#7c5cff', '#4f6df5', '#0ea47a', '#f59e0b', '#ec4899', '#06b6d4'];\nplugin.registerTool({\n  id: 'build-mind-map',\n  title: 'Build mind map',\n  icon: '🧠',\n  async run() {\n    const cx = 560;\n    const cy = 380;\n    const center = await studio.objects.create({\n      type: 'shape', shape: 'circle', text: '🧠 ' + TOPIC,\n      fill: '#2a2e45', color: '#f4f4f8', fontSize: 22,\n      x: cx - 130, y: cy - 130, width: 260, height: 260,\n    });\n    for (let i = 0; i < BRANCHES.length; i++) {\n      const angle = (i / BRANCHES.length) * Math.PI * 2 - Math.PI / 2;\n      const bx = cx + Math.cos(angle) * 440;\n      const by = cy + Math.sin(angle) * 300;\n      await studio.objects.create({\n        type: 'shape',\n        text: BRANCHES[i][0] + '\\n' + BRANCHES[i][1],\n        fill: COLORS[i % COLORS.length], color: '#ffffff', fontSize: 17,\n        x: Math.round(bx - 100), y: Math.round(by - 42), width: 200, height: 84,\n      });\n    }\n    await studio.animate(center.id, 'pop');\n    plugin.log('🧠 Mind map built:', BRANCHES.length, 'branches around \"' + TOPIC + '\".');\n  },\n});"
+      }
+    },
+    {
+      "id": "color-palette",
+      "name": "Color Palette",
+      "version": "1.0.0",
+      "author": "Visual Explanation Studio",
+      "description": "Generates a harmonious five-swatch palette; each click cycles hue and scheme.",
+      "permissions": [
+        "objects:write",
+        "storage",
+        "log"
+      ],
+      "tags": [
+        "design",
+        "color",
+        "object-types"
+      ],
+      "icon": "🎨",
+      "sha256": "b744b26ad6ebb76424a79708e010792c6cfbd0717ab13138e5bdade777709338",
+      "manifest": {
+        "kind": "ves-plugin",
+        "manifestVersion": 1,
+        "id": "color-palette",
+        "name": "Color Palette",
+        "version": "1.0.0",
+        "author": "Visual Explanation Studio",
+        "description": "Generates a harmonious five-swatch palette; each click cycles hue and scheme.",
+        "permissions": [
+          "objects:write",
+          "storage",
+          "log"
+        ],
+        "entry": "// Color Palette — a custom swatch type plus a generator tool.\n// Each click cycles to the next base hue + harmony scheme,\n// remembered across clicks via plugin.storage.\nconst BASE_HUES = [262, 210, 160, 24, 340, 190];\nconst SCHEMES = [\n  ['Analogous', [-40, -20, 0, 20, 40]],\n  ['Triadic', [0, 120, 240, 120, 240]],\n  ['Monochrome', [0, 0, 0, 0, 0]],\n  ['Split-complementary', [0, 30, 150, 180, 210]],\n];\nfunction hslToHex(h, s, l) {\n  h = ((h % 360) + 360) % 360;\n  const c = (1 - Math.abs(2 * l - 1)) * s;\n  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));\n  const m = l - c / 2;\n  const rgb = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x]\n    : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];\n  return '#' + rgb.map((v) => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('');\n}\nplugin.registerObjectType({\n  id: 'swatch',\n  title: 'Color Swatch',\n  icon: '🎨',\n  defaults: {\n    text: '🎨 Swatch\\n#7c5cff',\n    fill: '#7c5cff', color: '#ffffff', fontSize: 16, width: 150, height: 190,\n  },\n});\nplugin.registerTool({\n  id: 'generate-palette',\n  title: 'Generate palette',\n  icon: '🎨',\n  async run() {\n    const raw = await plugin.storage.get('paletteStep');\n    const step = typeof raw === 'number' && raw >= 0 ? Math.floor(raw) : 0;\n    await plugin.storage.set('paletteStep', step + 1);\n    const baseHue = BASE_HUES[step % BASE_HUES.length];\n    const scheme = SCHEMES[step % SCHEMES.length];\n    const schemeName = scheme[0];\n    const offsets = scheme[1];\n    const lightness = schemeName === 'Monochrome'\n      ? [30, 42, 54, 66, 78]\n      : [42, 54, 62, 54, 42];\n    await studio.objects.create({\n      type: 'text', x: 120, y: 84, width: 640, height: 44, fontSize: 24,\n      text: '🎨 Palette #' + (step + 1) + ' — ' + schemeName + ', base hue ' + baseHue + '°',\n    });\n    for (let i = 0; i < offsets.length; i++) {\n      const hue = ((baseHue + offsets[i]) % 360 + 360) % 360;\n      const light = lightness[i];\n      const hex = hslToHex(hue, 0.7, light / 100);\n      await studio.objects.create({\n        type: 'plugin', pluginType: 'swatch',\n        text: hex + '\\nhsl(' + hue + ', 70%, ' + light + '%)',\n        fill: hex,\n        color: light > 60 ? '#23233a' : '#ffffff',\n        x: 120 + i * 166, y: 150, width: 150, height: 190,\n      });\n    }\n    plugin.log('🎨 Palette #' + (step + 1) + ':', schemeName, 'from hue', baseHue + '°. Click again for the next.');\n  },\n});"
+      }
+    },
+    {
+      "id": "task-board",
+      "name": "Task Board",
+      "version": "1.0.0",
+      "author": "Visual Explanation Studio",
+      "description": "A checklist board card, plus a tool that turns selected notes into checklists.",
+      "permissions": [
+        "objects:read",
+        "objects:write",
+        "log"
+      ],
+      "tags": [
+        "productivity",
+        "tasks",
+        "object-types"
+      ],
+      "icon": "🗂️",
+      "sha256": "c3f260b413ff0d6f924b78b546670a27f0f854a4718441fb4e3243810839ab54",
+      "manifest": {
+        "kind": "ves-plugin",
+        "manifestVersion": 1,
+        "id": "task-board",
+        "name": "Task Board",
+        "version": "1.0.0",
+        "author": "Visual Explanation Studio",
+        "description": "A checklist board card, plus a tool that turns selected notes into checklists.",
+        "permissions": [
+          "objects:read",
+          "objects:write",
+          "log"
+        ],
+        "entry": "// Task Board — a custom board type with a checklist, plus a\n// selection tool. Tick items by editing ☐ to ☑ in the inspector.\nplugin.registerObjectType({\n  id: 'board',\n  title: 'Task Board',\n  icon: '🗂️',\n  defaults: {\n    text: '🗂️ Sprint board\\n\\nTo do\\n☐ Sketch the idea\\n☐ Build a first draft\\n\\nDoing\\n☐ Polish the details\\n\\nDone\\n☑ Decide the topic',\n    fill: '#232946', color: '#eef0ff', fontSize: 16, width: 320, height: 320,\n  },\n});\nplugin.registerTool({\n  id: 'add-task-board',\n  title: 'Add task board',\n  icon: '🗂️',\n  async run() {\n    await studio.objects.create({\n      type: 'plugin', pluginType: 'board',\n      x: 140 + Math.round(Math.random() * 200),\n      y: 120 + Math.round(Math.random() * 120),\n    });\n    plugin.log('🗂️ Task board added — edit its text to make it yours.');\n  },\n});\nplugin.registerTool({\n  id: 'notes-to-checklist',\n  title: 'Selected notes → checklist',\n  icon: '☑',\n  async run(ctx) {\n    if (!ctx.selection.length) {\n      plugin.warn('☑ Select one or more notes first, then run this tool.');\n      return;\n    }\n    let converted = 0;\n    let skipped = 0;\n    for (const id of ctx.selection) {\n      let obj;\n      try { obj = await studio.objects.get(id); } catch (e) { skipped++; continue; }\n      if (!obj || obj.locked || !obj.text) { skipped++; continue; }\n      const lines = obj.text.split('\\n').map((raw) => {\n        const line = raw.trim();\n        if (!line || line.startsWith('#') || line.startsWith('☐')\n            || line.startsWith('☑') || line.startsWith('- [')) return raw;\n        return '☐ ' + line.replace(/^- /, '');\n      });\n      const next = lines.join('\\n');\n      if (next === obj.text) { skipped++; continue; }\n      await studio.objects.update(id, { text: next });\n      converted++;\n    }\n    plugin.log('☑ Checklist conversion:', converted, 'converted,', skipped, 'skipped (locked, empty, or already a checklist).');\n  },\n});"
+      }
+    },
+    {
+      "id": "idea-dice",
+      "name": "Idea Dice",
+      "version": "1.0.0",
+      "author": "Visual Explanation Studio",
+      "description": "Rolls a random explain-it-as prompt card and counts your rolls.",
+      "permissions": [
+        "objects:write",
+        "animate",
+        "storage",
+        "log"
+      ],
+      "tags": [
+        "creativity",
+        "prompts",
+        "random"
+      ],
+      "icon": "🎲",
+      "sha256": "04bfbf76af3d5ecb12b5251f0447a12f3235308a16d579d09777a778d99ef4cd",
+      "manifest": {
+        "kind": "ves-plugin",
+        "manifestVersion": 1,
+        "id": "idea-dice",
+        "name": "Idea Dice",
+        "version": "1.0.0",
+        "author": "Visual Explanation Studio",
+        "description": "Rolls a random explain-it-as prompt card and counts your rolls.",
+        "permissions": [
+          "objects:write",
+          "animate",
+          "storage",
+          "log"
+        ],
+        "entry": "// Idea Dice — a random creative prompt per click. Edit the\n// lists to taste; plugin.storage counts rolls and avoids\n// serving the exact same combo twice in a row.\nconst TOPICS = [\n  'how DNS works', 'quantum tunnelling', 'why the sky is blue',\n  'how vaccines train immunity', 'compound interest',\n  'how GPS knows where you are', 'why we dream', 'how Wi-Fi shares the air',\n];\nconst FORMATS = [\n  'a cooking show', 'a heist movie', 'a weather forecast',\n  'a sports commentary', 'a detective story', 'a board game',\n  'a travel guide', 'a nature documentary',\n];\nconst TWISTS = [\n  'every step must rhyme', 'the villain is entropy',\n  'nobody may use the letter E', 'it all happens in 60 seconds',\n  'the audience votes at each fork', 'scale everything up 1000x',\n  'tell it backwards', 'a child keeps asking \"why?\"',\n];\nconst COLORS = ['#f7d774', '#a7f3d0', '#bfdbfe', '#fbcfe8', '#ddd6fe'];\nconst pick = (list) => list[Math.floor(Math.random() * list.length)];\nfunction rollCombo() { return [pick(TOPICS), pick(FORMATS), pick(TWISTS)]; }\nplugin.registerTool({\n  id: 'roll-idea-dice',\n  title: 'Roll idea dice',\n  icon: '🎲',\n  async run() {\n    const rawRolls = await plugin.storage.get('rolls');\n    const rolls = typeof rawRolls === 'number' && rawRolls >= 0 ? Math.floor(rawRolls) : 0;\n    const last = await plugin.storage.get('lastCombo');\n    let combo = rollCombo();\n    if (combo.join('|') === last) combo = rollCombo();\n    await plugin.storage.set('rolls', rolls + 1);\n    await plugin.storage.set('lastCombo', combo.join('|'));\n    const card = await studio.objects.create({\n      type: 'note', width: 340, height: 230, fontSize: 17,\n      x: 160 + Math.round(Math.random() * 260),\n      y: 150 + Math.round(Math.random() * 180),\n      fill: COLORS[rolls % COLORS.length],\n      color: '#2b2340',\n      text: '## 🎲 Idea dice — roll #' + (rolls + 1) + '\\n\\n' +\n        '**Explain** ' + combo[0] + '\\n' +\n        '**as** ' + combo[1] + '\\n' +\n        '**but** ' + combo[2] + '\\n\\n' +\n        '_Roll again for a new combo._',\n    });\n    await studio.animate(card.id, 'pop');\n    plugin.log('🎲 Roll #' + (rolls + 1) + ':', combo.join(' / '));\n  },\n});"
+      }
+    }
+  ]
+}

@@ -4264,11 +4264,14 @@ export default function App() {
           runtime={plugins.runtime}
           logs={plugins.logs}
           runningLabel={plugins.runningLabel}
+          syncStatus={plugins.syncStatus}
+          syncNote={plugins.syncNote}
           onClose={() => setPluginsOpen(false)}
           onInstall={plugins.installPlugin}
           onSetEnabled={plugins.setPluginEnabled}
           onUninstall={plugins.uninstallPlugin}
           onClearLogs={plugins.clearLogs}
+          onRetrySync={plugins.syncWithBackend}
         />
       )}
 

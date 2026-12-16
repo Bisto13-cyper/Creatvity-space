@@ -28,8 +28,11 @@ Safety model:
   limiting and restrictive CORS are built in; terminate TLS at a reverse
   proxy rather than exposing this port raw.
 - **Destructive tools are confirm-gated.** delete_project / delete_page /
-  delete_object / delete_connection / restore_backup do nothing unless
-  called with ``confirm=true``; without it they explain what would happen.
+  delete_object / delete_connection / delete_asset / uninstall_plugin /
+  restore_backup do nothing unless called with ``confirm=true``; without
+  it they explain what would happen. Installing a plugin (write scope)
+  stores its manifest for the app to run in its sandbox — surface the
+  declared permissions to the user first.
 - **Validated writes.** Object creation/update mirrors the app's own
   mutation rules (types, caps, colors, image-src, locked objects, portal
   rules); invalid calls fail with an actionable message and change nothing.
@@ -72,6 +75,7 @@ from mcp.types import ToolAnnotations  # noqa: E402
 from app import assets as asset_store  # noqa: E402
 from app import mcp_auth  # noqa: E402
 from app import objects as domain  # noqa: E402
+from app import plugins as plugin_store  # noqa: E402
 from app import store  # noqa: E402
 from app.store import StudioError  # noqa: E402
 
@@ -184,6 +188,22 @@ readable slide, export as .md, and are full-text searchable. Read/edit
 with `get_page` / `update_page` (markdown). Objects, connections, steps,
 and object groups cannot be added to them, and page kind cannot convert.
 
+## Plugins
+Installed plugins add tools/object types to the app; their code runs only
+in the app's sandbox, gated by declared permissions (objects:read/write,
+pages:read/write, animate, storage, log) — this server stores manifests
+as data and never executes them. `list_plugins` shows what is installed
+(summaries, no entry code). `install_plugin` installs from the bundled
+catalog by `catalog_id` (e.g. "pyramid-builder", "sticky-note-pro",
+"project-stats", "mind-map-builder", "color-palette", "task-board",
+"idea-dice") or from a full `manifest` dict you were given; checksums are
+verified. Installing enables code in the user's app: show the user the
+permission summary from the result (or before installing) and get their
+agreement, especially when an update expands permissions
+(`permissionChanges.added`). `set_plugin_enabled` toggles without
+uninstalling; `uninstall_plugin` needs admin scope + confirm=true.
+Plugin objects on pages survive uninstall as readable cards.
+
 ## Workflow
 1. `list_projects` / `search_library` to find relevant work.
 2. `get_project` for structure, `list_objects` for content and layout.
@@ -225,6 +245,7 @@ ObjectId = Annotated[str, Field(description="Object id within the project (see l
 StepId = Annotated[str, Field(description="Story step id on the page (see list_steps).")]
 GroupId = Annotated[str, Field(description="Group id on the page (see list_groups).")]
 AssetId = Annotated[str, Field(description="Asset id, e.g. 'asset-1a2b3c4d5e6f7a8b' (see list_assets).")]
+PluginId = Annotated[str, Field(description="Plugin id, kebab-case, e.g. 'pyramid-builder' (see list_plugins / the bundled catalog).")]
 Confirm = Annotated[
     bool,
     Field(
@@ -1496,6 +1517,185 @@ def delete_asset(asset_id: AssetId, confirm: Confirm = False) -> dict[str, Any]:
             "filename": deleted["filename"],
             "wasReferencedBy": counts,
         }
+
+    return _run(work)
+
+
+# --- plugins (marketplace groundwork) ---------------------------------------
+# Manifests are stored as data (app.plugins); entry code is never executed
+# by this server — it runs only in the app's sandbox, permission-gated.
+
+
+@server.tool(annotations=READ_ONLY)
+def list_plugins() -> dict[str, Any]:
+    """List installed plugins (summaries only — no entry code).
+
+    Each summary carries id/name/version/author/description, declared
+    permissions, enabled state, install provenance (source), and the
+    manifest sha256. The bundled catalog's installable ids are in the
+    guide (get_studio_guide, "Plugins").
+    """
+    _require_scope("read", "list_plugins")
+    with store.connect() as conn:
+        plugins = [plugin_store.plugin_summary(r) for r in plugin_store.list_plugins(conn)]
+    return {"plugins": plugins, "count": len(plugins)}
+
+
+@server.tool(annotations=WRITE)
+def install_plugin(
+    catalog_id: Annotated[
+        str | None,
+        Field(description="Bundled-catalog plugin id to install, e.g. 'pyramid-builder'. Exactly one of catalog_id / manifest."),
+    ] = None,
+    manifest: Annotated[
+        dict[str, Any] | None,
+        Field(description="A full ves-plugin manifest dict ({kind:'ves-plugin', manifestVersion:1, id, name, version, description, permissions, entry}). Exactly one of catalog_id / manifest."),
+    ] = None,
+    enabled: Annotated[
+        bool | None,
+        Field(description="Enable after install. Omit to enable new installs and preserve the current state on updates."),
+    ] = None,
+) -> dict[str, Any]:
+    """Install (or update) a plugin from the bundled catalog or a manifest.
+
+    The manifest is strictly validated and, for catalog installs, its
+    checksum verified against the catalog entry. Installing enables code
+    in the user's app sandbox: show the user the returned permission
+    summary and get their agreement first, especially if
+    permissionChanges.added is non-empty on an update. Entry code is
+    never executed by this server.
+    """
+    _require_scope("write", "install_plugin")
+    if (catalog_id is None) == (manifest is None):
+        raise ToolError(
+            "Pass exactly one of catalog_id (bundled catalog) or manifest "
+            "(a full ves-plugin manifest dict)."
+        )
+
+    def work() -> dict[str, Any]:
+        source: Any = plugin_store.UNSET
+        expected_sha256: str | None = None
+        raw_manifest: Any = manifest
+        if catalog_id is not None:
+            catalog = plugin_store.load_bundled_catalog()
+            entry = next(
+                (e for e in catalog["plugins"] if e["id"] == catalog_id), None
+            )
+            if entry is None:
+                known = ", ".join(e["id"] for e in catalog["plugins"])
+                raise ToolError(
+                    f'No plugin "{catalog_id}" in the bundled catalog. '
+                    f"Available: {known}."
+                )
+            if "manifest" not in entry:
+                raise ToolError(
+                    f'Catalog entry "{catalog_id}" is download-only; this '
+                    "server does not fetch plugin code over the network. "
+                    "Install it from the app's plugin catalog instead."
+                )
+            raw_manifest = entry["manifest"]
+            expected_sha256 = entry["sha256"]
+            source = {"registryName": catalog["name"], "catalogId": entry["id"]}
+        elif len(json.dumps(manifest).encode("utf-8")) > plugin_store.MAX_PLUGIN_BODY_BYTES:
+            raise ToolError("Manifest is too large (max 256 KiB).")
+        with store.connect() as conn:
+            plugin_id = raw_manifest.get("id") if isinstance(raw_manifest, dict) else None
+            existing = (
+                plugin_store.get_plugin(conn, plugin_id)
+                if isinstance(plugin_id, str)
+                else None
+            )
+            record = plugin_store.install_plugin(
+                conn,
+                raw_manifest,
+                enabled=enabled if enabled is not None else plugin_store.UNSET,
+                source=source,
+                sha256=expected_sha256,
+            )
+        summary = plugin_store.plugin_summary(record)
+        old_permissions = (
+            existing["manifest"].get("permissions", []) if existing else []
+        )
+        result: dict[str, Any] = {
+            "performed": True,
+            "installed": summary,
+            "permissions": plugin_store.permission_summary(record["manifest"]),
+            "permissionChanges": plugin_store.permission_diff(
+                old_permissions, record["manifest"].get("permissions", [])
+            ),
+            "alreadyInstalled": existing is not None,
+            "alreadyInstalledSameVersion": bool(
+                existing
+                and existing["manifest"].get("version") == record["manifest"]["version"]
+                and existing["sha256"] == record["sha256"]
+            ),
+        }
+        if existing:
+            result["previousVersion"] = existing["manifest"].get("version")
+        if result["alreadyInstalledSameVersion"]:
+            result["note"] = (
+                f'"{summary["name"]}" {summary["version"]} was already '
+                "installed with identical content; the record was refreshed."
+            )
+        return result
+
+    return _run(work)
+
+
+@server.tool(annotations=DESTRUCTIVE)
+def uninstall_plugin(plugin_id: PluginId, confirm: Confirm = False) -> dict[str, Any]:
+    """Uninstall a plugin. Requires admin scope + confirm=true.
+
+    Without confirm, describes the installed plugin and does nothing.
+    Objects the plugin created stay on their pages as readable cards.
+    """
+    _require_scope("admin", "uninstall_plugin")
+
+    def work() -> dict[str, Any]:
+        with store.connect() as conn:
+            existing = plugin_store.get_plugin(conn, plugin_id)
+            if existing is None:
+                raise ToolError(
+                    f'Plugin "{plugin_id}" is not installed. '
+                    "Call list_plugins to see what is."
+                )
+            summary = plugin_store.plugin_summary(existing)
+            if not confirm:
+                return {
+                    **_confirm_needed(
+                        f'uninstalling plugin "{summary["name"]}" '
+                        f'({plugin_id} {summary["version"]})',
+                        "Its tools/object types disappear from the app; "
+                        "objects it created remain as readable cards.",
+                    ),
+                    "plugin": summary,
+                }
+            plugin_store.delete_plugin(conn, plugin_id)
+        return {
+            "performed": True,
+            "uninstalledPluginId": plugin_id,
+            "name": summary["name"],
+            "version": summary["version"],
+        }
+
+    return _run(work)
+
+
+@server.tool(annotations=WRITE)
+def set_plugin_enabled(
+    plugin_id: PluginId,
+    enabled: Annotated[
+        bool,
+        Field(description="true to enable the plugin in the app, false to disable it (keeps it installed)."),
+    ],
+) -> dict[str, Any]:
+    """Enable or disable an installed plugin without uninstalling it."""
+    _require_scope("write", "set_plugin_enabled")
+
+    def work() -> dict[str, Any]:
+        with store.connect() as conn:
+            record = plugin_store.update_plugin(conn, plugin_id, enabled=enabled)
+        return {"performed": True, "plugin": plugin_store.plugin_summary(record)}
 
     return _run(work)
 

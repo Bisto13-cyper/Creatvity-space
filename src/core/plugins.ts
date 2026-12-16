@@ -182,11 +182,55 @@ export function parsePluginJson(text: string): ManifestValidation {
 
 /* ---------------- installed registry (localStorage shape) ---------------- */
 
+/** Where an installed plugin came from (marketplace provenance). */
+export interface PluginSource {
+  registryName?: string;
+  registryUrl?: string;
+  catalogId?: string;
+}
+
 export interface InstalledPlugin {
   manifest: PluginManifest;
   enabled: boolean;
   installedAt: string;
+  /** Last local/backend change; sync merges last-writer-wins on this. */
+  updatedAt?: string;
+  /** Marketplace provenance; null/absent = installed from file/paste. */
+  source?: PluginSource | null;
+  /** sha256 (hex) of the canonical-JSON manifest, when known/verified. */
+  sha256?: string;
 }
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+
+/**
+ * Validate a persisted source object. Returns the cleaned source, null for
+ * an explicit null, or undefined when absent/invalid (provenance is
+ * decoration — a bad source never invalidates the plugin itself).
+ */
+export function parsePluginSource(raw: unknown): PluginSource | null | undefined {
+  if (raw === null) return null;
+  if (!isRecord(raw)) return undefined;
+  const clean = (v: unknown, max: number): string | undefined =>
+    typeof v === 'string' && v.trim() && v.trim().length <= max && !/[\u0000-\u001f]/.test(v)
+      ? v.trim()
+      : undefined;
+  const source: PluginSource = {};
+  const registryName = clean(raw.registryName, 120);
+  if (registryName) source.registryName = registryName;
+  const registryUrl = clean(raw.registryUrl, 2048);
+  // Only keep URLs that could have come from a validated registry.
+  if (registryUrl && /^https:\/\/[^\s]+$/i.test(registryUrl)) source.registryUrl = registryUrl;
+  else if (registryUrl && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?([/?#][^\s]*)?$/i.test(registryUrl)) {
+    source.registryUrl = registryUrl;
+  }
+  const catalogId = clean(raw.catalogId, 64);
+  if (catalogId && PLUGIN_ID_RE.test(catalogId)) source.catalogId = catalogId;
+  return Object.keys(source).length > 0 ? source : undefined;
+}
+
+const isIsoDate = (v: unknown): v is string =>
+  typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v));
 
 /** Parse the persisted registry; invalid entries are dropped, never fatal. */
 export function parseInstalledPlugins(raw: unknown): InstalledPlugin[] {
@@ -198,10 +242,16 @@ export function parseInstalledPlugins(raw: unknown): InstalledPlugin[] {
     const { manifest } = validatePluginManifest(item.manifest);
     if (!manifest || seen.has(manifest.id)) continue;
     seen.add(manifest.id);
+    const source = parsePluginSource(item.source);
     out.push({
       manifest,
       enabled: item.enabled !== false,
-      installedAt: typeof item.installedAt === 'string' ? item.installedAt : new Date(0).toISOString(),
+      installedAt: isIsoDate(item.installedAt) ? item.installedAt : new Date(0).toISOString(),
+      ...(isIsoDate(item.updatedAt) ? { updatedAt: item.updatedAt } : {}),
+      ...(source !== undefined ? { source } : {}),
+      ...(typeof item.sha256 === 'string' && SHA256_HEX_RE.test(item.sha256)
+        ? { sha256: item.sha256.toLowerCase() }
+        : {}),
     });
   }
   return out;
@@ -246,7 +296,8 @@ function cleanLabel(value: unknown, fallback: string, max = 48): string {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : fallback;
 }
 
-function cleanIcon(value: unknown): string {
+/** Sanitize an icon for text rendering (also used for marketplace cards). */
+export function cleanPluginIcon(value: unknown): string {
   // Icons are rendered as text (emoji/symbol). Cap length; strip controls
   // and angle brackets so an icon can never smuggle markup anywhere.
   if (typeof value !== 'string') return '🧩';
@@ -301,7 +352,7 @@ export function validateRegistrations(
       pluginId,
       id: t.id,
       title: cleanLabel(t.title, t.id),
-      icon: cleanIcon(t.icon),
+      icon: cleanPluginIcon(t.icon),
     });
   }
   const rawTypes = Array.isArray(raw.objectTypes) ? raw.objectTypes : [];
@@ -325,7 +376,7 @@ export function validateRegistrations(
       pluginId,
       id: t.id,
       title: cleanLabel(t.title, t.id),
-      icon: cleanIcon(t.icon),
+      icon: cleanPluginIcon(t.icon),
       defaults: {
         text: typeof d.text === 'string' ? d.text.slice(0, 5_000) : cleanLabel(t.title, t.id),
         fill: cleanColor(d.fill, '#2a2e45'),
@@ -490,7 +541,7 @@ export function normalizePluginObjectProps(
     if (!properties.pluginTitle) delete properties.pluginTitle;
   }
   if (properties.pluginIcon !== undefined) {
-    properties.pluginIcon = cleanIcon(properties.pluginIcon);
+    properties.pluginIcon = cleanPluginIcon(properties.pluginIcon);
   }
 }
 

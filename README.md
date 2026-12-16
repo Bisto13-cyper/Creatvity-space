@@ -531,13 +531,17 @@ bootstraps so it can't silently drift from the implementation.
 
 ### Plugins — sandboxed extensions (Phase 7)
 
-**🧩 Plugins** (toolbar) opens the plugin manager: installed plugins with
-permission badges, enable/disable, uninstall, one-click examples, install
-from a `.vesplugin.json` file or pasted JSON, and a plugin console.
+**🧩 Plugins** (toolbar) opens the plugin manager, with **Installed** and
+**Marketplace** tabs: installed plugins with permission badges,
+enable/disable, uninstall, install from a `.vesplugin.json` file or pasted
+JSON, a marketplace of registries (below), and a plugin console.
 Installing is two-step: the manifest is validated and shown with its
 requested permissions, and nothing runs until you click **Install &
-enable**. Enabled plugins add their tools and custom object types to the
-sidebar palette (labeled by plugin; disabled plugins' tools/types vanish).
+enable**. Updating shows a permission diff — newly requested permissions
+are highlighted and need an explicit extra approval checkbox before
+**Approve new permissions & update** unlocks. Enabled plugins add their
+tools and custom object types to the sidebar palette (labeled by plugin;
+disabled plugins' tools/types vanish).
 
 **Execution model — stateless re-runs.** A plugin never gets a persistent
 frame. Enabling/installing runs its entry once in a fresh sandbox to
@@ -612,12 +616,19 @@ await studio.animate(id, 'pop');
 Created custom objects are `type: 'plugin'` with `pluginId` /
 `pluginType` / `pluginTitle` / `pluginIcon` properties (format v1,
 additive). **Installed plugins live in this browser's localStorage, not in
-the project file** (backend plugin storage is future work) — so a project
-opened without its plugin keeps those objects as readable, movable,
-deletable, exportable cards labeled with the plugin id and “plugin not
-enabled”, in the editor, presentation, search, layers, and SVG/PNG export.
+the project file** — and sync to the backend when it is reachable
+(`GET/POST/PUT/DELETE /plugins`): localStorage is written first and is
+always the immediate source of truth, backend writes are fire-and-forget,
+and on load the two merge last-writer-wins per plugin on `updatedAt`
+(offline uninstalls leave a tombstone so the backend copy is deleted on
+the next sync, unless a newer remote change resurrects it). The manager
+shows the sync state (synced / local / offline) and never blocks on the
+backend. A project opened without its plugin keeps those objects as
+readable, movable, deletable, exportable cards labeled with the plugin id
+and “plugin not enabled”, in the editor, presentation, search, layers,
+and SVG/PNG export.
 
-Built-in examples (install from the manager, source visible):
+Built-in examples (in the Marketplace's bundled catalog, source visible):
 **🔺 Pyramid Builder** (tool), **🟨 Sticky Note Pro** (custom object type +
 add tool), **📊 Project Stats** (read/write/pages/storage),
 **🧠 Mind Map Builder** (radial topic + branches from an editable list),
@@ -627,10 +638,38 @@ checklist tool), **🎲 Idea Dice** (random prompt card, rolls counted in
 storage). Plugin logs and errors land in the manager's plugin console, with
 a toast in the editor.
 
+**Marketplace (groundwork).** The Marketplace tab browses *registries* —
+JSON documents `{kind: "ves-plugin-registry", version: 1, name, plugins:
+[{id, name, version, author?, description, permissions, tags, icon?,
+homepage?, sha256, manifest? | downloadUrl?}]}`. The **bundled catalog**
+(the seven examples) comes from the backend (`GET /plugins/catalog`) and
+falls back to a client-generated copy when the backend is offline, so the
+tab always works. You can also add a registry by URL (https only, or
+`http://localhost` for local development; saved + cached in this browser)
+or import a registry file for the session, search and filter by tag, and
+see installed / update-available badges (semver compare). Registries are
+untrusted input: entries are strictly validated (≤200 entries, ≤10 tags,
+https/localhost URLs, duplicate ids rejected), embedded manifests must
+match the listing metadata, and the package's **sha256 over its canonical
+JSON** (recursively sorted keys, compact, UTF-8) must match the listing —
+for `downloadUrl` entries the package is fetched at install time (≤256
+KiB) and verified the same way before review. A checksum proves the
+package is the one the registry listed; it is **not a signature** and
+does not make a plugin trustworthy — the sandbox and permission review
+remain the boundary. Installed-from-marketplace plugins carry a source
+badge (registry name + checksum). **Publishing:** every installed or
+catalog plugin has **Export package** (downloads
+`<id>-<version>.vesplugin.json`) and **Create registry entry** (generates
+the entry JSON with its sha256, editable tags, copy/download) to drop into
+your own registry document; the tab can also ask the backend to validate
+a registry (`POST /plugins/catalog/import` — validation only, it installs
+nothing server-side).
+
 Limitations: no persistent/background plugin state, no custom plugin UI
 beyond host-rendered cards and palette buttons, no network access by
-design, plugins are per-browser, and there is no marketplace/signing yet —
-only install plugins whose permissions you accept.
+design, and no signing/publisher identity yet — a registry you add is
+only as trustworthy as whoever hosts it, so only install plugins whose
+permissions you accept.
 
 ### Agent MCP server (Phase 8)
 
@@ -643,7 +682,7 @@ an agent edits it you get the usual conflict banner instead of a silent
 overwrite. Two transports: **stdio** (default, trusted local) and
 **streamable HTTP** (bearer-token auth with scopes).
 
-**43 tools**, grouped: guide (`get_studio_guide`), projects
+**47 tools**, grouped: guide (`get_studio_guide`), projects
 (list/get/create/rename/delete), pages (list/get/create/update/rename/
 delete, nesting, backgrounds, note pages included), page folders
 (list/create/update/delete — delete ungroups, admin + confirm), objects (list/get/create/update/delete), batch
@@ -656,7 +695,10 @@ steps (`list_steps`/`create_step`/`update_step`/`delete_step`/
 ungroup is non-destructive, no confirm), `search_library`,
 `export_project`, `backup_library`, `restore_backup`, and assets
 (`list_assets`, `upload_asset` — base64 in, same validation/dedupe as
-the UI; `delete_asset` — admin + confirm, reports references first).
+the UI; `delete_asset` — admin + confirm, reports references first), and plugins
+(`list_plugins`, `install_plugin`, `set_plugin_enabled`,
+`uninstall_plugin` — admin + confirm; installed records + the bundled
+marketplace catalog, same validation/checksums as the UI).
 Resources:
 `studio://guide`, `studio://projects`, `studio://projects/{id}`.
 `get_project` summaries include step/group counts.
@@ -928,7 +970,8 @@ src/
     code.ts      Code Studio: protocol, mutation validation, sandbox srcdoc, examples
     useCodeRunner.ts Sandboxed-iframe runner (timeout, caps, transactional commit)
     plugins.ts   Plugin manifest/permissions/registrations/storage, sandbox srcdoc, examples
-    usePlugins.ts Plugin host: registry, registration/invocation runs, gated API
+    marketplace.ts Registries: canonical JSON + sha256, validation, semver, sync merge (pure)
+    usePlugins.ts Plugin host: registry, registration/invocation runs, gated API, backend sync
     useSnapshots.ts Rotating local snapshots in localStorage
     useBackendSync.ts Local-first autosync, conflict state, library ops
     spawn.ts     Spawn placement: least-overlap spot near center/drop point
@@ -943,7 +986,7 @@ src/
     Presentation.tsx Read-only story mode: reveal, camera tween, controls, code triggers
     CodeStudio.tsx  Code drawer: CodeMirror 6 editor, examples, console
     CodeEditor.tsx  Lazy CM6 wrapper (textarea fallback); CmEditor.tsx is the chunk
-    PluginsModal.tsx Plugin manager: install review, enable/disable, console
+    PluginsModal.tsx Plugin manager: Installed + Marketplace tabs, install review, console
     LibraryModal.tsx Library: open/delete/save-copy/new, backup/restore, snapshots
     ImportModal.tsx Import validation report / restore summary
     ObjectView.tsx DOM renderer for one object (isolated rendering layer)

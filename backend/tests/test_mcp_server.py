@@ -35,6 +35,7 @@ EXPECTED_TOOLS = {
     "reorder_steps", "list_groups", "create_group", "rename_group",
     "update_group", "ungroup",
     "list_assets", "upload_asset", "delete_asset",
+    "list_plugins", "install_plugin", "uninstall_plugin", "set_plugin_enabled",
     "get_page", "update_page", "list_page_groups", "create_page_group",
     "update_page_group", "delete_page_group",
 }

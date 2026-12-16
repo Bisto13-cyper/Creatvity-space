@@ -1,5 +1,12 @@
 import { assetUrl, type AssetMetadata } from './assets';
 import type { LibraryBackup } from './backup';
+import type { PluginRegistry } from './marketplace';
+import {
+  parseInstalledPlugins,
+  type InstalledPlugin,
+  type PluginManifest,
+  type PluginSource,
+} from './plugins';
 import type { Project } from './types';
 
 /**
@@ -79,6 +86,34 @@ export interface RestoreResult {
   assetIdMap?: Record<string, string>;
 }
 
+/** POST /plugins body (marketplace contract). */
+export interface PluginInstallPayload {
+  manifest: PluginManifest;
+  enabled: boolean;
+  source: PluginSource | null;
+  sha256?: string;
+}
+
+/** PUT /plugins/{id} body — every field optional, at least one expected. */
+export interface PluginPatchPayload {
+  enabled?: boolean;
+  manifest?: PluginManifest;
+  source?: PluginSource | null;
+}
+
+/**
+ * POST /plugins/catalog/import result: the backend validates the registry
+ * document and returns entry summaries — it installs/imports nothing.
+ */
+export interface CatalogImportSummary {
+  name?: string;
+  description?: string;
+  homepage?: string;
+  count?: number;
+  plugins?: unknown[];
+  [key: string]: unknown;
+}
+
 export interface ApiClient {
   baseUrl: string;
   health(): Promise<boolean>;
@@ -101,6 +136,18 @@ export interface ApiClient {
   deleteAsset(id: string): Promise<void>;
   /** URL serving an asset's bytes (for <img> / fetch). */
   assetUrl(id: string): string;
+  /** Installed plugin records (GET /plugins → {plugins:[record]}). */
+  listPlugins(): Promise<InstalledPlugin[]>;
+  /** Install/upsert one plugin record (POST /plugins). */
+  createPlugin(payload: PluginInstallPayload): Promise<InstalledPlugin | null>;
+  /** Patch one plugin record (PUT /plugins/{id}). */
+  updatePlugin(id: string, patch: PluginPatchPayload): Promise<InstalledPlugin | null>;
+  /** Remove one plugin record (DELETE /plugins/{id}). */
+  deletePlugin(id: string): Promise<void>;
+  /** Bundled marketplace catalog registry (GET /plugins/catalog, unvalidated). */
+  getPluginCatalog(): Promise<unknown>;
+  /** Validate a registry with the backend (POST /plugins/catalog/import). */
+  importPluginCatalog(registry: PluginRegistry): Promise<CatalogImportSummary>;
 }
 
 export function createApiClient(options: ApiClientOptions = {}): ApiClient {
@@ -185,6 +232,34 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     deleteAsset: (id) =>
       request<void>(`/assets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     assetUrl: (id) => assetUrl(id, baseUrl),
+    async listPlugins() {
+      const body = await request<{ plugins?: unknown } | unknown[]>('/plugins');
+      const records = Array.isArray(body) ? body : body.plugins;
+      // Backend records are untrusted input too: same parser as localStorage.
+      return parseInstalledPlugins(records);
+    },
+    async createPlugin(payload) {
+      const body = await request<unknown>('/plugins', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      return parseInstalledPlugins([body])[0] ?? null;
+    },
+    async updatePlugin(id, patch) {
+      const body = await request<unknown>(`/plugins/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      });
+      return parseInstalledPlugins([body])[0] ?? null;
+    },
+    deletePlugin: (id) =>
+      request<void>(`/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    getPluginCatalog: () => request<unknown>('/plugins/catalog'),
+    importPluginCatalog: (registry) =>
+      request<CatalogImportSummary>('/plugins/catalog/import', {
+        method: 'POST',
+        body: JSON.stringify(registry),
+      }),
   };
 }
 
