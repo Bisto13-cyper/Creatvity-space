@@ -108,7 +108,10 @@ config param keeps one object-creation path. Shape:
 {kind, title (≤120), items: [{id?, label (≤80, required), description?
 (≤240), color?, icon?, children? (≤8 strings ≤80 — sub-branches/points/
 cards/traits)}], options?: {direction: horizontal|vertical, variant?,
-accent?, showTitle?, centerLabel?}}. Kinds and item counts: cycle 3-10,
+accent?, showTitle?, centerLabel?}, reveal?: {mode: all|stagger|click-steps,
+staggerMs? (0-5000), effect?: fade|pop|slide|draw, order?: forward|reverse}
+— how items appear in presentation (absent = all at once; stagger animates
+in sequentially, click-steps reveals one item per advance)}. Kinds and item counts: cycle 3-10,
 flow 2-8 (variant arrow|chevron), pyramid 2-8 (pyramid|inverted), radial
 2-8 (children = sub-branches), nested 2-7, comparison 2-3 (children =
 points), toggles 1-10, timeline 2-8, funnel 2-7, matrix exactly 4
@@ -694,7 +697,7 @@ _OBJECT_PARAMS_DOC = (
     "animation), rotation static degrees, triggers event-triggered animations, "
     "code + code_trigger for a Code Studio script "
     "(inert data), linked_page_id to make a container a portal, "
-    "structure config {kind, title, items, options?} for type=structure "
+    "structure config {kind, title, items, options?, reveal?} for type=structure "
     "diagram objects (kinds: cycle flow pyramid radial nested comparison "
     "toggles timeline funnel matrix kanban venn staircase; see "
     "get_studio_guide for item counts/caps — on update it replaces the "
@@ -795,7 +798,8 @@ def create_object(
                 "items: [{label, description?, color?, icon?, children?, "
                 "contentType?/content?/pageId?/steps? (toggles only)}], "
                 "options?: {direction?, variant?, accent?, showTitle?, "
-                "centerLabel?}}. Kinds: cycle flow pyramid radial nested "
+                "centerLabel?}, reveal?: {mode: all|stagger|click-steps, "
+                "staggerMs?, effect?, order?}}. Kinds: cycle flow pyramid radial nested "
                 "comparison toggles timeline funnel matrix kanban venn "
                 "staircase (per-kind item counts in get_studio_guide)."
             )
@@ -869,7 +873,8 @@ def update_object(
                 "items: [{label, description?, color?, icon?, children?, "
                 "contentType?/content?/pageId?/steps? (toggles only)}], "
                 "options?: {direction?, variant?, accent?, showTitle?, "
-                "centerLabel?}}. Kinds: cycle flow pyramid radial nested "
+                "centerLabel?}, reveal?: {mode: all|stagger|click-steps, "
+                "staggerMs?, effect?, order?}}. Kinds: cycle flow pyramid radial nested "
                 "comparison toggles timeline funnel matrix kanban venn "
                 "staircase (per-kind item counts in get_studio_guide)."
             )

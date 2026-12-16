@@ -1,3 +1,4 @@
+import { DEFAULT_NEW_STRUCTURE_REVEAL, normalizeReveal } from './structureReveal';
 import type {
   ExplodedFrom,
   StructureConfig,
@@ -176,8 +177,15 @@ const item = (
   ...extra,
 });
 
-/** Sensible starter content per kind (the builder's gallery defaults). */
+/** Sensible starter content per kind (the builder's gallery defaults).
+ * New structures default to a gentle stagger reveal in presentation;
+ * structures saved before reveal existed have no `reveal` and show all
+ * at once (see core/structureReveal.ts). */
 export function defaultStructure(kind: StructureKind): StructureConfig {
+  return { ...defaultStructureContent(kind), reveal: { ...DEFAULT_NEW_STRUCTURE_REVEAL } };
+}
+
+function defaultStructureContent(kind: StructureKind): StructureConfig {
   switch (kind) {
     case 'cycle':
       return {
@@ -465,11 +473,13 @@ export function normalizeStructure(
   if (typeof rawOptions.centerLabel === 'string' && rawOptions.centerLabel.trim()) {
     options.centerLabel = clip(rawOptions.centerLabel.trim(), MAX_ITEM_LABEL);
   }
+  const reveal = normalizeReveal(r.reveal, warnings, label);
   return {
     kind,
     title,
     items,
     ...(Object.keys(options).length > 0 ? { options } : {}),
+    ...(reveal ? { reveal } : {}),
   };
 }
 

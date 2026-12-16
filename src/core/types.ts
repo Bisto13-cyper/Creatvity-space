@@ -78,11 +78,36 @@ export interface StructureOptions {
  * from data like plugin cards — config is validated/capped on every entry
  * path (import, code, plugins, backend/MCP). See core/structures.ts.
  */
+/** How a structure's items appear when revealed in presentation. */
+export type StructureRevealMode = 'all' | 'stagger' | 'click-steps';
+export type StructureRevealEffect = 'fade' | 'pop' | 'slide' | 'draw';
+
+export interface StructureReveal {
+  /**
+   * all = whole diagram at once (default for structures saved before this
+   * feature — absent reveal means 'all', no surprise); stagger = items
+   * animate in sequentially; click-steps = each presentation advance
+   * reveals the next item. New builder structures default to stagger.
+   */
+  mode: StructureRevealMode;
+  /** Delay between successive items in stagger mode (0–5000ms). */
+  staggerMs?: number;
+  /** Per-item entrance effect. Default 'fade'. */
+  effect?: StructureRevealEffect;
+  /**
+   * Item order. 'forward' is the kind's natural reading order (pyramid:
+   * bottom→top); 'reverse' flips the item sequence (title/center stay
+   * first). Default 'forward'.
+   */
+  order?: 'forward' | 'reverse';
+}
+
 export interface StructureConfig {
   kind: StructureKind;
   title: string;
   items: StructureItem[];
   options?: StructureOptions;
+  reveal?: StructureReveal;
 }
 
 /**

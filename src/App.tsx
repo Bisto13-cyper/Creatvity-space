@@ -27,6 +27,13 @@ import { PluginsModal } from './components/PluginsModal';
 import { StructureBuilder } from './components/StructureBuilder';
 import { STRUCTURE_META, cloneStructure, normalizeStructure } from './core/structures';
 import {
+  revealOf,
+  revealUnitCount,
+  sampleClickReveal,
+  sampleStaggerReveal,
+  staggerTotalMs,
+} from './core/structureReveal';
+import {
   explodeStructure,
   explodedSnapshotFor,
   inferStructureConfig,
@@ -349,6 +356,13 @@ export default function App() {
   presentingRef.current = presenting;
   const [previewStepIndex, setPreviewStepIndex] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(0);
+  /** Editor preview of a structure's item step-reveal (inspector ▶). */
+  const [structurePreview, setStructurePreview] = useState<{
+    id: string;
+    startedAt: number;
+    count: number;
+    countAt: number;
+  } | null>(null);
   const viewTween = useRef<number | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1502,6 +1516,51 @@ export default function App() {
     },
     [startPlayback],
   );
+
+  /**
+   * Preview a structure's item reveal on the canvas: stagger plays
+   * through; click-steps reveals one more item per press (wraps).
+   */
+  const previewStructureReveal = useCallback((obj: StudioObject) => {
+    const config = normalizeStructure(obj.properties.structure);
+    if (!config) return;
+    const now = performance.now();
+    setNowMs(now);
+    setStructurePreview((cur) => {
+      const total = revealUnitCount(config);
+      const same = cur?.id === obj.id;
+      return {
+        id: obj.id,
+        startedAt: now,
+        count: same ? (cur.count >= total ? 1 : cur.count + 1) : 1,
+        countAt: now,
+      };
+    });
+  }, []);
+
+  /* rAF clock for structure reveal preview; clears when it settles. */
+  useEffect(() => {
+    if (!structurePreview) return;
+    let raf = 0;
+    const tick = () => {
+      const now = performance.now();
+      setNowMs(now);
+      const obj = page.objects.find((o) => o.id === structurePreview.id);
+      const config = obj ? normalizeStructure(obj.properties.structure) : undefined;
+      const total = config ? staggerTotalMs(config) : 0;
+      if (!config || now - structurePreview.startedAt > total + 400) {
+        // Keep click-step partial state visible until selection changes;
+        // stagger/all previews just end (fully shown either way).
+        if (!config || revealOf(config).mode !== 'click-steps') {
+          setStructurePreview(null);
+        }
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [structurePreview, page.objects]);
 
   /** Test-fire one ⚡ trigger in the editor (presentation semantics). */
   const testTrigger = useCallback(
@@ -3505,6 +3564,7 @@ export default function App() {
           onChangeMany={updateObjectsMany}
           onEditCode={openCodeStudioFor}
           onEditStructure={editStructureObject}
+          onPreviewStructureReveal={previewStructureReveal}
           onExplodeStructure={explodeStructureObject}
           onConvertToStructure={convertSelectionToStructure}
           onRestoreStructure={restoreExplodedStructure}
@@ -3956,6 +4016,20 @@ export default function App() {
                 timelineScrub !== null &&
                 timelineScrub.ids.includes(obj.id) &&
                 obj.properties.keyframes;
+              const structureReveal =
+                structurePreview?.id === obj.id && obj.type === 'structure'
+                  ? (() => {
+                      const config = normalizeStructure(obj.properties.structure);
+                      if (!config) return undefined;
+                      return revealOf(config).mode === 'click-steps'
+                        ? sampleClickReveal(
+                            config,
+                            structurePreview.count,
+                            nowMs - structurePreview.countAt,
+                          )
+                        : sampleStaggerReveal(config, nowMs - structurePreview.startedAt);
+                    })()
+                  : undefined;
               const sample = scrubbing
                 ? sampleKeyframes(obj.properties.keyframes!, timelineScrub.elapsedMs)
                 : playback && playback.ids.includes(obj.id)
@@ -3990,6 +4064,7 @@ export default function App() {
                   imageEpoch={imageEpoch}
                   pageNameById={pageNameById}
                   onOpenPage={navigateToPage}
+                  structureReveal={structureReveal}
                 />
               );
             })}

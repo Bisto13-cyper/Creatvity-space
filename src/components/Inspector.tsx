@@ -35,6 +35,8 @@ import { AnimationLibraryMenu } from './AnimationLibraryMenu';
 import { CollapsibleSection } from './CollapsibleSection';
 import { PageSettings } from './PageSettings';
 import { STRUCTURE_META, normalizeStructure } from '../core/structures';
+import { MAX_STAGGER_MS, revealOf } from '../core/structureReveal';
+import type { StructureReveal } from '../core/types';
 
 interface Props {
   /** Currently selected objects (0, 1, or many). */
@@ -72,6 +74,8 @@ interface Props {
   onEditCode: (object: StudioObject) => void;
   /** Open the 🎨 Customization builder on this structure object. */
   onEditStructure: (object: StudioObject) => void;
+  /** Preview this structure's item step-reveal on the canvas. */
+  onPreviewStructureReveal: (object: StudioObject) => void;
   /** 💥 Explode this structure into native editable objects. */
   onExplodeStructure: (object: StudioObject) => void;
   /** 🎨 Implode: open the builder to convert these objects to a structure. */
@@ -332,6 +336,98 @@ export function Inspector(p: Props) {
               Exploding keeps the layout, colors, and arrows as ordinary
               shapes/notes/containers you can edit freely.
             </p>
+            {config && (
+              <div className="structure-reveal-quick">
+                <label className="field-label">🎬 Reveal in presentation</label>
+                <div className="btn-row">
+                  <select
+                    value={revealOf(config).mode}
+                    title="All at once, stagger in, or one item per advance"
+                    onChange={(e) =>
+                      p.onChange({
+                        ...o,
+                        properties: {
+                          ...o.properties,
+                          structure: {
+                            ...config,
+                            reveal: {
+                              ...revealOf(config),
+                              mode: e.target.value as StructureReveal['mode'],
+                            },
+                          },
+                        },
+                      })
+                    }
+                  >
+                    <option value="all">All at once</option>
+                    <option value="stagger">Stagger in</option>
+                    <option value="click-steps">Click-steps</option>
+                  </select>
+                  {revealOf(config).mode !== 'all' && (
+                    <select
+                      value={revealOf(config).effect}
+                      title="Per-item entrance effect"
+                      onChange={(e) =>
+                        p.onChange({
+                          ...o,
+                          properties: {
+                            ...o.properties,
+                            structure: {
+                              ...config,
+                              reveal: {
+                                ...revealOf(config),
+                                effect: e.target.value as StructureReveal['effect'],
+                              },
+                            },
+                          },
+                        })
+                      }
+                    >
+                      <option value="fade">Fade</option>
+                      <option value="pop">Pop</option>
+                      <option value="slide">Slide up</option>
+                      <option value="draw">Draw / wipe</option>
+                    </select>
+                  )}
+                  {revealOf(config).mode === 'stagger' && (
+                    <input
+                      type="number"
+                      min={0}
+                      max={MAX_STAGGER_MS}
+                      step={50}
+                      value={revealOf(config).staggerMs}
+                      title="Stagger between items (ms)"
+                      style={{ width: 76 }}
+                      onChange={(e) =>
+                        p.onChange(
+                          {
+                            ...o,
+                            properties: {
+                              ...o.properties,
+                              structure: {
+                                ...config,
+                                reveal: {
+                                  ...revealOf(config),
+                                  staggerMs: Number(e.target.value),
+                                },
+                              },
+                            },
+                          },
+                          `structure-reveal-stagger-${o.id}`,
+                        )
+                      }
+                    />
+                  )}
+                  <button
+                    className="btn"
+                    onClick={() => p.onPreviewStructureReveal(o)}
+                    title="Preview the item reveal on the canvas (click-steps: press again for the next item)"
+                  >
+                    ▶ Preview
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         );
       })()}

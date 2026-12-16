@@ -400,3 +400,48 @@ def test_mcp_structure_round_trip(tmp_path: Path) -> None:
         assert found["count"] >= 1
 
     run_scenario(tmp_path, scenario)
+
+
+# --- item step-reveal (structure.reveal) ------------------------------------
+
+
+def test_reveal_valid_configs_normalize():
+    base = {"kind": "flow", "items": [{"label": "A"}, {"label": "B"}]}
+    # Absent reveal stays absent (= all at once, existing behavior).
+    assert "reveal" not in domain.validate_structure(base)
+    assert domain.validate_structure({**base, "reveal": {"mode": "all"}})["reveal"] == {
+        "mode": "all"
+    }
+    stagger = domain.validate_structure(
+        {**base, "reveal": {"mode": "stagger", "staggerMs": 300, "effect": "pop"}}
+    )["reveal"]
+    assert stagger == {"mode": "stagger", "staggerMs": 300, "effect": "pop"}
+    click = domain.validate_structure(
+        {**base, "reveal": {"mode": "click-steps", "order": "reverse"}}
+    )["reveal"]
+    # Defaults filled like the frontend; reverse order kept.
+    assert click == {
+        "mode": "click-steps",
+        "staggerMs": 250,
+        "effect": "fade",
+        "order": "reverse",
+    }
+
+
+@pytest.mark.parametrize(
+    "reveal, fragment",
+    [
+        ({"mode": "explode"}, "structure.reveal.mode"),
+        ({"mode": "stagger", "staggerMs": 99999}, "between 0 and 5000"),
+        ({"mode": "stagger", "staggerMs": "fast"}, "staggerMs"),
+        ({"mode": "stagger", "effect": "spin"}, "structure.reveal.effect"),
+        ({"mode": "stagger", "order": "sideways"}, "structure.reveal.order"),
+        ({"mode": "stagger", "delay": 5}, "Unknown key"),
+        ("stagger", "structure.reveal"),
+    ],
+)
+def test_reveal_invalid_configs_rejected(reveal, fragment):
+    base = {"kind": "flow", "items": [{"label": "A"}, {"label": "B"}]}
+    with pytest.raises(ValidationError) as excinfo:
+        domain.validate_structure({**base, "reveal": reveal})
+    assert fragment in str(excinfo.value)

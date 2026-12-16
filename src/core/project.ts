@@ -865,6 +865,9 @@ export function sampleProject(): Project {
       structure: {
         kind: 'toggles',
         title: 'Explore DNS',
+        // Step-reveal showcase: each presentation advance reveals the
+        // next toggle title bar (clicking a revealed one expands it).
+        reveal: { mode: 'click-steps', effect: 'pop' },
         items: [
           {
             id: 'sample-toggle-why',
@@ -909,7 +912,7 @@ export function sampleProject(): Project {
       id: uid('step'),
       title: 'Asking the root',
       objectIds: [root.id, dnsNote.id, dnsToggles.id],
-      note: 'On a cache miss the resolver walks the tree: root, then .com, then the domain\'s own servers. (Click the 🎛️ Explore DNS toggles — they expand in place.)',
+      note: 'On a cache miss the resolver walks the tree: root, then .com, then the domain\'s own servers. (Press Next to reveal each 🎛️ Explore DNS toggle, then click one to expand it.)',
     },
   ];
   project.pages.push(dnsPage);

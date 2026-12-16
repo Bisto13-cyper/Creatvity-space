@@ -317,6 +317,13 @@ search, and the inspector have a plain label.
     "accent": "#7c5cff",        // accent CSS color (arrows, center, badges)
     "showTitle": true,
     "centerLabel": "Iterate"    // cycle/radial center; ≤80; falls back to title
+  },
+  "reveal": {                   // optional item step-reveal in presentation
+    "mode": "stagger",          // all | stagger | click-steps (absent = all)
+    "staggerMs": 250,           // 0–5000, delay between items (stagger)
+    "effect": "fade",           // fade | pop | slide | draw
+    "order": "forward"          // forward (natural reading order; pyramid
+                                // bottom→top) | reverse
   }
 }
 ```
@@ -336,6 +343,13 @@ search, and the inspector have a plain label.
 | `kanban` | 2–5 | columns of cards (`children` = cards) |
 | `venn` | 2–3 | overlapping circles (`children` = traits) |
 | `staircase` | 2–8 | ascending steps — levels, maturity |
+
+**Reveal** controls how items appear when the structure is revealed in
+presentation: `stagger` animates them in sequentially, `click-steps`
+reveals one item per advance (consuming Next before the story moves;
+multiple click-step structures in a step queue in reading order).
+Absent `reveal` = all at once — omit it unless the user wants the
+build-up; new structures made in the builder default to stagger 250ms.
 
 **Toggles items** additionally carry: `contentType`
 (`markdown` | `page` | `explanation` | `workflow`; default `explanation`),

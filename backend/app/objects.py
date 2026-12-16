@@ -526,7 +526,11 @@ def _validate_triggers(
 _STRUCTURE_COLOR_RE = re.compile(
     r"^(#[0-9a-fA-F]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%]+\)|[a-zA-Z]{3,20})$"
 )
-_STRUCTURE_KEYS = {"kind", "title", "items", "options"}
+_STRUCTURE_KEYS = {"kind", "title", "items", "options", "reveal"}
+_STRUCTURE_REVEAL_KEYS = {"mode", "staggerMs", "effect", "order"}
+_STRUCTURE_REVEAL_MODES = ("all", "stagger", "click-steps")
+_STRUCTURE_REVEAL_EFFECTS = ("fade", "pop", "slide", "draw")
+MAX_STRUCTURE_STAGGER_MS = 5000
 _STRUCTURE_ITEM_KEYS = {
     "id", "label", "description", "color", "icon", "children",
     "contentType", "content", "pageId", "steps",
@@ -669,7 +673,8 @@ def validate_structure(value: Any) -> dict[str, Any]:
 
     Shape: {kind, title?, items: [{id?, label, description?, color?, icon?,
     children?, contentType?/content?/pageId?/steps? (toggles only)}],
-    options?: {direction?, variant?, accent?, showTitle?, centerLabel?}}.
+    options?: {direction?, variant?, accent?, showTitle?, centerLabel?},
+    reveal?: {mode: all|stagger|click-steps, staggerMs? (0-5000), effect?, order?}}.
     Per-kind item counts live in STRUCTURE_KINDS (matrix exactly 4,
     comparison/venn 2-3, toggles 1-10, cycle 3-10, kanban 2-5, ...).
     """
@@ -764,6 +769,54 @@ def validate_structure(value: Any) -> dict[str, Any]:
                 options["centerLabel"] = center
         if options:
             config["options"] = options
+    raw_reveal = value.get("reveal")
+    if raw_reveal is not None:
+        if not isinstance(raw_reveal, dict):
+            raise ValidationError(
+                '"structure.reveal" must be an object '
+                '{mode: "all"|"stagger"|"click-steps", staggerMs?, effect?, order?}.'
+            )
+        unknown_reveal = sorted(set(raw_reveal) - _STRUCTURE_REVEAL_KEYS)
+        if unknown_reveal:
+            raise ValidationError(
+                f'Unknown key(s) {", ".join(unknown_reveal)} in structure.reveal. '
+                "Valid keys: " + ", ".join(sorted(_STRUCTURE_REVEAL_KEYS)) + "."
+            )
+        mode = raw_reveal.get("mode")
+        if mode not in _STRUCTURE_REVEAL_MODES:
+            raise ValidationError(
+                f'"structure.reveal.mode" must be one of: '
+                f'{", ".join(_STRUCTURE_REVEAL_MODES)}; got {mode!r}.'
+            )
+        reveal: dict[str, Any] = {"mode": mode}
+        if mode != "all":
+            stagger = raw_reveal.get("staggerMs", 250)
+            if isinstance(stagger, bool) or not isinstance(stagger, (int, float)):
+                raise ValidationError(
+                    '"structure.reveal.staggerMs" must be a number of milliseconds '
+                    f"(0-{MAX_STRUCTURE_STAGGER_MS})."
+                )
+            if stagger < 0 or stagger > MAX_STRUCTURE_STAGGER_MS:
+                raise ValidationError(
+                    f'"structure.reveal.staggerMs" must be between 0 and '
+                    f"{MAX_STRUCTURE_STAGGER_MS}; got {stagger}."
+                )
+            reveal["staggerMs"] = int(round(stagger))
+            effect = raw_reveal.get("effect", "fade")
+            if effect not in _STRUCTURE_REVEAL_EFFECTS:
+                raise ValidationError(
+                    f'"structure.reveal.effect" must be one of: '
+                    f'{", ".join(_STRUCTURE_REVEAL_EFFECTS)}; got {effect!r}.'
+                )
+            reveal["effect"] = effect
+            order = raw_reveal.get("order", "forward")
+            if order not in ("forward", "reverse"):
+                raise ValidationError(
+                    f'"structure.reveal.order" must be "forward" or "reverse"; got {order!r}.'
+                )
+            if order == "reverse":
+                reveal["order"] = order
+        config["reveal"] = reveal
     return config
 
 

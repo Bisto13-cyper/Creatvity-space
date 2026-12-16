@@ -7,6 +7,7 @@ import { strokePath } from '../core/drawing';
 import { triggersOf } from '../core/triggers';
 import { StructureView } from './StructureView';
 import { normalizeStructure } from '../core/structures';
+import type { RevealProgress } from '../core/structureReveal';
 
 interface Props {
   object: StudioObject;
@@ -48,6 +49,8 @@ interface Props {
   interactiveToggles?: boolean;
   /** Structure toggle page-link Open button. */
   onOpenPage?: (pageId: string) => void;
+  /** Structure item step-reveal progress (presentation / editor preview). */
+  structureReveal?: RevealProgress;
 }
 
 /**
@@ -57,7 +60,7 @@ interface Props {
  * objects re-rendering each one per frame is the DOM renderer's main cost
  * (see docs/KONVA-EVALUATION.md). Callers must pass stable callbacks.
  */
-export const ObjectView = memo(function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, onPointerEnter, onPointerLeave, portalLabel, pluginActive, imageEpoch = 0, pageNameById, interactiveToggles, onOpenPage }: Props) {
+export const ObjectView = memo(function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, onPointerEnter, onPointerLeave, portalLabel, pluginActive, imageEpoch = 0, pageNameById, interactiveToggles, onOpenPage, structureReveal }: Props) {
   const p = object.properties;
   // Broken-image state, keyed by src so replacing the image retries.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -197,6 +200,7 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
         pageNameById={pageNameById}
         interactiveToggles={interactiveToggles}
         onOpenPage={onOpenPage}
+        revealProgress={structureReveal}
       />
     ) : (
       <div className="obj-image-empty">🎨 Structure (invalid config — double-click to rebuild)</div>

@@ -5,7 +5,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { Page, StructureConfig, StructureItem, StructureKind, StudioObject } from '../core/types';
+import type { Page, StructureConfig, StructureItem, StructureKind, StructureReveal, StudioObject } from '../core/types';
 import {
   STRUCTURE_LIBRARY_KEY,
   STRUCTURE_META,
@@ -23,6 +23,14 @@ import {
 } from '../core/structures';
 import { StructureView } from './StructureView';
 import { inferStructureConfig } from '../core/structureConvert';
+import {
+  MAX_STAGGER_MS,
+  revealOf,
+  revealUnitCount,
+  sampleClickReveal,
+  sampleStaggerReveal,
+  staggerTotalMs,
+} from '../core/structureReveal';
 
 interface Props {
   /** Config to start editing (existing object / insert), or null = gallery. */
@@ -86,6 +94,11 @@ export function StructureBuilder({ initial, editing, implodeObjects, pages, onDo
   const [size, setSize] = useState({ width: 680, height: 560 });
   const [minimized, setMinimized] = useState(false);
   const dragRef = useRef<{ dx: number; dy: number; mode: 'move' | 'resize' } | null>(null);
+  /** Reveal preview clock (stagger playback / click-step simulation). */
+  const [previewAt, setPreviewAt] = useState<number | null>(null);
+  const [previewNow, setPreviewNow] = useState(0);
+  const [previewCount, setPreviewCount] = useState(1);
+  const [previewCountAt, setPreviewCountAt] = useState(0);
   const importRef = useRef<HTMLInputElement>(null);
 
   const pageNameById = useMemo(
@@ -102,6 +115,26 @@ export function StructureBuilder({ initial, editing, implodeObjects, pages, onDo
       /* storage full/blocked: library just won't persist */
     }
   }, [saved]);
+
+  /* Reveal preview clock: rAF while a stagger/click entrance plays. */
+  useEffect(() => {
+    if (previewAt === null) return;
+    let raf = 0;
+    const tick = () => {
+      setPreviewNow(performance.now());
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const stop = window.setTimeout(
+      () => setPreviewAt(null),
+      Math.max(600, staggerTotalMs(normalized ?? draft) + 300),
+    );
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(stop);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewAt]);
 
   /* Movable + resizable window (mouse + touch via pointer events). */
   const startDrag = (mode: 'move' | 'resize') => (e: ReactPointerEvent) => {
@@ -151,6 +184,34 @@ export function StructureBuilder({ initial, editing, implodeObjects, pages, onDo
     setDraft((cur) => ({ ...cur, ...patch }));
   const patchOptions = (patch: NonNullable<StructureConfig['options']>) =>
     setDraft((cur) => ({ ...cur, options: { ...cur.options, ...patch } }));
+  const patchReveal = (patch: Partial<StructureReveal>) => {
+    setPreviewAt(null);
+    setPreviewCount(1);
+    setDraft((cur) => ({
+      ...cur,
+      reveal: { ...revealOf(cur), ...patch },
+    }));
+  };
+  const previewReveal = () => {
+    const config = normalized ?? draft;
+    if (revealOf(config).mode === 'click-steps') {
+      const total = revealUnitCount(config);
+      setPreviewCount((cur) => (cur >= total ? 1 : cur + 1));
+      setPreviewCountAt(performance.now());
+      setPreviewNow(performance.now());
+      setPreviewAt(performance.now());
+    } else {
+      setPreviewAt(performance.now());
+      setPreviewNow(performance.now());
+    }
+  };
+  const previewProgress = (() => {
+    if (previewAt === null) return undefined;
+    const config = normalized ?? draft;
+    return revealOf(config).mode === 'click-steps'
+      ? sampleClickReveal(config, previewCount, previewNow - previewCountAt)
+      : sampleStaggerReveal(config, previewNow - previewAt);
+  })();
   const patchItem = (id: string, patch: Partial<StructureItem>) =>
     setDraft((cur) => ({
       ...cur,
@@ -409,6 +470,7 @@ export function StructureBuilder({ initial, editing, implodeObjects, pages, onDo
                     pageNameById={pageNameById}
                     interactiveToggles
                     preview
+                    revealProgress={previewProgress}
                     onOpenPage={(pageId) =>
                       notify(`⤵ In the page, this opens “${pageNameById.get(pageId) ?? 'the linked page'}”.`)
                     }
@@ -481,6 +543,90 @@ export function StructureBuilder({ initial, editing, implodeObjects, pages, onDo
                       Show title
                     </label>
                   </div>
+
+                  <fieldset className="structure-reveal-controls">
+                    <legend>🎬 Reveal in presentation</legend>
+                    <div className="structure-editor-options">
+                      <label>
+                        Mode
+                        <select
+                          value={revealOf(draft).mode}
+                          onChange={(e) =>
+                            patchReveal({
+                              mode: e.target.value as StructureReveal['mode'],
+                            })
+                          }
+                          title="All at once, items stagger in, or each advance reveals the next item"
+                        >
+                          <option value="all">All at once</option>
+                          <option value="stagger">Stagger in</option>
+                          <option value="click-steps">Click-steps (advance per item)</option>
+                        </select>
+                      </label>
+                      {revealOf(draft).mode !== 'all' && (
+                        <>
+                          <label>
+                            Effect
+                            <select
+                              value={revealOf(draft).effect}
+                              onChange={(e) =>
+                                patchReveal({
+                                  effect: e.target.value as StructureReveal['effect'],
+                                })
+                              }
+                            >
+                              <option value="fade">Fade</option>
+                              <option value="pop">Pop</option>
+                              <option value="slide">Slide up</option>
+                              <option value="draw">Draw / wipe</option>
+                            </select>
+                          </label>
+                          {revealOf(draft).mode === 'stagger' && (
+                            <label>
+                              Stagger (ms)
+                              <input
+                                type="number"
+                                min={0}
+                                max={MAX_STAGGER_MS}
+                                step={50}
+                                value={revealOf(draft).staggerMs}
+                                onChange={(e) =>
+                                  patchReveal({ staggerMs: Number(e.target.value) })
+                                }
+                              />
+                            </label>
+                          )}
+                          <label>
+                            Order
+                            <select
+                              value={revealOf(draft).order}
+                              onChange={(e) =>
+                                patchReveal({
+                                  order: e.target.value as StructureReveal['order'],
+                                })
+                              }
+                              title="Natural reading order (pyramid: bottom→top) or reversed"
+                            >
+                              <option value="forward">Natural</option>
+                              <option value="reverse">Reversed</option>
+                            </select>
+                          </label>
+                        </>
+                      )}
+                      <button type="button" className="btn" onClick={previewReveal}>
+                        {revealOf(draft).mode === 'click-steps'
+                          ? `▶ Reveal next (${Math.min(previewCount, revealUnitCount(normalized ?? draft))}/${revealUnitCount(normalized ?? draft)})`
+                          : '▶ Preview reveal'}
+                      </button>
+                    </div>
+                    <p className="muted small">
+                      {revealOf(draft).mode === 'click-steps'
+                        ? 'Each Next / → / stage click reveals one more item before the story advances.'
+                        : revealOf(draft).mode === 'stagger'
+                          ? 'Items animate in one by one when the structure is revealed.'
+                          : 'The whole diagram appears at once.'}
+                    </p>
+                  </fieldset>
 
                   <div className="structure-items-head">
                     <strong>

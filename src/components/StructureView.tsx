@@ -8,6 +8,14 @@ import {
   vennCircles,
 } from '../core/structures';
 import { renderMarkdown } from '../core/markdown';
+import {
+  arrowUnit,
+  childUnit,
+  itemUnit,
+  labelUnit,
+  revealOf,
+  type RevealProgress,
+} from '../core/structureReveal';
 
 interface Props {
   config: StructureConfig;
@@ -23,6 +31,12 @@ interface Props {
   onOpenPage?: (pageId: string) => void;
   /** Builder preview: no pointer interaction with the canvas beneath. */
   preview?: boolean;
+  /**
+   * Item step-reveal progress by unit key (core/structureReveal.ts).
+   * Absent = everything fully shown (editor/export). Whole-object
+   * animation transforms compose on the wrapper, outside this view.
+   */
+  revealProgress?: RevealProgress;
 }
 
 const colorOf = (it: StructureItem, fallback = '#4f6df5') => it.color ?? fallback;
@@ -41,12 +55,20 @@ function ItemText({ item, small }: { item: StructureItem; small?: boolean }) {
   );
 }
 
-function ChildrenList({ item }: { item: StructureItem }) {
+function ChildrenList({
+  item,
+  revealStyle,
+}: {
+  item: StructureItem;
+  revealStyle?: (unit: string) => React.CSSProperties;
+}) {
   if (!item.children?.length) return null;
   return (
     <ul className="structure-children">
       {item.children.map((c, i) => (
-        <li key={i}>{c}</li>
+        <li key={i} data-reveal-unit={childUnit(item.id, i)} style={revealStyle?.(childUnit(item.id, i))}>
+          {c}
+        </li>
       ))}
     </ul>
   );
@@ -63,6 +85,7 @@ export function StructureView({
   interactiveToggles,
   onOpenPage,
   preview,
+  revealProgress,
 }: Props) {
   const [openToggles, setOpenToggles] = useState<Set<string>>(
     () => new Set(config.items[0] ? [config.items[0].id] : []),
@@ -70,6 +93,33 @@ export function StructureView({
   const { kind, items, options } = config;
   const accent = options?.accent ?? '#7c5cff';
   const showTitle = options?.showTitle !== false && config.title.trim().length > 0;
+  const revealEffect = revealOf(config).effect;
+  /**
+   * Style for one reveal unit. Uses the standalone `scale`/`translate`
+   * CSS properties so it composes with the transform-based centering
+   * several kinds rely on (nodes, milestones, VS badge…).
+   */
+  const revealStyle = (unit: string): React.CSSProperties => {
+    if (!revealProgress) return {};
+    const p = revealProgress.get(unit) ?? 1;
+    if (p >= 1) return {};
+    const base: React.CSSProperties = {
+      opacity: p,
+      visibility: p <= 0 ? 'hidden' : 'visible',
+      pointerEvents: 'none',
+    };
+    if (revealEffect === 'pop') {
+      return { ...base, scale: `${0.55 + 0.45 * p}` };
+    }
+    if (revealEffect === 'slide') {
+      return { ...base, translate: `0 ${(1 - p) * 16}px` };
+    }
+    if (revealEffect === 'draw') {
+      return { ...base, clipPath: `inset(0 ${(1 - p) * 100}% 0 0)` };
+    }
+    return base;
+  };
+  const revealAttrs = (unit: string) => ({ 'data-reveal-unit': unit });
 
   const toggleOpen = (id: string) =>
     setOpenToggles((cur) => {
@@ -104,12 +154,19 @@ export function StructureView({
               return (
                 <path
                   key={i}
+                  {...revealAttrs(arrowUnit(i))}
                   d={`M ${x0} ${y0} A ${r} ${r} 0 0 1 ${x1} ${y1}`}
                   fill="none"
                   stroke={accent}
                   strokeWidth={0.9}
                   markerEnd={`url(#arr-${kind})`}
-                  opacity={0.85}
+                  opacity={0.85 * (revealProgress?.get(arrowUnit(i)) ?? 1)}
+                  pathLength={100}
+                  strokeDasharray={
+                    revealEffect === 'draw' && revealProgress
+                      ? `${(revealProgress.get(arrowUnit(i)) ?? 1) * 100} 100`
+                      : undefined
+                  }
                 />
               );
             })}
@@ -117,19 +174,27 @@ export function StructureView({
             positions.map((pos, i) => (
               <line
                 key={i}
+                {...revealAttrs(arrowUnit(i))}
                 x1={50}
                 y1={50}
                 x2={pos.x}
                 y2={pos.y}
                 stroke={colorOf(items[i], accent)}
                 strokeWidth={0.8}
-                opacity={0.75}
+                opacity={0.75 * (revealProgress?.get(arrowUnit(i)) ?? 1)}
+                pathLength={100}
+                strokeDasharray={
+                  revealEffect === 'draw' && revealProgress
+                    ? `${(revealProgress.get(arrowUnit(i)) ?? 1) * 100} 100`
+                    : undefined
+                }
               />
             ))}
         </svg>
         <div
           className="structure-center"
-          style={{ background: accent }}
+          {...revealAttrs('center')}
+          style={{ background: accent, ...revealStyle('center') }}
           title={options?.centerLabel ?? config.title}
         >
           {options?.centerLabel ?? config.title}
@@ -138,17 +203,25 @@ export function StructureView({
           <div
             key={it.id}
             className="structure-node"
+            {...revealAttrs(itemUnit(it.id))}
             style={{
               left: `${positions[i].x}%`,
               top: `${positions[i].y}%`,
               background: colorOf(it),
+              ...revealStyle(itemUnit(it.id)),
             }}
           >
             <ItemText item={it} small={kind === 'cycle'} />
             {kind === 'radial' && it.children?.length ? (
               <div className="structure-node-children">
                 {it.children.map((c, j) => (
-                  <span key={j}>{c}</span>
+                  <span
+                    key={j}
+                    {...revealAttrs(childUnit(it.id, j))}
+                    style={revealStyle(childUnit(it.id, j))}
+                  >
+                    {c}
+                  </span>
                 ))}
               </div>
             ) : null}
@@ -165,13 +238,19 @@ export function StructureView({
           <div key={it.id} className="structure-flow-step-wrap">
             <div
               className="structure-flow-step"
-              style={{ background: colorOf(it) }}
+              {...revealAttrs(itemUnit(it.id))}
+              style={{ background: colorOf(it), ...revealStyle(itemUnit(it.id)) }}
             >
               <span className="structure-step-num">{i + 1}</span>
               <ItemText item={it} />
             </div>
             {i < items.length - 1 && !chevron ? (
-              <div className="structure-flow-arrow" style={{ color: accent }} aria-hidden>
+              <div
+                className="structure-flow-arrow"
+                {...revealAttrs(arrowUnit(i))}
+                style={{ color: accent, ...revealStyle(arrowUnit(i)) }}
+                aria-hidden
+              >
                 {vertical ? '↓' : '→'}
               </div>
             ) : null}
@@ -200,7 +279,20 @@ export function StructureView({
             <div
               key={it.id}
               className="structure-layer"
-              style={{ width: `${w}%`, background: colorOf(it), clipPath: clip }}
+              {...revealAttrs(itemUnit(it.id))}
+              style={{
+                width: `${w}%`,
+                background: colorOf(it),
+                clipPath: clip,
+                ...revealStyle(itemUnit(it.id)),
+                // Draw effect clips left→right; keep the layer's own
+                // trapezoid clip when fully revealed or another effect.
+                ...(revealEffect === 'draw' &&
+                revealProgress &&
+                (revealProgress.get(itemUnit(it.id)) ?? 1) < 1
+                  ? { clipPath: `inset(0 ${(1 - (revealProgress.get(itemUnit(it.id)) ?? 1)) * 100}% 0 0)` }
+                  : {}),
+              }}
             >
               <ItemText item={it} />
             </div>
@@ -215,9 +307,11 @@ export function StructureView({
       return (
         <div
           className="structure-nested-layer"
+          {...revealAttrs(itemUnit(it.id))}
           style={{
             background: `${colorOf(it)}2e`,
             borderColor: colorOf(it),
+            ...revealStyle(itemUnit(it.id)),
           }}
         >
           <div className="structure-nested-label" style={{ color: colorOf(it) }}>
@@ -234,7 +328,12 @@ export function StructureView({
     body = (
       <div className={`structure-columns structure-${kind}`}>
         {items.map((it) => (
-          <div key={it.id} className="structure-column">
+          <div
+            key={it.id}
+            className="structure-column"
+            {...revealAttrs(itemUnit(it.id))}
+            style={revealStyle(itemUnit(it.id))}
+          >
             <div className="structure-column-head" style={{ background: colorOf(it) }}>
               {it.icon ? `${it.icon} ` : ''}
               {it.label}
@@ -246,16 +345,29 @@ export function StructureView({
               {it.description ? <div className="structure-item-desc">{it.description}</div> : null}
               {kind === 'kanban' ? (
                 (it.children ?? []).map((c, j) => (
-                  <div key={j} className="structure-card">{c}</div>
+                  <div
+                    key={j}
+                    className="structure-card"
+                    {...revealAttrs(childUnit(it.id, j))}
+                    style={revealStyle(childUnit(it.id, j))}
+                  >
+                    {c}
+                  </div>
                 ))
               ) : (
-                <ChildrenList item={it} />
+                <ChildrenList item={it} revealStyle={revealStyle} />
               )}
             </div>
           </div>
         ))}
         {kind === 'comparison' && items.length === 2 ? (
-          <div className="structure-vs" style={{ background: accent }}>VS</div>
+          <div
+            className="structure-vs"
+            {...revealAttrs('vs')}
+            style={{ background: accent, ...revealStyle('vs') }}
+          >
+            VS
+          </div>
         ) : null}
       </div>
     );
@@ -275,7 +387,12 @@ export function StructureView({
             toggleOpen(it.id);
           };
           return (
-            <div key={it.id} className={`structure-toggle ${open ? 'is-open' : ''}`}>
+            <div
+              key={it.id}
+              className={`structure-toggle ${open ? 'is-open' : ''}`}
+              {...revealAttrs(itemUnit(it.id))}
+              style={revealStyle(itemUnit(it.id))}
+            >
               <div
                 className="structure-toggle-head"
                 style={{ borderLeftColor: colorOf(it) }}
@@ -368,16 +485,22 @@ export function StructureView({
     const vertical = options?.direction === 'vertical';
     body = (
       <div className={`structure-timeline ${vertical ? 'is-vertical' : ''}`}>
-        <div className="structure-timeline-line" style={{ background: accent }} />
+        <div
+          className="structure-timeline-line"
+          {...revealAttrs('line')}
+          style={{ background: accent, ...revealStyle('line') }}
+        />
         {items.map((it, i) => (
           <div
             key={it.id}
             className={`structure-milestone ${i % 2 ? 'is-alt' : ''}`}
-            style={
-              vertical
+            {...revealAttrs(itemUnit(it.id))}
+            style={{
+              ...(vertical
                 ? { top: `${((i + 0.5) / items.length) * 100}%` }
-                : { left: `${((i + 0.5) / items.length) * 100}%` }
-            }
+                : { left: `${((i + 0.5) / items.length) * 100}%` }),
+              ...revealStyle(itemUnit(it.id)),
+            }}
           >
             <div className="structure-milestone-dot" style={{ background: colorOf(it) }} />
             <div className="structure-milestone-card" style={{ borderTopColor: colorOf(it) }}>
@@ -395,12 +518,14 @@ export function StructureView({
           {circles.map((c, i) => (
             <circle
               key={i}
+              {...revealAttrs(itemUnit(items[i].id))}
               cx={c.cx}
               cy={c.cy}
               r={c.r}
               fill={colorOf(items[i])}
-              fillOpacity={0.38}
+              fillOpacity={0.38 * (revealProgress?.get(itemUnit(items[i].id)) ?? 1)}
               stroke={colorOf(items[i])}
+              strokeOpacity={revealProgress?.get(itemUnit(items[i].id)) ?? 1}
               strokeWidth={0.7}
             />
           ))}
@@ -409,18 +534,34 @@ export function StructureView({
           <div
             key={it.id}
             className="structure-venn-label"
-            style={{ left: `${circles[i].cx}%`, top: `${circles[i].cy}%` }}
+            {...revealAttrs(labelUnit(it.id))}
+            style={{
+              left: `${circles[i].cx}%`,
+              top: `${circles[i].cy}%`,
+              ...revealStyle(labelUnit(it.id)),
+            }}
           >
             <div className="structure-item-label">
               {it.icon ? `${it.icon} ` : ''}
               {it.label}
             </div>
             {(it.children ?? []).map((c, j) => (
-              <div key={j} className="structure-venn-trait">{c}</div>
+              <div
+                key={j}
+                className="structure-venn-trait"
+                {...revealAttrs(childUnit(it.id, j))}
+                style={revealStyle(childUnit(it.id, j))}
+              >
+                {c}
+              </div>
             ))}
           </div>
         ))}
-        <div className="structure-venn-overlap" style={{ color: accent }}>
+        <div
+          className="structure-venn-overlap"
+          {...revealAttrs('overlap')}
+          style={{ color: accent, ...revealStyle('overlap') }}
+        >
           ∩ shared
         </div>
       </div>
@@ -436,7 +577,12 @@ export function StructureView({
             <div key={it.id} className="structure-stair-wrap">
               <div
                 className="structure-stair"
-                style={{ height: `${h}%`, background: colorOf(it) }}
+                {...revealAttrs(itemUnit(it.id))}
+                style={{
+                  height: `${h}%`,
+                  background: colorOf(it),
+                  ...revealStyle(itemUnit(it.id)),
+                }}
               >
                 <ItemText item={it} />
               </div>
@@ -453,7 +599,11 @@ export function StructureView({
       data-structure-kind={kind}
       title={`${STRUCTURE_META[kind].label} structure — double-click to edit in Customization`}
     >
-      {showTitle ? <div className="structure-title">{config.title}</div> : null}
+      {showTitle ? (
+        <div className="structure-title" {...revealAttrs('title')} style={revealStyle('title')}>
+          {config.title}
+        </div>
+      ) : null}
       <div className="structure-body">{body}</div>
     </div>
   );

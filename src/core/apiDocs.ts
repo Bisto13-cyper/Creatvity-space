@@ -326,7 +326,7 @@ export const CREATE_PROPS: PropDoc[] = [
   p(
     'structure',
     'StructureConfig',
-    "Diagram config for type: 'structure' — {kind: 'cycle'|'flow'|'pyramid'|'radial'|'nested'|'comparison'|'toggles'|'timeline'|'funnel'|'matrix'|'kanban'|'venn'|'staircase', title, items: [{label, description?, color?, icon?, children?, contentType?, content?, pageId?, steps?}], options?}. Validated + capped like the 🎨 Customization builder.",
+    "Diagram config for type: 'structure' — {kind: 'cycle'|'flow'|'pyramid'|'radial'|'nested'|'comparison'|'toggles'|'timeline'|'funnel'|'matrix'|'kanban'|'venn'|'staircase', title, items: [{label, description?, color?, icon?, children?, contentType?, content?, pageId?, steps?}], options?, reveal?: {mode: 'all'|'stagger'|'click-steps', staggerMs?, effect?: 'fade'|'pop'|'slide'|'draw', order?}}. Validated + capped like the 🎨 Customization builder.",
     "structure: {\n  kind: '${1:cycle}', title: '${2:Cycle}',\n  items: [{ label: '${3:Plan}' }, { label: '${4:Build}' }, { label: '${5:Learn}' }],\n}",
     ['structure'],
   ),

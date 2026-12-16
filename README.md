@@ -826,6 +826,20 @@ Structures (7 requested + 6 creative additions):
 | ⭕ Venn | 2–3 overlapping circles with traits |
 | 🪜 Staircase | Ascending (or descending) steps |
 
+- **🎬 Item step-reveal:** every structure has a reveal mode (builder
+  **🎬 Reveal in presentation** controls, or Inspector quick toggle +
+  **▶ Preview**): **All at once**, **Stagger in** (items animate in
+  sequentially — title/center first, then items in reading order,
+  arrows after their endpoints; stagger ms + fade/pop/slide/draw
+  effect), or **Click-steps** (each Next/→/stage click reveals one more
+  item before the story advances; the presentation bar shows
+  `🎛️ Title items 3/6`, Prev unreveals). Multiple click-step structures
+  in one step queue in reading order. Going backward or jumping
+  (Home/End/portal) lands fully revealed; going forward again replays.
+  Code/portal/trigger/toggle clicks keep their precedence and never
+  consume a reveal. New builder structures default to stagger 250ms;
+  structures saved before this feature have no `reveal` config and show
+  all at once. The sample's **Explore DNS** toggles use click-steps.
 - **Toggles interaction:** in presentation (and builder preview) click a
   title to expand/collapse in place — it never advances the story;
   page-link toggles jump to that page's first frame. In the editor the

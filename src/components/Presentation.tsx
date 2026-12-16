@@ -20,6 +20,24 @@ import {
 } from '../core/triggers';
 import { isDocumentPage, pageBackgroundCss } from '../core/pageFeatures';
 import { renderMarkdown } from '../core/markdown';
+import { normalizeStructure } from '../core/structures';
+import {
+  advanceSubStep,
+  fullReveal,
+  fullSubSteps,
+  hasSubStepAdvance,
+  hasSubStepRetreat,
+  initialSubSteps,
+  revealOf,
+  revealUnitCount,
+  retreatSubStep,
+  sampleClickReveal,
+  sampleStaggerReveal,
+  subStepProgress,
+  type ClickStepEntry,
+  type RevealProgress,
+  type SubStepState,
+} from '../core/structureReveal';
 
 export interface CodeAnimateSignal {
   id: string;
@@ -107,6 +125,18 @@ export function Presentation({
   );
   /** Sources currently hovered, so re-enter after leave replays. */
   const hoveredIds = useRef(new Set<string>());
+  /**
+   * Structure click-steps: entering click-step structures queue in
+   * reading order and consume plain advances (Next/stage click/→)
+   * before the story moves on. Landing direction decides the start
+   * state: forward = title/first unit only (reveal plays), backward or
+   * jump (Home/End/portal) = fully revealed. Code/portal/trigger/toggle
+   * clicks keep their precedence and never consume a sub-step.
+   */
+  const [subSteps, setSubSteps] = useState<SubStepState>({ queue: [], counts: {} });
+  const [subRevealAt, setSubRevealAt] = useState<Record<string, number>>({});
+  const [fullRevealLanding, setFullRevealLanding] = useState(false);
+  const landingRef = useRef<'forward' | 'full'>('forward');
   const onStepRevealedRef = useRef(onStepRevealed);
   onStepRevealedRef.current = onStepRevealed;
   const [nowMs, setNowMs] = useState(() => performance.now());
@@ -197,6 +227,30 @@ export function Presentation({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** Click-step structures entering this frame, reading order (y, then x). */
+  const clickQueueForFrame = useCallback((): ClickStepEntry[] => {
+    return frame.enteringIds
+      .map((id) => page.objects.find((o) => o.id === id))
+      .filter((o): o is StudioObject => !!o && o.type === 'structure' && isVisible(o))
+      .map((o) => ({ object: o, config: normalizeStructure(o.properties.structure) }))
+      .filter(
+        (e): e is { object: StudioObject; config: NonNullable<typeof e.config> } =>
+          !!e.config && revealOf(e.config).mode === 'click-steps',
+      )
+      .map((e) => ({
+        objectId: e.object.id,
+        title: e.config.title,
+        total: revealUnitCount(e.config),
+        x: e.object.position.x,
+        y: e.object.position.y,
+      }))
+      .filter((e) => e.total > 1)
+      .sort((a, b) => a.y - b.y || a.x - b.x)
+      .map(({ objectId, title, total }) => ({ objectId, title, total }));
+  }, [frame, page.objects, isVisible]);
+  const clickQueueRef = useRef(clickQueueForFrame);
+  clickQueueRef.current = clickQueueForFrame;
+
   /* On frame change: stamp entering objects, tween the camera. */
   const firstFrame = useRef(true);
   const lastFrameIndex = useRef(-1);
@@ -211,6 +265,12 @@ export function Presentation({
       // pending after-delay whose delay has not elapsed yet).
       setTriggerAnimations((cur) => (cur.size === 0 ? cur : new Map()));
       hoveredIds.current.clear();
+      // Structure step-reveal landing state (see subSteps above).
+      const queue = clickQueueRef.current();
+      const full = landingRef.current === 'full';
+      setSubSteps(full ? fullSubSteps(queue) : initialSubSteps(queue));
+      setSubRevealAt({});
+      setFullRevealLanding(full);
       // step-enter / after-delay animation triggers on entering objects.
       for (const id of frame.enteringIds) {
         const obj = page.objects.find((o) => o.id === id);
@@ -272,14 +332,35 @@ export function Presentation({
     return () => cancelAnimationFrame(raf);
   }, []);
 
+  /** Jump (Home/End/portal/page-link): land fully revealed. */
   const go = useCallback(
     (index: number) => {
+      landingRef.current = 'full';
       setFrameIndex(Math.min(frames.length - 1, Math.max(0, index)));
     },
     [frames.length],
   );
-  const next = useCallback(() => go(frameIndex + 1), [go, frameIndex]);
-  const prev = useCallback(() => go(frameIndex - 1), [go, frameIndex]);
+  const next = useCallback(() => {
+    const { state, revealedId } = advanceSubStep(subSteps);
+    if (revealedId) {
+      setSubSteps(state);
+      setSubRevealAt((cur) => ({ ...cur, [revealedId]: performance.now() }));
+      return;
+    }
+    landingRef.current = 'forward';
+    setFrameIndex(Math.min(frames.length - 1, frameIndex + 1));
+  }, [subSteps, frameIndex, frames.length]);
+  const prev = useCallback(() => {
+    const { state, hiddenId } = retreatSubStep(subSteps);
+    if (hiddenId) {
+      setSubSteps(state);
+      return;
+    }
+    // Backward landing: previous frame fully revealed; Prev then
+    // unreveals its click-step items one by one.
+    landingRef.current = 'full';
+    setFrameIndex(Math.max(0, frameIndex - 1));
+  }, [subSteps, frameIndex]);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -315,7 +396,14 @@ export function Presentation({
   );
   const enteringAnimated = frame.enteringIds.filter((id) => {
     const obj = objectsById.get(id);
-    return obj ? hasObjectMotion(obj.properties) : false;
+    if (!obj) return false;
+    if (hasObjectMotion(obj.properties)) return true;
+    // Structures mid step-reveal (stagger playing / click-steps partial).
+    if (obj.type === 'structure') {
+      const config = normalizeStructure(obj.properties.structure);
+      return !!config && revealOf(config).mode !== 'all';
+    }
+    return false;
   });
   const activeTriggerIds = [...triggerAnimations.entries()]
     .filter(([, t]) => nowMs - t.startedAt <= t.totalMs)
@@ -346,7 +434,7 @@ export function Presentation({
         title={
           documentPage
             ? 'Note page: scroll to read, select text freely. Click the margins or press → for the next page.'
-            : 'Click or press → for the next step. Click precedence: </> code script > ⤵ portal > ⚡ animation trigger > advance. 🎛️ Toggle titles expand in place. Hover ⚡ objects to fire hover triggers.'
+            : 'Click or press → for the next step. Click precedence: </> code script > ⤵ portal > ⚡ animation trigger > advance. 🎛️ Toggle titles expand in place. Structures with click-steps reveal one item per advance. Hover ⚡ objects to fire hover triggers.'
         }
       >
         {documentPage ? (
@@ -436,6 +524,33 @@ export function Presentation({
                     : triggerOverride
                       ? sampleMotionOverride(triggerOverride.animation, nowMs - started, obj.type)
                       : sampleObjectMotion(obj.properties, nowMs - started, obj.type);
+              let structureReveal: RevealProgress | undefined;
+              if (obj.type === 'structure') {
+                const config = normalizeStructure(obj.properties.structure);
+                if (config) {
+                  const mode = revealOf(config).mode;
+                  if (mode === 'stagger') {
+                    structureReveal = fullRevealLanding
+                      ? fullReveal(config)
+                      : sampleStaggerReveal(
+                          config,
+                          nowMs - (enteredAt.current.get(obj.id) ?? nowMs),
+                        );
+                  } else if (mode === 'click-steps') {
+                    const count = subSteps.counts[obj.id];
+                    structureReveal =
+                      count === undefined
+                        ? fullReveal(config)
+                        : sampleClickReveal(
+                            config,
+                            count,
+                            subRevealAt[obj.id] !== undefined
+                              ? nowMs - subRevealAt[obj.id]
+                              : Number.MAX_SAFE_INTEGER,
+                          );
+                  }
+                }
+              }
               const portalTarget =
                 obj.type === 'container' && obj.properties.linkedPageId
                   ? project.pages.find((pg) => pg.id === obj.properties.linkedPageId)
@@ -501,6 +616,7 @@ export function Presentation({
                   imageEpoch={imageEpoch}
                   pageNameById={pageNameById}
                   interactiveToggles
+                  structureReveal={structureReveal}
                   onOpenPage={(pageId) => {
                     const idx = frames.findIndex((f) => f.pageId === pageId);
                     if (idx >= 0) go(idx);
@@ -536,19 +652,42 @@ export function Presentation({
           {frame.note && <span className="presentation-note">{frame.note}</span>}
         </div>
         <div className="presentation-controls">
-          <button className="btn" disabled={frameIndex === 0} onClick={prev} title="Previous step (←)">
+          <button
+            className="btn"
+            disabled={frameIndex === 0 && !hasSubStepRetreat(subSteps)}
+            onClick={prev}
+            title="Previous step (←). Unreveals structure items first."
+          >
             ← Prev
           </button>
           <span className="zoom-label">
             {frameIndex + 1} / {frames.length}
           </span>
+          {subSteps.queue.length > 0 &&
+            (() => {
+              const progress = subStepProgress(subSteps);
+              const active = progress.active;
+              return (
+                <span
+                  className="presentation-substeps"
+                  data-testid="substep-progress"
+                  title="Structure items revealed in this step"
+                >
+                  🎛️ {active?.title} items {active ? (subSteps.counts[active.objectId] ?? 0) : 0}/
+                  {active?.total}
+                  {subSteps.queue.length > 1
+                    ? ` · all ${progress.shown}/${progress.total}`
+                    : ''}
+                </span>
+              );
+            })()}
           <button
             className="btn"
-            disabled={frameIndex >= frames.length - 1}
+            disabled={frameIndex >= frames.length - 1 && !hasSubStepAdvance(subSteps)}
             onClick={next}
-            title="Next step (→ or Space)"
+            title="Next step (→ or Space). Reveals the next structure item first when one is pending."
           >
-            Next →
+            {hasSubStepAdvance(subSteps) ? 'Reveal →' : 'Next →'}
           </button>
           <button className="btn danger" onClick={onExit} title="Exit presentation (Esc)">
             ✕ Exit
