@@ -879,7 +879,7 @@ export const EXAMPLE_PLUGINS: PluginManifest[] = [
     id: 'pyramid-builder',
     name: 'Pyramid Builder',
     version: '1.0.0',
-    author: 'Visual Explanation Studio',
+    author: 'Leklaro',
     description: 'One-click pyramid of labeled blocks on the current page.',
     permissions: ['objects:write', 'animate', 'log'],
     entry: [
@@ -917,7 +917,7 @@ export const EXAMPLE_PLUGINS: PluginManifest[] = [
     id: 'sticky-note-pro',
     name: 'Sticky Note Pro',
     version: '1.0.0',
-    author: 'Visual Explanation Studio',
+    author: 'Leklaro',
     description: 'A custom sticky-note object type plus a tool that drops one on the page.',
     permissions: ['objects:write', 'log'],
     entry: [
@@ -954,7 +954,7 @@ export const EXAMPLE_PLUGINS: PluginManifest[] = [
     id: 'project-stats',
     name: 'Project Stats',
     version: '1.0.0',
-    author: 'Visual Explanation Studio',
+    author: 'Leklaro',
     description: 'Counts pages/objects, remembers how often it ran, and leaves a summary note.',
     permissions: ['objects:read', 'objects:write', 'pages:read', 'storage', 'log'],
     entry: [
@@ -992,7 +992,7 @@ export const EXAMPLE_PLUGINS: PluginManifest[] = [
     id: 'mind-map-builder',
     name: 'Mind Map Builder',
     version: '1.0.0',
-    author: 'Visual Explanation Studio',
+    author: 'Leklaro',
     description: 'Central topic with branch nodes arranged radially — edit the list in the source.',
     permissions: ['objects:write', 'animate', 'log'],
     entry: [
@@ -1045,7 +1045,7 @@ export const EXAMPLE_PLUGINS: PluginManifest[] = [
     id: 'color-palette',
     name: 'Color Palette',
     version: '1.0.0',
-    author: 'Visual Explanation Studio',
+    author: 'Leklaro',
     description: 'Generates a harmonious five-swatch palette; each click cycles hue and scheme.',
     permissions: ['objects:write', 'storage', 'log'],
     entry: [
@@ -1119,7 +1119,7 @@ export const EXAMPLE_PLUGINS: PluginManifest[] = [
     id: 'task-board',
     name: 'Task Board',
     version: '1.0.0',
-    author: 'Visual Explanation Studio',
+    author: 'Leklaro',
     description: 'A checklist board card, plus a tool that turns selected notes into checklists.',
     permissions: ['objects:read', 'objects:write', 'log'],
     entry: [
@@ -1184,7 +1184,7 @@ export const EXAMPLE_PLUGINS: PluginManifest[] = [
     id: 'idea-dice',
     name: 'Idea Dice',
     version: '1.0.0',
-    author: 'Visual Explanation Studio',
+    author: 'Leklaro',
     description: 'Rolls a random explain-it-as prompt card and counts your rolls.',
     permissions: ['objects:write', 'animate', 'storage', 'log'],
     entry: [

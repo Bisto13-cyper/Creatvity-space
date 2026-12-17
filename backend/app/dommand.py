@@ -1,7 +1,7 @@
 """DOMMAND — a line-based authoring language for Studio projects.
 
-DOMMAND (files: ``*.dommand.txt``) is the text form of a Visual
-Explanation Studio project: one statement per line, ``#`` comments,
+DOMMAND (files: ``*.dommand.txt``) is the text form of a Leklaro
+project: one statement per line, ``#`` comments,
 quoted strings, ``key:value`` options, and ``\"\"\"`` blocks for code /
 Markdown / long text. It exists so a human or an agent can author a
 whole project — pages, objects, connections, story steps, animation,
@@ -2718,7 +2718,7 @@ class _Exporter:
             self.object_alias[str(page.get("id"))] = mapping
 
     def export(self) -> str:
-        lines: list[str] = ["# DOMMAND — Visual Explanation Studio project"]
+        lines: list[str] = ["# DOMMAND — Leklaro project"]
         project = self.project
         parts = [f"project {_quote(project.get('name', 'Untitled Explanation'))}"]
         active_id = project.get("activePageId")

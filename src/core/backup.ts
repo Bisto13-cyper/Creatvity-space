@@ -111,7 +111,7 @@ export function validateLibraryBackup(raw: unknown): BackupValidation {
   const errors: string[] = [];
   const warnings: string[] = [];
   if (!isLibraryBackup(raw)) {
-    return { errors: ['Not a Visual Explanation Studio library backup bundle.'], warnings };
+    return { errors: ['Not a Leklaro library backup bundle.'], warnings };
   }
   const b = raw as Partial<LibraryBackup>;
   if (typeof b.version === 'number' && b.version > BACKUP_VERSION) {

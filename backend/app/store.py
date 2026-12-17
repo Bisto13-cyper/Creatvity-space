@@ -1,4 +1,4 @@
-"""Shared library storage for Visual Explanation Studio.
+"""Shared library storage for Leklaro.
 
 This module is the single implementation of project persistence used by both
 front doors onto the library:

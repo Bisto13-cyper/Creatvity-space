@@ -1,5 +1,5 @@
 /**
- * DOMMAND — a line-based DSL for Visual Explanation Studio projects.
+ * DOMMAND — a line-based DSL for Leklaro projects.
  *
  * DOMMAND is the text format agents (and humans) write to build a whole
  * project in one script, and the format a project serializes back to:
@@ -135,7 +135,7 @@ export const DOMMAND_COMMANDS = [
 
 export const DOMMAND_GRAMMAR_REFERENCE = `# DOMMAND grammar reference
 
-DOMMAND is a line-based language for building a Visual Explanation Studio
+DOMMAND is a line-based language for building a Leklaro
 project. One command per line. Lines starting with \`#\` are comments; blank
 lines are ignored. Strings are double-quoted with JSON-style escapes
 (\\" \\\\ \\n \\t \\uXXXX). Props are \`key:value\` pairs; a value may be bare
@@ -2246,7 +2246,7 @@ const extraKeys = (obj: Record<string, unknown>, known: string[]): Record<string
 
 export function projectToDommand(project: Project): string {
   const lines: string[] = [
-    '# DOMMAND — Visual Explanation Studio project script.',
+    '# DOMMAND — Leklaro project script.',
     '# One command per line; see DOMMAND_GRAMMAR_REFERENCE for the grammar.',
     '',
   ];

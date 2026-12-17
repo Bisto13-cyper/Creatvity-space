@@ -1,5 +1,5 @@
 /**
- * Core object model — the heart of Visual Explanation Studio.
+ * Core object model — the heart of Leklaro.
  *
  * Principle: everything is an object. The model is deliberately independent
  * from any rendering technology (DOM/SVG today, Konva/React Flow later), so

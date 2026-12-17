@@ -1,4 +1,4 @@
-# Visual Explanation Studio
+# Leklaro
 ## Project Vision, Architecture & Development Roadmap
 
 > **Status:** Initial project concept  
@@ -10,7 +10,7 @@
 
 ## 1. Project Vision
 
-Visual Explanation Studio is a programmable visual workspace for creating beautiful, structured, and interactive explanations.
+Leklaro is a programmable visual workspace for creating beautiful, structured, and interactive explanations.
 
 It is not simply a whiteboard or a presentation editor. The idea is to give users a flexible workspace where they can create objects, organize them into nested spaces, connect them, animate them, and extend their behavior with code.
 

@@ -60,6 +60,7 @@ import {
   pdfTextItemsToMarkdown,
 } from './core/fileImport';
 import { DOCS_ARTICLES, type TryItActionId } from './docs/content';
+import { THEMES, THEME_STORAGE_KEY, parseTheme, type ThemeId } from './core/theme';
 import { defaultStructure } from './core/structures';
 import { api, ApiError } from './core/api';
 import {
@@ -212,6 +213,18 @@ export default function App() {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  /* Theme (Leklaro default / Dark / Light) — CSS variables via
+     data-theme on <html>; persisted per browser. Chrome only: page
+     backgrounds and object colors are user content, never rethemed. */
+  const [theme, setTheme] = useState<ThemeId>(() => {
+    try { return parseTheme(localStorage.getItem(THEME_STORAGE_KEY)); }
+    catch { return parseTheme(null); }
+  });
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem(THEME_STORAGE_KEY, theme); }
+    catch { /* private mode: theme just won't persist */ }
+  }, [theme]);
   const exportMenuRef = useDismiss<HTMLSpanElement>(exportMenuOpen, () => setExportMenuOpen(false));
   const moreMenuRef = useDismiss<HTMLSpanElement>(moreMenuOpen, () => setMoreMenuOpen(false));
   const [dragOver, setDragOver] = useState(false);
@@ -3552,6 +3565,9 @@ export default function App() {
       case 'open-dommand': openDommand(); break;
       case 'download-agents': downloadAgentsMd(); break;
       case 'reset-layout': resetLayout(); break;
+      case 'theme-leklaro': setTheme('leklaro'); break;
+      case 'theme-dark': setTheme('dark'); break;
+      case 'theme-light': setTheme('light'); break;
     }
   };
 
@@ -3590,6 +3606,13 @@ export default function App() {
     { id: 'toggle-left-panel', title: `${panelVisible('left') ? 'Hide' : 'Show'} left panel (pages & objects)`, icon: '◧', keywords: 'sidebar dock float layout', shortcut: '[', run: () => togglePanelById('left') },
     { id: 'toggle-right-panel', title: `${panelVisible('right') ? 'Hide' : 'Show'} right panel (layers & inspector)`, icon: '◨', keywords: 'inspector dock float layout', shortcut: ']', run: () => togglePanelById('right') },
     { id: 'reset-layout', title: 'Reset panel layout', icon: '▦', keywords: 'panels dock default restore', run: resetLayout },
+    ...THEMES.map((t) => ({
+      id: `theme-${t.id}`,
+      title: `Theme: ${t.label}${theme === t.id ? ' (current)' : ''}`,
+      icon: t.icon,
+      keywords: `theme appearance color mode ${t.id} ${t.description}`,
+      run: () => setTheme(t.id),
+    })),
     { id: 'zoom-fit', title: 'Zoom to fit page', icon: '⛶', keywords: 'view frame all objects', disabledReason: docReason, run: zoomFit },
     { id: 'zoom-100', title: 'Zoom to 100%', icon: '⌖', keywords: 'view actual size reset', disabledReason: docReason, run: zoomTo100 },
     { id: 'zoom-in', title: 'Zoom in', icon: '＋', keywords: 'view magnify', disabledReason: docReason, run: () => zoomBy(1.25) },
@@ -4162,6 +4185,20 @@ export default function App() {
                   >
                     Reset panel layout
                   </button>
+                  <div className="theme-menu-head" role="presentation">Theme</div>
+                  {THEMES.map((t) => (
+                    <button
+                      key={t.id}
+                      className="export-menu-item"
+                      role="menuitemradio"
+                      aria-checked={theme === t.id}
+                      title={t.description}
+                      onClick={() => { setMoreMenuOpen(false); setTheme(t.id); }}
+                    >
+                      {t.icon} {t.label}
+                      {theme === t.id && <span className="theme-check">✓</span>}
+                    </button>
+                  ))}
                   <button
                     className="export-menu-item is-danger"
                     onClick={() => { setMoreMenuOpen(false); newProject(); }}

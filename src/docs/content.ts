@@ -36,7 +36,10 @@ export type TryItActionId =
   | 'zoom-fit'
   | 'open-dommand'
   | 'download-agents'
-  | 'reset-layout';
+  | 'reset-layout'
+  | 'theme-leklaro'
+  | 'theme-dark'
+  | 'theme-light';
 
 export const TRY_IT_ACTIONS: TryItActionId[] = [
   'load-sample', 'present', 'add-text', 'draw', 'add-note-page', 'add-canvas-page',
@@ -44,6 +47,7 @@ export const TRY_IT_ACTIONS: TryItActionId[] = [
   'open-assets', 'search', 'commands', 'open-code', 'open-plugins',
   'open-marketplace', 'open-library', 'export-json', 'backup', 'import',
   'zoom-fit', 'open-dommand', 'download-agents', 'reset-layout',
+  'theme-leklaro', 'theme-dark', 'theme-light',
 ];
 
 export interface DocsCategory {
@@ -95,7 +99,7 @@ export const DOCS_CATEGORIES: DocsCategory[] = [
  * with the same id. Add your feature id + article in the same slice.
  */
 export const FEATURE_CHECKLIST: string[] = [
-  'welcome-tour', 'run-scripts', 'interface-map', 'sample-project',
+  'welcome-tour', 'run-scripts', 'interface-map', 'themes-brand', 'sample-project',
   'add-objects', 'select-move-resize', 'multi-select-marquee', 'grouping',
   'layers-lock-hide', 'align-duplicate-spawn', 'inspector-properties',
   'pages-basics', 'nested-portals', 'note-pages', 'page-folders', 'backgrounds',
@@ -118,12 +122,12 @@ const a = (x: A): A => x;
 
 export const DOCS_ARTICLES: DocsArticle[] = [
   /* ---------------- Getting started ---------------- */
-  a({ id: 'welcome-tour', category: 'getting-started', icon: '👋', title: 'Welcome — what is this studio?',
+  a({ id: 'welcome-tour', category: 'getting-started', icon: '👋', title: 'Welcome — what is Leklaro?',
     keywords: 'intro overview everything is an object explanation workspace',
-    summary: 'Visual Explanation Studio is a programmable, local-first workspace for building beautiful, structured, interactive explanations. Everything is an object: text, shapes, notes, images, drawings, structures — organized into pages, connected, animated, presented, and extendable with code, plugins, and AI agents.',
+    summary: 'Leklaro — ideas, unfolded — is a programmable, local-first workspace for building beautiful, structured, interactive explanations. Everything is an object: text, shapes, notes, images, drawings, structures — organized into pages, connected, animated, presented, and extendable with code, plugins, and AI agents.',
     steps: ['Explore the sample project that loads on first open.', 'Press ▶ Present to see it as a story.', 'Double-click the ⤵ Dive inside DNS portal to enter a nested page.', 'Open 🎨 Customization and build a diagram as one object.', 'Press Ctrl/Cmd+K and type > to see every action as a command.'],
     example: 'The sample “How the Internet Works” uses connections, a grouped pyramid, a markdown note, drawing, animation, story steps, a portal, toggles, and a designed background — a tour of the whole app in one project.',
-    tips: ['Your work autosaves locally on every edit, even with no backend running.', 'Press ? anywhere (outside a text field) to reopen these docs.'],
+    tips: ['Leklaro was formerly called Visual Explanation Studio; your projects, storage keys, and file format are unchanged.', 'Your work autosaves locally on every edit, even with no backend running.', 'Press ? anywhere (outside a text field) to reopen these docs.'],
     tryIt: { action: 'present', label: '▶ Present the sample' }, related: ['sample-project', 'interface-map'] }),
   a({ id: 'run-scripts', category: 'getting-started', icon: '▶️', title: 'Run the studio (one command)',
     keywords: 'start install setup linux mac windows backend frontend scripts',
@@ -139,6 +143,13 @@ export const DOCS_ARTICLES: DocsArticle[] = [
     example: 'Select any object and watch the right panel become its inspector; click empty canvas and it becomes Page settings (background, folder).',
     tips: ['Sections collapse via their chevrons and remember your choice.', 'On tablets panels become edge-tab drawers so the canvas gets the screen.'],
     related: ['panels', 'tablet-touch'] }),
+  a({ id: 'themes-brand', category: 'getting-started', icon: '◆', title: 'Themes & the Leklaro brand',
+    keywords: 'theme leklaro dark light appearance color mode logo brand default navy cyan',
+    summary: 'Leklaro ships three themes: Leklaro (default — deep navy, blue and cyan sampled from the folded-planes logo), Dark (neutral grays), and Light (clean light panels, dark text, blue accent). The logo is just its square tile — in the sidebar, Docs header, favicon, and README, with no banner behind it.',
+    steps: ['Open ⋯ More in the toolbar → Theme → Leklaro / Dark / Light (✓ marks the current one).', 'Or press Ctrl/Cmd+K and run “Theme: Light” (or Dark / Leklaro).', 'The choice is remembered in this browser (localStorage ves.theme.v1) and applied before first paint on reload.', 'Panels, modals, Docs, menus, the timeline, toasts, scrollbars, and the code editor all follow the theme — CodeMirror switches between One Dark and a light highlight style live, without losing your place.'],
+    example: 'Switch to Light while the Code Studio is open: the editor, console, and autocomplete retheme instantly and your cursor and undo history stay put. Switch back to Leklaro for the navy/cyan logo look.',
+    tips: ['Leklaro is the default for everyone until you pick another theme — your operating system light/dark setting is intentionally not consulted, so the brand theme is what you first see.', 'Themes restyle app chrome only. Page backgrounds and object/structure colors are your content and are never changed by a theme switch — a dark-designed page stays dark in Light theme.', 'Formerly Visual Explanation Studio: internal identifiers (ves.* storage keys, the project format id, .ves.json) keep their old names so existing projects and settings keep working.'],
+    tryIt: { action: 'theme-light', label: '☀️ Try the Light theme' }, related: ['interface-map', 'welcome-tour'] }),
   a({ id: 'sample-project', category: 'getting-started', icon: '🌐', title: 'The sample project tour',
     keywords: 'how the internet works demo example dns packets',
     summary: '“How the Internet Works” ships as a living demo: three pages in a Story folder, a connected diagram, grouped pyramid, markdown note, hand-drawn underline, animations, a 4-step story, a portal to a nested Inside DNS page with Explore DNS toggles, and a click-script on 📦 Packets.',
@@ -487,7 +498,7 @@ export const DOCS_ARTICLES: DocsArticle[] = [
     summary: 'backend/mcp_server.py exposes the library over the Model Context Protocol — stdio for local agents, authenticated HTTP for remote ones. Agent-created projects appear in 📚 Library.',
     steps: ['cd backend && pip install -r requirements-mcp.txt', 'Point your MCP client at backend/.venv/bin/python + backend/mcp_server.py (config below).', 'Ask: “Use the studio tools to create a project explaining photosynthesis as a connected diagram with story steps.”'],
     example: 'create_diagram builds objects + connections + steps + groups atomically — a full presentation in one call.',
-    code: '{\n  "mcpServers": {\n    "visual-explanation-studio": {\n      "command": "/absolute/path/to/Creatvity-space/backend/.venv/bin/python",\n      "args": ["/absolute/path/to/Creatvity-space/backend/mcp_server.py"]\n    }\n  }\n}',
+    code: '{\n  "mcpServers": {\n    "leklaro": {\n      "command": "/absolute/path/to/Creatvity-space/backend/.venv/bin/python",\n      "args": ["/absolute/path/to/Creatvity-space/backend/mcp_server.py"]\n    }\n  }\n}',
     related: ['mcp-tools-scopes'] }),
   a({ id: 'mcp-tools-scopes', category: 'agents-mcp', icon: '🔐', title: 'MCP tools, scopes & HTTP auth',
     keywords: 'mcp tools scopes read write admin token http bearer rate limit confirm delete',

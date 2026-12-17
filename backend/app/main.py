@@ -1,4 +1,4 @@
-"""Visual Explanation Studio — local backend.
+"""Leklaro — local backend.
 
 FastAPI + SQLite (stdlib sqlite3). Stores each project as versioned JSON plus
 queryable metadata, and exposes agent-friendly read/write endpoints over pages
@@ -28,7 +28,7 @@ from . import plugins as plugin_store
 from . import store
 from .store import StudioError
 
-app = FastAPI(title="Visual Explanation Studio API", version="0.1.0")
+app = FastAPI(title="Leklaro API", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[

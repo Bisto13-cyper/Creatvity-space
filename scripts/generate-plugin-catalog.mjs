@@ -106,9 +106,9 @@ function buildRegistry(examples) {
   return {
     kind: 'ves-plugin-registry',
     version: 1,
-    name: 'Visual Explanation Studio — Bundled Catalog',
+    name: 'Leklaro — Bundled Catalog',
     description:
-      'Example plugins bundled with Visual Explanation Studio. ' +
+      'Example plugins bundled with Leklaro. ' +
       'Each entry embeds its manifest; sha256 is the canonical-JSON checksum.',
     plugins,
   };

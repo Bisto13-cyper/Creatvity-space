@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MCP server for Visual Explanation Studio (Phase 8 — Agent Integration).
+"""MCP server for Leklaro (Phase 8 — Agent Integration).
 
 Lets an AI agent (Claude Desktop, Muse, any MCP client) work with the
 studio library over the Model Context Protocol, over stdio (default) or
@@ -81,7 +81,7 @@ from app import store  # noqa: E402
 from app.store import StudioError  # noqa: E402
 
 GUIDE = """\
-# Visual Explanation Studio — agent guide (MCP)
+# Leklaro — agent guide (MCP)
 
 Everything is an object. A **Project** contains **Pages** arranged in a tree
 (nested workspaces, max depth 8); a Page contains **Objects** placed freely
@@ -236,15 +236,15 @@ which scope it needs instead of retrying.
 """
 
 server = MCPServer(
-    name="visual-explanation-studio",
+    name="leklaro",
     version="0.1.0",
-    title="Visual Explanation Studio",
+    title="Leklaro",
     description=(
         "Create and edit visual explanations — projects, nested pages, "
         "objects, and connected diagrams — in the user's local studio library."
     ),
     instructions=(
-        "You are connected to the user's Visual Explanation Studio library. "
+        "You are connected to the user's Leklaro library. "
         "Call get_studio_guide first if you have not seen the object model. "
         "Prefer create_diagram for building connected diagrams (with story "
         "steps and groups) in one call. "
@@ -1983,7 +1983,7 @@ def _run_http(host: str, port: int, records: list[mcp_auth.TokenRecord]) -> None
         else "UNAUTHENTICATED (loopback only, explicitly allowed)"
     )
     print(
-        f"Visual Explanation Studio MCP server: http://{host}:{port}/mcp "
+        f"Leklaro MCP server: http://{host}:{port}/mcp "
         f"(health: /health) — {auth_note}",
         file=sys.stderr,
     )
@@ -2000,7 +2000,7 @@ def _run_http(host: str, port: int, records: list[mcp_auth.TokenRecord]) -> None
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Visual Explanation Studio MCP server. Default transport is "
+            "Leklaro MCP server. Default transport is "
             "stdio (trusted local, no listener); --transport http serves "
             "streamable HTTP at /mcp and requires bearer tokens."
         )

@@ -329,10 +329,10 @@ export function Sidebar(p: Props) {
   return (
     <aside className="sidebar">
       <div className="brand">
-        <div className="brand-mark">◆</div>
+        <img className="brand-logo" src="/logo.svg" alt="Leklaro logo" width={40} height={40} />
         <div>
-          <div className="brand-name">Visual Explanation</div>
-          <div className="brand-sub">Studio · nested workspaces</div>
+          <div className="brand-name">Leklaro</div>
+          <div className="brand-sub">Ideas, unfolded</div>
         </div>
       </div>
 

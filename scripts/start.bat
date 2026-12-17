@@ -1,5 +1,5 @@
 @echo off
-rem Visual Explanation Studio - one-command setup + start (Windows).
+rem Leklaro - one-command setup + start (Windows).
 rem Thin wrapper around start.ps1 so double-clicking / cmd.exe works even
 rem when PowerShell script execution is restricted. All options are the
 rem PowerShell ones, e.g.:  scripts\start.bat -SetupOnly

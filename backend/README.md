@@ -1,4 +1,4 @@
-# Backend — Visual Explanation Studio
+# Backend — Leklaro
 
 Local FastAPI + SQLite service. Stores projects as versioned JSON with
 queryable metadata, and exposes agent-friendly endpoints over pages/objects.

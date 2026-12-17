@@ -1,10 +1,22 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="leklaro">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%237c5cff'/%3E%3Cpath d='M50 18 L82 50 L50 82 L18 50 Z' fill='white'/%3E%3C/svg%3E" />
-    <title>Visual Explanation Studio</title>
+    <meta name="description" content="Leklaro — ideas, unfolded. A programmable, local-first visual workspace for interactive explanations." />
+    <meta name="theme-color" content="#07182e" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/logo.svg" />
+    <script>
+      // Apply the saved theme before first paint (default: Leklaro).
+      try {
+        var t = localStorage.getItem('ves.theme.v1');
+        if (t === 'dark' || t === 'light' || t === 'leklaro') {
+          document.documentElement.dataset.theme = t;
+        }
+      } catch (e) { /* private mode: default theme */ }
+    </script>
+    <title>Leklaro — Ideas, unfolded</title>
   </head>
   <body>
     <div id="root"></div>

@@ -1,8 +1,23 @@
-# Agent Specification — Visual Explanation Studio
+# Agent Specification — Leklaro
 
-This file tells an AI agent how to understand and safely modify a Visual
-Explanation Studio project. Give this file to a compatible agent along with a
+This file tells an AI agent how to understand and safely modify a Leklaro
+project. Give this file to a compatible agent along with a
 project JSON export or access to the local backend API.
+
+## Brand & themes
+
+The product is **Leklaro** ("Ideas, unfolded"; formerly Visual Explanation
+Studio). Internal identifiers keep their historical names for compatibility
+(`ves.*` localStorage keys, project format `visual-explanation-studio`,
+`.ves.json`, repo/folder names) — do not rename them. Logo: the square tile
+in `public/logo.svg` (exact artwork embedded as WebP-in-SVG so the repo
+stays text-only for push tooling; `public/favicon.svg` alongside), shown as-is with
+no banner/background behind it. Three themes (`src/core/theme.ts`, CSS
+variables under `data-theme` in `src/styles.css`): `leklaro` (default,
+logo navy/blue/cyan), `dark`, `light`; persisted as `ves.theme.v1`,
+switchable via ⋯ More → Theme and Ctrl/Cmd+K. Themes restyle chrome only —
+never page backgrounds or object colors. New UI colors must use the theme
+variables, not hardcoded hex.
 
 ## Mental model
 

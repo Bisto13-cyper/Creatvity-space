@@ -1,4 +1,4 @@
-"""Image asset storage for Visual Explanation Studio.
+"""Image asset storage for Leklaro.
 
 Uploaded images live as files beside the SQLite library (``backend/assets/``
 by default, or ``VES_ASSETS_DIR``) with metadata in the ``assets`` table.

@@ -2,8 +2,8 @@
  * AGENTS.md for external AIs — generated, never hand-edited.
  *
  * The user downloads this file (Export menu / ⌨️ Dommand panel / Docs) and
- * sends it to any AI. That AI can then build a complete Visual Explanation
- * Studio project WITHOUT seeing the screen, by outputting a Dommand script
+ * sends it to any AI. That AI can then build a complete Leklaro
+ * project WITHOUT seeing the screen, by outputting a Dommand script
  * (.dommand.txt) the user imports, or by using the MCP server.
  *
  * Single source of truth: the Dommand grammar reference and examples are
@@ -39,10 +39,10 @@ function exampleScript(): string {
 }
 
 export function buildAgentsMd(): string {
-  return `# AGENTS.md — Build Visual Explanation Studio projects (for AI agents)
+  return `# AGENTS.md — Build Leklaro projects (for AI agents)
 
 You are an AI agent. A human gave you this file so you can build a project
-for **Visual Explanation Studio**: a programmable, local-first workspace for
+for **Leklaro**: a programmable, local-first workspace for
 beautiful, structured, interactive explanations. Everything is an object —
 text, shapes, Markdown notes, images, drawings, containers/portals, and
 whole diagrams ("structures") — organized into pages (which can nest),
@@ -53,11 +53,11 @@ presentation, and extendable with sandboxed code and plugins.
 
 1. **Dommand script (preferred, works with any AI):** output ONE complete
    Dommand script in a single code block, and tell the user to save it as
-   \`something.dommand.txt\` (or \`command.txt\`) and import it in the studio
+   \`something.dommand.txt\` (or \`command.txt\`) and import it in Leklaro
    (Import button, drag-and-drop, or ⌨️ Dommand → Import file / paste →
    Build). Output ONLY the script when asked for a project — no prose
    inside the code block except \`#\` comments.
-2. **MCP server (if you have tools):** if the studio's MCP server is
+2. **MCP server (if you have tools):** if Leklaro's MCP server is
    connected, call \`build_from_dommand\` with the same script, or use the
    granular tools listed near the end. Verify afterwards with
    \`export_dommand\` / \`get_project\` and report what you built.

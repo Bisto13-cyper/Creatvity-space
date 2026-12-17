@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Visual Explanation Studio — one-command setup + start (Linux / macOS).
+# Leklaro — one-command setup + start (Linux / macOS).
 #
 #   ./scripts/start.sh                set up (first run) and start both servers
 #   ./scripts/start.sh --setup-only   install dependencies, don't start
@@ -30,7 +30,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/start.sh [options]
 
-Set up (if needed) and start Visual Explanation Studio:
+Set up (if needed) and start Leklaro:
   backend   FastAPI/uvicorn   http://localhost:8000  (health: /health, docs: /docs)
   frontend  Vite              http://localhost:5173
 
@@ -269,7 +269,7 @@ cleanup() {
 }
 
 on_signal() {
-  printf '\nStopping Visual Explanation Studio ...\n'
+  printf '\nStopping Leklaro ...\n'
   cleanup
   exit 130
 }
@@ -329,7 +329,7 @@ wait_healthy "frontend" "http://127.0.0.1:$FRONTEND_PORT/" "$FRONTEND_PID" 60 \
   || die "frontend failed to start (backend stopped too)."
 
 printf '\n'
-info "Visual Explanation Studio is running:"
+info "Leklaro is running:"
 printf '    Frontend:  http://localhost:%s\n' "$FRONTEND_PORT"
 printf '    Backend:   http://localhost:%s  (docs: /docs, health: /health)\n' "$BACKEND_PORT"
 printf '    Press Ctrl+C to stop both.\n\n'

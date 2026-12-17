@@ -627,9 +627,9 @@ export function bundledCatalog(): PluginRegistry {
     version: REGISTRY_VERSION,
     // Name/description match the backend catalog so provenance badges
     // read the same online and offline.
-    name: 'Visual Explanation Studio — Bundled Catalog',
+    name: 'Leklaro — Bundled Catalog',
     description:
-      'Example plugins bundled with Visual Explanation Studio. Each entry embeds its manifest; sha256 is the canonical-JSON checksum.',
+      'Example plugins bundled with Leklaro. Each entry embeds its manifest; sha256 is the canonical-JSON checksum.',
     plugins: EXAMPLE_PLUGINS.map((manifest) => registryEntryForManifest(manifest)),
   };
 }

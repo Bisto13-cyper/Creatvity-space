@@ -275,7 +275,7 @@ export function DocsView({ initialArticleId, onClose, onTryIt }: Props) {
         >
           ☰
         </button>
-        <div className="docs-title">📖 Docs</div>
+        <div className="docs-title docs-brand"><img className="brand-logo" src="/logo.svg" alt="" width={30} height={30} /> Leklaro 📖 Docs</div>
         <input
           ref={searchRef}
           className="docs-search"

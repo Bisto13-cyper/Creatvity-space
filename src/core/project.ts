@@ -228,10 +228,10 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
   const p = raw as Partial<Project> & Record<string, unknown>;
   if (p.format !== undefined && p.format !== PROJECT_FORMAT) {
     errors.push(
-      `Wrong format “${String(p.format)}” — expected “${PROJECT_FORMAT}”. This does not look like a Visual Explanation Studio project.`,
+      `Wrong format “${String(p.format)}” — expected “${PROJECT_FORMAT}”. This does not look like a Leklaro project.`,
     );
   } else if (p.format === undefined) {
-    warnings.push('Missing "format" field; assumed a Visual Explanation Studio project.');
+    warnings.push('Missing "format" field; assumed a Leklaro project.');
   }
   if (typeof p.version === 'number' && p.version > PROJECT_FORMAT_VERSION) {
     errors.push(

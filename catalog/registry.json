@@ -1,14 +1,14 @@
 {
   "kind": "ves-plugin-registry",
   "version": 1,
-  "name": "Visual Explanation Studio — Bundled Catalog",
-  "description": "Example plugins bundled with Visual Explanation Studio. Each entry embeds its manifest; sha256 is the canonical-JSON checksum.",
+  "name": "Leklaro — Bundled Catalog",
+  "description": "Example plugins bundled with Leklaro. Each entry embeds its manifest; sha256 is the canonical-JSON checksum.",
   "plugins": [
     {
       "id": "pyramid-builder",
       "name": "Pyramid Builder",
       "version": "1.0.0",
-      "author": "Visual Explanation Studio",
+      "author": "Leklaro",
       "description": "One-click pyramid of labeled blocks on the current page.",
       "permissions": [
         "objects:write",
@@ -21,14 +21,14 @@
         "builder"
       ],
       "icon": "🔺",
-      "sha256": "db95dc4c28cda70c3fb8744c30ddae0033c2bdceeac6912bf325971e89948b3f",
+      "sha256": "1b5e8019fdfcb36e381658e85c597b4faccac9482d2390053fe1092e55400914",
       "manifest": {
         "kind": "ves-plugin",
         "manifestVersion": 1,
         "id": "pyramid-builder",
         "name": "Pyramid Builder",
         "version": "1.0.0",
-        "author": "Visual Explanation Studio",
+        "author": "Leklaro",
         "description": "One-click pyramid of labeled blocks on the current page.",
         "permissions": [
           "objects:write",
@@ -42,7 +42,7 @@
       "id": "sticky-note-pro",
       "name": "Sticky Note Pro",
       "version": "1.0.0",
-      "author": "Visual Explanation Studio",
+      "author": "Leklaro",
       "description": "A custom sticky-note object type plus a tool that drops one on the page.",
       "permissions": [
         "objects:write",
@@ -54,14 +54,14 @@
         "productivity"
       ],
       "icon": "🟨",
-      "sha256": "ee527e1c022cb7881d8870b72c2d4ed5f86072ee95b216a47cfcdcd8f005006b",
+      "sha256": "bb35952d677bc1ee3c4a81ff1adbb449128f975e55c05caf0332954246559999",
       "manifest": {
         "kind": "ves-plugin",
         "manifestVersion": 1,
         "id": "sticky-note-pro",
         "name": "Sticky Note Pro",
         "version": "1.0.0",
-        "author": "Visual Explanation Studio",
+        "author": "Leklaro",
         "description": "A custom sticky-note object type plus a tool that drops one on the page.",
         "permissions": [
           "objects:write",
@@ -74,7 +74,7 @@
       "id": "project-stats",
       "name": "Project Stats",
       "version": "1.0.0",
-      "author": "Visual Explanation Studio",
+      "author": "Leklaro",
       "description": "Counts pages/objects, remembers how often it ran, and leaves a summary note.",
       "permissions": [
         "objects:read",
@@ -89,14 +89,14 @@
         "productivity"
       ],
       "icon": "📊",
-      "sha256": "21ef84ad639adfdd6212cec80bf74b4856d4fff6c4bb232a9678ad0694b7295e",
+      "sha256": "d4d48f3b82ecefed93c450f2c6f0d536414b7e23676404d82065ba5c1324cd3f",
       "manifest": {
         "kind": "ves-plugin",
         "manifestVersion": 1,
         "id": "project-stats",
         "name": "Project Stats",
         "version": "1.0.0",
-        "author": "Visual Explanation Studio",
+        "author": "Leklaro",
         "description": "Counts pages/objects, remembers how often it ran, and leaves a summary note.",
         "permissions": [
           "objects:read",
@@ -112,7 +112,7 @@
       "id": "mind-map-builder",
       "name": "Mind Map Builder",
       "version": "1.0.0",
-      "author": "Visual Explanation Studio",
+      "author": "Leklaro",
       "description": "Central topic with branch nodes arranged radially — edit the list in the source.",
       "permissions": [
         "objects:write",
@@ -125,14 +125,14 @@
         "brainstorming"
       ],
       "icon": "🧠",
-      "sha256": "7b434654ba8a8078414c7a86312e00b1d3a59dd9d3ae267d01b921f22826241c",
+      "sha256": "867caf6e73049bf9fdced4e142926077c4879190055118b823da8b9061e3c08e",
       "manifest": {
         "kind": "ves-plugin",
         "manifestVersion": 1,
         "id": "mind-map-builder",
         "name": "Mind Map Builder",
         "version": "1.0.0",
-        "author": "Visual Explanation Studio",
+        "author": "Leklaro",
         "description": "Central topic with branch nodes arranged radially — edit the list in the source.",
         "permissions": [
           "objects:write",
@@ -146,7 +146,7 @@
       "id": "color-palette",
       "name": "Color Palette",
       "version": "1.0.0",
-      "author": "Visual Explanation Studio",
+      "author": "Leklaro",
       "description": "Generates a harmonious five-swatch palette; each click cycles hue and scheme.",
       "permissions": [
         "objects:write",
@@ -159,14 +159,14 @@
         "object-types"
       ],
       "icon": "🎨",
-      "sha256": "b744b26ad6ebb76424a79708e010792c6cfbd0717ab13138e5bdade777709338",
+      "sha256": "466250f302aaba6be0627207e9dcc8696ce978ab9b14159fe276c7565936b1c9",
       "manifest": {
         "kind": "ves-plugin",
         "manifestVersion": 1,
         "id": "color-palette",
         "name": "Color Palette",
         "version": "1.0.0",
-        "author": "Visual Explanation Studio",
+        "author": "Leklaro",
         "description": "Generates a harmonious five-swatch palette; each click cycles hue and scheme.",
         "permissions": [
           "objects:write",
@@ -180,7 +180,7 @@
       "id": "task-board",
       "name": "Task Board",
       "version": "1.0.0",
-      "author": "Visual Explanation Studio",
+      "author": "Leklaro",
       "description": "A checklist board card, plus a tool that turns selected notes into checklists.",
       "permissions": [
         "objects:read",
@@ -193,14 +193,14 @@
         "object-types"
       ],
       "icon": "🗂️",
-      "sha256": "c3f260b413ff0d6f924b78b546670a27f0f854a4718441fb4e3243810839ab54",
+      "sha256": "a67f05b7154a33e6e0b2a8b3c5ac667f2ae9913585fa4647f15efff470b48866",
       "manifest": {
         "kind": "ves-plugin",
         "manifestVersion": 1,
         "id": "task-board",
         "name": "Task Board",
         "version": "1.0.0",
-        "author": "Visual Explanation Studio",
+        "author": "Leklaro",
         "description": "A checklist board card, plus a tool that turns selected notes into checklists.",
         "permissions": [
           "objects:read",
@@ -214,7 +214,7 @@
       "id": "idea-dice",
       "name": "Idea Dice",
       "version": "1.0.0",
-      "author": "Visual Explanation Studio",
+      "author": "Leklaro",
       "description": "Rolls a random explain-it-as prompt card and counts your rolls.",
       "permissions": [
         "objects:write",
@@ -228,14 +228,14 @@
         "random"
       ],
       "icon": "🎲",
-      "sha256": "04bfbf76af3d5ecb12b5251f0447a12f3235308a16d579d09777a778d99ef4cd",
+      "sha256": "3963d323de82c752c9c357bcea79fdcbac7976f1b3b4ae2a3014124769937d1f",
       "manifest": {
         "kind": "ves-plugin",
         "manifestVersion": 1,
         "id": "idea-dice",
         "name": "Idea Dice",
         "version": "1.0.0",
-        "author": "Visual Explanation Studio",
+        "author": "Leklaro",
         "description": "Rolls a random explain-it-as prompt card and counts your rolls.",
         "permissions": [
           "objects:write",

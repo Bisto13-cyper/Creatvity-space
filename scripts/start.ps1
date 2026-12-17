@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Visual Explanation Studio - one-command setup + start (Windows).
+  Leklaro - one-command setup + start (Windows).
 
 .DESCRIPTION
   Starts the FastAPI backend (uvicorn, default :8000) and the Vite frontend
@@ -264,7 +264,7 @@ try {
     Wait-Healthy 'frontend' "http://127.0.0.1:$FrontendPort/" $FrontendProc 60
 
     Write-Host ''
-    Write-Info 'Visual Explanation Studio is running:'
+    Write-Info 'Leklaro is running:'
     Write-Host "    Frontend:  http://localhost:$FrontendPort"
     Write-Host "    Backend:   http://localhost:$BackendPort  (docs: /docs, health: /health)"
     Write-Host '    Press Ctrl+C to stop both.'

@@ -1,4 +1,9 @@
-# Visual Explanation Studio
+# Leklaro
+
+<img src="public/logo.svg" alt="Leklaro logo" width="96" height="96" />
+
+**Ideas, unfolded.** *(formerly Visual Explanation Studio — project format,
+storage keys, and `.ves.json` files are unchanged)*
 
 A programmable, local-first visual workspace for creating beautiful, structured,
 interactive explanations. Not just a whiteboard: users create **objects**,
@@ -16,13 +21,32 @@ Agent specification: [`AGENT.md`](AGENT.md) (internal). External AIs: send them 
 ### 📖 In-app Docs
 
 The toolbar **📖 Docs** tab (or `?`, or Ctrl/Cmd+K → *Docs: …*) opens a
-built-in manual covering **every feature**: 17 categories, 55 articles,
+built-in manual covering **every feature**: 17 categories, 56 articles,
 each with how-to steps, an example, tips/limits, live interactive demos
 (structures, toggles, animation presets, backgrounds, step-reveal), and
 **▶ Try it** buttons that close the docs and perform/open the real feature.
 Search inside docs with `/`. Content is data in `src/docs/content.ts`;
 **every feature ships with a docs entry** — `FEATURE_CHECKLIST` there is
 enforced by `tests/docs.test.ts`, so an undocumented feature fails tests.
+
+### ◆ Themes
+
+Three themes, switchable in **⋯ More → Theme** or via Ctrl/Cmd+K
+(*Theme: Leklaro / Dark / Light*), persisted per browser
+(`ves.theme.v1`) and applied before first paint:
+
+- **Leklaro** (default) — deep navy `#07182e`, blue `#1288c9`, cyan
+  `#22d3ee`, sampled from the logo (`public/logo.svg` — the exact artwork as an
+  embedded-WebP SVG tile, so the repo stays text-only; `public/favicon.svg`
+  is the small-size version).
+- **Dark** — neutral dark grays.
+- **Light** — white panels, dark text, blue accent.
+
+Implementation is CSS variables under `data-theme` on `<html>`
+(`src/core/theme.ts` is the registry); CodeMirror live-switches between
+One Dark and a light highlight style. Themes restyle app chrome only —
+page backgrounds and object colors are user content and never change.
+The Leklaro theme is the default regardless of OS light/dark setting.
 
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
@@ -784,7 +808,7 @@ pip install -r requirements-mcp.txt   # + requirements.txt for the HTTP API
 ```json
 {
   "mcpServers": {
-    "visual-explanation-studio": {
+    "leklaro": {
       "command": "/absolute/path/to/Creatvity-space/backend/.venv/bin/python",
       "args": ["/absolute/path/to/Creatvity-space/backend/mcp_server.py"],
       "env": { "VES_DB_PATH": "/absolute/path/to/Creatvity-space/backend/studio.db" }

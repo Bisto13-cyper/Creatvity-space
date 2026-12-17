@@ -44,12 +44,18 @@ import { apiEditorExtensions } from './apiCompletion';
  * they differ from the last value this editor emitted.
  */
 
-const appTheme = EditorView.theme(
+/* Editor follows the app theme (data-theme on <html>): One Dark for the
+   Leklaro/Dark themes, the default light highlight style for Light.
+   Chrome colors come from the same CSS variables as the rest of the UI. */
+const isLightTheme = () => document.documentElement.dataset.theme === 'light';
+
+const appTheme = (dark: boolean) => EditorView.theme(
   {
     '&': {
       height: '100%',
       fontSize: '13px',
       backgroundColor: 'transparent',
+      color: 'var(--code-text)',
     },
     '.cm-scroller': {
       fontFamily:
@@ -57,12 +63,14 @@ const appTheme = EditorView.theme(
       lineHeight: '1.55',
       overflow: 'auto',
     },
-    '.cm-content': { padding: '10px 0', caretColor: '#e8eaf6' },
+    '.cm-content': { padding: '10px 0', caretColor: 'var(--code-text)' },
     '.cm-gutters': {
       backgroundColor: 'transparent',
       borderRight: '1px solid var(--border)',
-      color: '#5b6178',
+      color: 'var(--code-muted)',
     },
+    '.cm-activeLine': { backgroundColor: 'var(--accent-softer)' },
+    '.cm-activeLineGutter': { backgroundColor: 'var(--accent-softer)' },
     '&.cm-focused': { outline: 'none' },
     '.cm-search': {
       backgroundColor: 'var(--panel-2)',
@@ -76,8 +84,11 @@ const appTheme = EditorView.theme(
       borderRadius: '6px',
     },
   },
-  { dark: true },
+  { dark },
 );
+
+const themeExtensions = () =>
+  isLightTheme() ? [appTheme(false)] : [oneDark, appTheme(true)];
 
 export function CmEditor(props: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -90,6 +101,7 @@ export function CmEditor(props: CodeEditorProps) {
   const readOnlyCompartment = useRef(new Compartment());
   const languageCompartment = useRef(new Compartment());
   const apiCompartment = useRef(new Compartment());
+  const themeCompartment = useRef(new Compartment());
 
   // Create the view once; compartments handle language/readOnly changes.
   useEffect(() => {
@@ -151,8 +163,7 @@ export function CmEditor(props: CodeEditorProps) {
           ...historyKeymap,
           indentWithTab,
         ]),
-        oneDark,
-        appTheme,
+        themeCompartment.current.of(themeExtensions()),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return;
           const next = update.state.doc.toString();
@@ -165,7 +176,19 @@ export function CmEditor(props: CodeEditorProps) {
     });
     const view = new EditorView({ state, parent: hostRef.current });
     viewRef.current = view;
+    // Live-switch with the app theme (⋯ More → Theme) without remounting,
+    // so undo history and cursor survive the switch.
+    const observer = new MutationObserver(() => {
+      view.dispatch({
+        effects: themeCompartment.current.reconfigure(themeExtensions()),
+      });
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
     return () => {
+      observer.disconnect();
       view.destroy();
       viewRef.current = null;
     };
