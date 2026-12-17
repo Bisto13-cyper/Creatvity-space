@@ -73,6 +73,7 @@ except ImportError:  # mcp SDK 1.x (FastMCP was renamed to MCPServer in 2.0)
 from mcp.types import ToolAnnotations  # noqa: E402
 
 from app import assets as asset_store  # noqa: E402
+from app import dommand as dommand_lang  # noqa: E402
 from app import mcp_auth  # noqa: E402
 from app import objects as domain  # noqa: E402
 from app import plugins as plugin_store  # noqa: E402
@@ -203,6 +204,22 @@ agreement, especially when an update expands permissions
 (`permissionChanges.added`). `set_plugin_enabled` toggles without
 uninstalling; `uninstall_plugin` needs admin scope + confirm=true.
 Plugin objects on pages survive uninstall as readable cards.
+
+## Dommand — build by commands (⌨️)
+Dommand is the studio's line-based command language (.dommand.txt /
+command.txt): `project "Name"`, `page "Intro" layout:flow bg:#0f172a`,
+`circle "Start" id:start`, `rect "Idea" right-of:start`,
+`connect start -> idea "becomes"`, `structure cycle "Plan"
+items:"A|B|C"`, `step "Beat" objects:start,idea`, toggles, animation,
+triggers, code blocks, note pages. Omit x:/y: and auto-layout
+(flow/grid/radial) places objects without overlap — prefer that when
+building blind. Fastest whole-project path: `validate_dommand` the
+script, fix line errors, then `build_from_dommand` creates it in the
+library in one call. `export_dommand` reads any project back as an
+editable script (round-trips). The user can also download AGENTS.md
+from the app (Export menu) and send it to any AI: it teaches the full
+Dommand grammar + a complete example, so an AI with no MCP access can
+reply with a .dommand.txt the user imports.
 
 ## Workflow
 1. `list_projects` / `search_library` to find relevant work.
@@ -1788,6 +1805,86 @@ def restore_backup(
             return {"performed": True, **store.restore_bundle(conn, bundle)}
 
     return _run(work)
+
+
+# --- Dommand (build by commands) ---------------------------------------------
+
+DommandScript = Annotated[
+    str,
+    Field(
+        description=(
+            "A complete Dommand script (.dommand.txt): line-based commands "
+            "like 'project \"Name\"', 'page \"Intro\" layout:flow', "
+            "'circle \"Start\" id:start', 'connect start -> idea'. "
+            "Omit x:/y: for auto-layout. See get_studio_guide."
+        )
+    ),
+]
+DOMMAND_MAX_CHARS = 2_000_000
+
+
+@server.tool(annotations=READ_ONLY)
+def validate_dommand(script: DommandScript) -> dict[str, Any]:
+    """Validate a Dommand script without creating anything.
+
+    Returns ok/errors/warnings with line numbers + did-you-mean
+    suggestions, and stats (pages/objects/connections/steps/structures).
+    Always validate before build_from_dommand when the script is long.
+    """
+    _require_scope("read", "validate_dommand")
+    if len(script) > DOMMAND_MAX_CHARS:
+        raise ToolError(f"Dommand script is too large (max {DOMMAND_MAX_CHARS} chars).")
+    return dommand_lang.validate_dommand(script)
+
+
+@server.tool(annotations=WRITE)
+def build_from_dommand(script: DommandScript) -> dict[str, Any]:
+    """Build a whole new project in the library from a Dommand script.
+
+    One call creates pages, objects, structures, connections, groups,
+    story steps, animation, triggers, code, and note pages. On any
+    error nothing is created and the line-numbered errors are returned
+    so you can fix and retry. The project appears in the app library.
+    """
+    _require_scope("write", "build_from_dommand")
+    if len(script) > DOMMAND_MAX_CHARS:
+        raise ToolError(f"Dommand script is too large (max {DOMMAND_MAX_CHARS} chars).")
+
+    def work() -> dict[str, Any]:
+        project, errors, warnings = dommand_lang.parse_dommand(script)
+        if project is None or errors:
+            return {
+                "performed": False,
+                "errors": errors,
+                "warnings": warnings,
+                "message": "Nothing was created. Fix the line errors and call again.",
+            }
+        with store.connect() as conn:
+            store.save_project(conn, project)
+        return {
+            "performed": True,
+            "project": domain.project_summary(project),
+            "warnings": warnings,
+        }
+
+    return _run(work)
+
+
+@server.tool(annotations=READ_ONLY)
+def export_dommand(project_id: ProjectId) -> dict[str, Any]:
+    """Export one project as a Dommand script (.dommand.txt / command.txt).
+
+    Faithful and editable: re-importing the script (app Import, or
+    build_from_dommand) rebuilds the project semantically. Use it to
+    read a project compactly, edit the text, and rebuild.
+    """
+    _require_scope("read", "export_dommand")
+
+    def work(project: dict[str, Any]) -> dict[str, Any]:
+        filename = f"{store.slugify(str(project.get('name') or 'project'))}.dommand.txt"
+        return {"filename": filename, "script": dommand_lang.project_to_dommand(project)}
+
+    return _read(project_id, work)
 
 
 # --- resources --------------------------------------------------------------

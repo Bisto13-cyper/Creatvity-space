@@ -578,7 +578,7 @@ last-writer-wins on `updatedAt`, tombstones for offline uninstalls).
 If you are connected through the studio's MCP server
 (`backend/mcp_server.py` — stdio, or streamable HTTP at `/mcp`), use its
 tools instead of hand-editing JSON: they enforce every rule in this file
-server-side. 47 tools; `get_project` summaries carry step/group counts
+server-side. 50 tools; `get_project` summaries carry step/group counts
 and page folders.
 
 - Start with `get_studio_guide` (or the `studio://guide` resource) if you
@@ -622,6 +622,22 @@ and page folders.
   refuse edits/deletion). `ungroup` dissolves a group without touching
   its objects, so it needs no confirm. Locked objects cannot be
   regrouped.
+- Dommand (⌨️ build by commands): `validate_dommand` (read; line errors +
+  stats, creates nothing), `build_from_dommand` (write; a whole project
+  from one .dommand.txt script — errors create nothing, fix and retry),
+  `export_dommand` (read; project → editable script, round-trips).
+  Grammar source of truth: `DOMMAND_GRAMMAR_REFERENCE` in
+  `src/core/dommand.ts`, mirrored by `backend/app/dommand.py`. Prefer
+  auto-layout (`layout:flow/grid/radial`, omit x/y) when building blind.
+  **AGENTS.md** (plural, repo root + in-app download) is the generated
+  external-AI guide embedding that grammar + a test-proven example —
+  regenerate with `node scripts/generate-agents-md.mjs` after grammar
+  changes; never hand-edit it. This file (AGENT.md, singular) is the
+  internal contributor/agent guide.
+- File import: PDF (pdf.js lazy chunk; grid/page-per-page/text-only +
+  text-layer note) and HTML (sanitizing pure-TS converter, scripts
+  stripped, never executed) live in `src/core/pdfImport.ts` +
+  `src/core/fileImport.ts`; both add pages as one undoable step.
 - Plugins: `list_plugins` (read; installed records + bundled catalog),
   `install_plugin` (write; manifest validated + checksum-verified
   server-side — the user still reviews permissions in the app before

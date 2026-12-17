@@ -670,3 +670,8 @@ Do not start by collecting dozens of tools before establishing:
 - A dependable save-and-load workflow.
 
 This foundation will help prevent the project from becoming a collection of disconnected features.
+
+
+## Dommand, file import & AGENTS.md (landed)
+
+Dommand command language (build by commands, command.txt round-trip export), PDF/HTML import, downloadable AGENTS.md for external AIs, and MCP Dommand tools (50 tools total) have landed. See README section “⌨️ Dommand, PDF/HTML import & AGENTS.md for any AI”.

@@ -9,14 +9,14 @@ projects through documented APIs.
 **Core principle: everything is an object.**
 
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
-Agent specification: [`AGENT.md`](AGENT.md).
+Agent specification: [`AGENT.md`](AGENT.md) (internal). External AIs: send them [`AGENTS.md`](AGENTS.md) — generated, downloadable in-app — and they can build projects blind via Dommand commands.
 
 ## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server (stdio + authenticated HTTP, story/group tools) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots) + image upload & asset management + page design (backgrounds, page folders, note pages) + usability (dock/float/hide/resize panels, tablet touch, wheel/pinch zoom, command palette) + 🎨 Customization Structure Builder (13 diagram-in-one-object structures incl. interactive toggles)
 
 ### 📖 In-app Docs
 
 The toolbar **📖 Docs** tab (or `?`, or Ctrl/Cmd+K → *Docs: …*) opens a
-built-in manual covering **every feature**: 16 categories, 51 articles,
+built-in manual covering **every feature**: 17 categories, 55 articles,
 each with how-to steps, an example, tips/limits, live interactive demos
 (structures, toggles, animation presets, backgrounds, step-reveal), and
 **▶ Try it** buttons that close the docs and perform/open the real feature.
@@ -409,6 +409,55 @@ expose `kind`, `groupId`/`groupName`, `background`, and capped read-only
   snapshotted first, so you can come back) or delete. Quota errors shed
   the oldest snapshots instead of failing.
 
+### ⌨️ Dommand, PDF/HTML import & AGENTS.md for any AI
+
+- **Dommand 😂 — build by commands:** toolbar **⌨️ Dommand** opens a panel
+  where a line-based command language builds whole projects:
+  `project "My Lesson"`, `page "Intro" layout:flow bg:#0f172a`,
+  `circle "Start" id:start`, `rect "Idea" right-of:start gap:60`,
+  `connect start -> idea "becomes"`,
+  `structure cycle "Plan" items:"Learn|Build|Present"`,
+  `step "Beat" objects:start,idea` — plus toggles, groups, portals, note
+  pages, backgrounds, page folders, animation/keyframes/triggers, and
+  code blocks. Omit `x:`/`y:` and **auto-layout** (flow/grid/radial +
+  `right-of:`/`below:`) places objects without overlap, so nobody has to
+  compute coordinates. Validate shows line-numbered errors with
+  did-you-mean (click to jump); Build as new project / add pages to
+  current / replace (snapshot first). Examples included (German A1 lesson,
+  internet diagram, structures showcase). Parser/serializer:
+  `src/core/dommand.ts` (+ Python mirror `backend/app/dommand.py` for MCP).
+- **Export command.txt:** ⬇ Export → **⌨️ Dommand command.txt** writes any
+  project as a faithful `.dommand.txt`; re-importing (Import button,
+  drag-and-drop, or the Dommand panel) rebuilds it — pages, structures,
+  steps, animation, triggers, code, drawings, plugin cards, unknown
+  properties via a documented `props-json` escape hatch. Uploaded images
+  stay `asset:<id>` references into your library.
+- **🤖 AGENTS.md for AI:** ⬇ Export → **Download AGENTS.md for AI** (also in
+  the Dommand panel / Ctrl+K). Send it to any AI and it can build a
+  complete project **without seeing the screen**: full Dommand grammar
+  (generated from the parser's own reference, so it cannot drift), a
+  complete example script (test-proven to build), project JSON summary,
+  and MCP setup. It replies with one `.dommand.txt` you import — or, with
+  MCP connected, builds directly via `build_from_dommand`. Repo-root
+  `AGENTS.md` is the same generated file
+  (`node scripts/generate-agents-md.mjs`, `--check` guards staleness);
+  `AGENT.md` (singular) remains the internal contributor guide.
+- **📕 PDF import:** drag a `.pdf` anywhere or use Import. Pages render via
+  pdf.js (lazy chunk, never in the main bundle) as a **grid** on one canvas
+  page, **one studio page per PDF page**, or **text-only**; the text layer
+  can also extract into a Markdown note page. Quality + max-pages (default
+  cap 50) options, progress + cancel. Page images go to the asset library
+  when the backend runs; offline they embed as data URLs with a size
+  warning. Scanned PDFs (no text layer) import as images and say so.
+  Embedded PDF scripts never run.
+- **🌐 HTML import:** `.html`/`.htm` converts to a Markdown note page
+  (headings, lists, links, code, quotes, tables) with an optional images
+  page. A pure-TS sanitizing parser strips scripts/styles/forms/handlers
+  and allowlists URLs — imported HTML **never executes**; layout/CSS
+  fidelity is intentionally not preserved.
+- Both add pages to the current project as **one undoable step**, or open
+  as a new project (snapshot first), with a summary report.
+
 ### Images & assets
 
 Images are first-class library assets, not just URLs:
@@ -693,7 +742,7 @@ an agent edits it you get the usual conflict banner instead of a silent
 overwrite. Two transports: **stdio** (default, trusted local) and
 **streamable HTTP** (bearer-token auth with scopes).
 
-**47 tools**, grouped: guide (`get_studio_guide`), projects
+**50 tools**, grouped: guide (`get_studio_guide`), projects
 (list/get/create/rename/delete), pages (list/get/create/update/rename/
 delete, nesting, backgrounds, note pages included), page folders
 (list/create/update/delete — delete ungroups, admin + confirm), objects (list/get/create/update/delete), batch
@@ -709,7 +758,7 @@ ungroup is non-destructive, no confirm), `search_library`,
 the UI; `delete_asset` — admin + confirm, reports references first), and plugins
 (`list_plugins`, `install_plugin`, `set_plugin_enabled`,
 `uninstall_plugin` — admin + confirm; installed records + the bundled
-marketplace catalog, same validation/checksums as the UI).
+marketplace catalog, same validation/checksums as the UI), and Dommand (`validate_dommand`, `build_from_dommand` — whole project from a command script in one call; `export_dommand` — project back to editable .dommand.txt).
 Resources:
 `studio://guide`, `studio://projects`, `studio://projects/{id}`.
 `get_project` summaries include step/group counts.

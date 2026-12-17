@@ -38,6 +38,7 @@ EXPECTED_TOOLS = {
     "list_plugins", "install_plugin", "uninstall_plugin", "set_plugin_enabled",
     "get_page", "update_page", "list_page_groups", "create_page_group",
     "update_page_group", "delete_page_group",
+    "validate_dommand", "build_from_dommand", "export_dommand",
 }
 
 
@@ -645,3 +646,35 @@ def test_asset_tools_scope_gating(tmp_path: Path) -> None:
         assert 'requires the "admin" scope' in msg
 
     run_scenario(tmp_path, scenario, extra_env={"VES_MCP_SCOPE": "read"})
+
+
+def test_dommand_tools_round_trip(tmp_path: Path) -> None:
+    script = (
+        'project "Dommand MCP"\n'
+        'page "Intro" layout:flow bg:#0f172a pattern:dots\n'
+        'circle "Start" id:start fill:#2563eb\n'
+        'rect "Idea" id:idea right-of:start gap:60\n'
+        'connect start -> idea "becomes"\n'
+        'structure cycle "Plan" items:"Learn|Build|Present" reveal:stagger:250:fade\n'
+        'step "Beat" objects:start,idea\n'
+    )
+
+    async def scenario(session: ClientSession) -> None:
+        bad = await call(session, "validate_dommand", {"script": 'circl "Oops"'})
+        assert bad["ok"] is False and bad["errors"][0]["line"] == 1
+        good = await call(session, "validate_dommand", {"script": script})
+        assert good["ok"] is True and good["stats"]["objects"] >= 3
+        built = await call(session, "build_from_dommand", {"script": script})
+        assert built["performed"] is True
+        project_id = built["project"]["id"]
+        exported = await call(session, "export_dommand", {"project_id": project_id})
+        assert exported["filename"].endswith(".dommand.txt")
+        assert 'project "Dommand MCP"' in exported["script"]
+        again = await call(session, "validate_dommand", {"script": exported["script"]})
+        assert again["ok"] is True, again["errors"]
+        failed = await call(
+            session, "build_from_dommand", {"script": 'page "P"\nconnect a -> b'}
+        )
+        assert failed["performed"] is False and failed["errors"]
+
+    run_scenario(tmp_path, scenario)

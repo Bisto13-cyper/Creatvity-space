@@ -34,6 +34,8 @@ export type TryItActionId =
   | 'backup'
   | 'import'
   | 'zoom-fit'
+  | 'open-dommand'
+  | 'download-agents'
   | 'reset-layout';
 
 export const TRY_IT_ACTIONS: TryItActionId[] = [
@@ -41,7 +43,7 @@ export const TRY_IT_ACTIONS: TryItActionId[] = [
   'open-customization', 'insert-cycle', 'insert-toggles', 'open-timeline',
   'open-assets', 'search', 'commands', 'open-code', 'open-plugins',
   'open-marketplace', 'open-library', 'export-json', 'backup', 'import',
-  'zoom-fit', 'reset-layout',
+  'zoom-fit', 'open-dommand', 'download-agents', 'reset-layout',
 ];
 
 export interface DocsCategory {
@@ -82,6 +84,7 @@ export const DOCS_CATEGORIES: DocsCategory[] = [
   { id: 'plugins', icon: '🧩', title: 'Plugins & marketplace', blurb: 'Install, update, publish sandboxed extensions.' },
   { id: 'library', icon: '📚', title: 'Library, sync & files', blurb: 'Local-first sync, import/export, backup, snapshots.' },
   { id: 'panels-tablet', icon: '📱', title: 'Panels, tablet & zoom', blurb: 'Dock/float panels, touch, pinch and wheel zoom.' },
+  { id: 'dommand', icon: '⌨️', title: 'Dommand & file import', blurb: 'Build by commands; import PDF/HTML; AGENTS.md for any AI.' },
   { id: 'agents-mcp', icon: '🤖', title: 'Agents & MCP', blurb: 'Let an AI agent build in your library.' },
   { id: 'shortcuts', icon: '⌨️', title: 'Keyboard shortcuts', blurb: 'Every shortcut, one table.' },
   { id: 'troubleshooting', icon: '🛟', title: 'Troubleshooting & FAQ', blurb: 'Offline backend, conflicts, placeholders, resets.' },
@@ -104,7 +107,8 @@ export const FEATURE_CHECKLIST: string[] = [
   'images-assets', 'search', 'command-palette',
   'code-studio', 'studio-api', 'code-triggers-security',
   'plugins-basics', 'marketplace', 'publish-plugin', 'plugin-examples',
-  'sync-library', 'import-export', 'backup-snapshots',
+  'sync-library', 'import-export', 'backup-snapshots', 'pdf-html-import',
+  'dommand-commands', 'dommand-export', 'agents-md-download',
   'panels', 'tablet-touch', 'zoom-gestures',
   'mcp-connect', 'mcp-tools-scopes', 'keyboard-shortcuts', 'faq',
 ];
@@ -412,7 +416,7 @@ export const DOCS_ARTICLES: DocsArticle[] = [
     example: 'Stop the backend, keep editing, restart it — pending changes flush automatically.',
     tryIt: { action: 'open-library', label: '📚 Open Library' }, related: ['backup-snapshots', 'faq'] }),
   a({ id: 'import-export', category: 'library', icon: '⬇', title: 'Import & export',
-    keywords: 'import export json svg png markdown drag drop validation report copy replace',
+    keywords: 'import export json svg png markdown pdf html dommand command txt drag drop validation report copy replace',
     summary: 'Export project JSON (dated filename), page SVG/PNG (images embedded), note Markdown, or a full library backup. Import validates first and reports every repair; collisions default to Import as copy.',
     steps: ['⬇ Export menu picks the format.', 'Import via toolbar or drag a .json anywhere onto the app.', 'Read the validation report; hard errors change nothing.'],
     example: 'Re-import your own export: the collision flow offers a copy instead of overwriting.',
@@ -445,6 +449,38 @@ export const DOCS_ARTICLES: DocsArticle[] = [
     example: 'Pinch into the DNS portal, double-tap it to dive, Alt+← (or breadcrumb) to return.',
     tryIt: { action: 'zoom-fit', label: '⛶ Zoom to fit' }, related: ['tablet-touch'] }),
 
+
+  /* ---------------- Dommand & file import ---------------- */
+  a({ id: 'pdf-html-import', category: 'dommand', icon: '📕', title: 'Import PDF & HTML files',
+    keywords: 'pdf html htm import document pages text layer scan convert markdown',
+    summary: 'Drop a .pdf or .html anywhere (or use Import): PDFs render page images via pdf.js with grid / page-per-page / text-only modes plus optional text-layer extraction to a note page; HTML converts safely to a Markdown note page with scripts stripped — imported files never execute.',
+    steps: ['Drag a .pdf/.html onto the app, or Import and pick it.', 'PDF: choose grid, one studio page per PDF page, or text-only; set quality and max pages (default cap 50); watch progress, cancel any time.', 'HTML: optionally also place its images as image objects.', 'Pages add to the current project as one undoable step, or open as a new project.'],
+    example: 'Import a 12-page lecture PDF as a grid, keep the extracted text note beside it, then draw annotations over the page images and present.',
+    tips: ['Scanned PDFs have no text layer — they import as images only, and the summary says so.', 'Offline, PDF page images embed as data URLs; long PDFs make big projects. With the backend up they live in the asset library.', 'HTML layout/CSS is not preserved — content becomes clean Markdown.'],
+    tryIt: { action: 'import', label: '⬆ Import a PDF / HTML file' }, related: ['import-export', 'note-pages'] }),
+  a({ id: 'dommand-commands', category: 'dommand', icon: '⌨️', title: 'Dommand — build by commands 😂',
+    keywords: 'dommand commands dsl script build text circle rect structure connect step layout auto',
+    summary: 'Dommand is a friendly line-based command language that builds whole projects: project/page/object/structure/connect/step lines, # comments, quoted labels, key:value props — and auto-layout (layout:flow/grid/radial, right-of:/below:) so nobody, human or AI, must compute coordinates.',
+    steps: ['Toolbar ⌨️ Dommand (or Ctrl+K → Open Dommand). Load an example to see the shape.', 'Write commands; Validate shows line-numbered errors with did-you-mean — click an error to jump to its line.', 'Build as a new project, add pages to the current one, or replace it (snapshot first). Ctrl/Cmd+Enter builds.', 'Import a .dommand.txt / command.txt file from the panel, the Import button, or drag-and-drop.'],
+    example: 'page "Intro" layout:flow, then circle "Start" id:start, rect "Idea" right-of:start, connect start -> idea — a connected diagram with zero coordinates.',
+    code: 'project "My Lesson"\npage "Intro" layout:flow bg:#0f172a pattern:dots\ntext "Hello!" id:title size:44\ncircle "Start" id:start fill:#2563eb\nrect "Idea" id:idea right-of:start gap:60\nconnect start -> idea "becomes"\nstructure cycle "Plan" items:"Learn|Build|Present"\nstep "The idea" objects:title,start,idea',
+    tips: ['Name objects with id: and reference ids everywhere (connect/step/group/trigger).', 'Structures, toggles, animation, keyframes, triggers, code blocks, portals, note pages, backgrounds, and page folders all have commands — see AGENTS.md for the full grammar.'],
+    tryIt: { action: 'open-dommand', label: '⌨️ Open Dommand' }, related: ['dommand-export', 'agents-md-download'] }),
+  a({ id: 'dommand-export', category: 'dommand', icon: '⬇', title: 'Export command.txt (Dommand round-trip)',
+    keywords: 'dommand export command txt round trip serialize script download',
+    summary: 'Any project exports as a faithful .dommand.txt (command.txt): pages, nesting, folders, backgrounds, objects, drawings, structures, connections, groups, steps, animation, triggers, code, and note pages — re-importing rebuilds the same project.',
+    steps: ['⬇ Export → Dommand command.txt, or ⌨️ Dommand → Export command.txt.', 'Edit the text anywhere, or send it to an AI to modify.', 'Re-import via Import, drag-and-drop, or the Dommand panel; build as new/add/replace.'],
+    example: 'Export the sample project, change one label in a text editor, re-import as a new project — everything else, including story steps and toggles, survives.',
+    tips: ['Uploaded images export as asset:<id> references — they resolve against your asset library, not inside the text file.', 'Unknown object properties ride along in a props-json escape hatch so nothing is silently lost.'],
+    tryIt: { action: 'open-dommand', label: '⌨️ Open Dommand to export' }, related: ['dommand-commands', 'import-export'] }),
+  a({ id: 'agents-md-download', category: 'dommand', icon: '🤖', title: 'AGENTS.md — send it to any AI',
+    keywords: 'agents md ai download chatgpt claude gemini blind build dommand instructions',
+    summary: 'Download AGENTS.md and send it to any AI: it teaches the full Dommand grammar with a complete example, the project JSON shape, and MCP setup — so the AI can build a whole project without seeing your screen and hand you back a .dommand.txt to import.',
+    steps: ['⬇ Export → Download AGENTS.md for AI (also in ⌨️ Dommand and Ctrl+K).', 'Send the file to your AI and describe the project you want.', 'Save its reply script as something.dommand.txt and import it — or, with MCP connected, it builds directly via build_from_dommand.'],
+    example: '“Here is AGENTS.md. Build a German A1 lesson on sein/haben with toggles and a quiz step.” → one Dommand script → Import → Present.',
+    tips: ['AGENTS.md is generated from the same grammar the parser uses, and its embedded example is test-proven to build — it cannot drift.', 'Repo root AGENTS.md is the same file; AGENT.md (singular) is the internal contributor guide.'],
+    tryIt: { action: 'download-agents', label: '🤖 Download AGENTS.md' }, related: ['dommand-commands', 'mcp-connect'] }),
+
   /* ---------------- Agents & MCP ---------------- */
   a({ id: 'mcp-connect', category: 'agents-mcp', icon: '🤖', title: 'Connect an AI agent (MCP)',
     keywords: 'mcp agent claude connect stdio config model context protocol',
@@ -455,7 +491,7 @@ export const DOCS_ARTICLES: DocsArticle[] = [
     related: ['mcp-tools-scopes'] }),
   a({ id: 'mcp-tools-scopes', category: 'agents-mcp', icon: '🔐', title: 'MCP tools, scopes & HTTP auth',
     keywords: 'mcp tools scopes read write admin token http bearer rate limit confirm delete',
-    summary: '47 tools: projects, pages/folders, objects, diagrams, connections, steps, groups, search, export/backup, assets, plugins. Destructive tools need confirm=true; HTTP needs bearer tokens with read < write < admin scopes.',
+    summary: '50 tools: projects, pages/folders, objects, diagrams, connections, steps, groups, search, export/backup, assets, plugins, Dommand build/export/validate. Destructive tools need confirm=true; HTTP needs bearer tokens with read < write < admin scopes.',
     steps: ['Stdio is trusted-local; --scope read narrows one agent to read-only.', 'HTTP: set VES_MCP_TOKENS, run --transport http; it refuses to start without tokens.', 'Clients send Authorization: Bearer <token>; insufficient scope errors name the required scope.'],
     example: 'Give a research agent a read token, a builder agent write, keep admin for yourself. Never expose the port raw — TLS at a proxy.',
     table: { head: ['Scope', 'Allows'], rows: [

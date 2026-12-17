@@ -93,7 +93,7 @@ assetsDeduped, assetsSkipped, assetIdMap}`.
 ## MCP server (agents)
 
 `mcp_server.py` exposes the library to AI agents over the Model Context
-Protocol (official `mcp` SDK): 47 tools (projects, nested pages,
+Protocol (official `mcp` SDK): 50 tools (projects, nested pages,
 page backgrounds/folders/note pages,
 objects — incl. `structure` diagram objects via a `structure` config
 param on `create_object`/`update_object` (13 kinds: cycle, flow,
@@ -176,3 +176,5 @@ node scripts/generate-plugin-catalog.mjs --check   # fail if stale
 
 Registry format, trust model, publishing guide, and the future signing
 design are in `../docs/PLUGIN-MARKETPLACE.md`.
+
+Dommand tools: `validate_dommand` (read), `build_from_dommand` (write; whole project from a .dommand.txt script, errors create nothing), `export_dommand` (read; project → editable script). Parser/serializer in `app/dommand.py`, mirroring the frontend grammar in `src/core/dommand.ts` / AGENTS.md.

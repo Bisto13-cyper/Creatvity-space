@@ -42,6 +42,23 @@ import {
 } from './core/structureConvert';
 import { AssetsModal } from './components/AssetsModal';
 import { DocsView } from './components/DocsView';
+import { DommandPanel, type DommandApplyMode } from './components/DommandPanel';
+import {
+  FileImportModal,
+  type HtmlImportChoices,
+  type PdfImportChoices,
+} from './components/FileImportModal';
+import { projectToDommand } from './core/dommand';
+import { buildAgentsMd } from './core/agentsMd';
+import { appendImportedPages, mergeDommandProject } from './core/dommandApply';
+import {
+  htmlToMarkdown,
+  isDommandFile,
+  isHtmlFile,
+  isPdfFile,
+  layoutPdfPages,
+  pdfTextItemsToMarkdown,
+} from './core/fileImport';
 import { DOCS_ARTICLES, type TryItActionId } from './docs/content';
 import { defaultStructure } from './core/structures';
 import { api, ApiError } from './core/api';
@@ -264,6 +281,10 @@ export default function App() {
   /** 📖 Docs overlay: article id when open, null closed. Project state is
    *  untouched underneath, so closing returns exactly where you were. */
   const [docsArticleId, setDocsArticleId] = useState<string | null>(null);
+  /** ⌨️ Dommand panel + 📕/🌐 PDF/HTML import dialog. */
+  const [dommandOpen, setDommandOpen] = useState(false);
+  const [dommandInitial, setDommandInitial] = useState<string | null>(null);
+  const [fileImport, setFileImport] = useState<{ file: File; kind: 'pdf' | 'html' } | null>(null);
   /** 🎨 Customization builder: null closed; editingId set when editing an
    *  existing structure object. nonce remounts the window per open. */
   const [builder, setBuilder] = useState<{
@@ -2669,6 +2690,212 @@ export default function App() {
     );
   };
 
+  /** ⌨️ Export the whole project as a Dommand command.txt (round-trips). */
+  const exportDommandTxt = () => {
+    setExportMenuOpen(false);
+    const slug =
+      project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'project';
+    downloadBlob(
+      new Blob([projectToDommand(project)], { type: 'text/plain' }),
+      `${slug}.dommand.txt`,
+    );
+    setSearchNote('⌨️ Exported command.txt — re-import it any time to rebuild this project, or send it to an AI to edit.');
+  };
+
+  /** 🤖 Download AGENTS.md: send it to any AI and it can build blind. */
+  const downloadAgentsMd = () => {
+    setExportMenuOpen(false);
+    downloadBlob(new Blob([buildAgentsMd()], { type: 'text/markdown' }), 'AGENTS.md');
+    setSearchNote('🤖 AGENTS.md downloaded — send it to any AI, describe your project, and import the .dommand.txt it replies with.');
+  };
+
+  const openDommand = (initialScript: string | null = null) => {
+    setDommandInitial(initialScript);
+    setDommandOpen(true);
+  };
+
+  /** Apply a Dommand build: new project / add pages / replace (snapshot). */
+  const buildFromDommand = (built: Project, mode: DommandApplyMode) => {
+    const validated = validateProjectDetailed(built);
+    const finalProject = validated.project ?? built;
+    if (mode === 'add') {
+      const merged = mergeDommandProject(projectRef.current, finalProject);
+      store.commit(merged);
+      setSearchNote(
+        `⌨️ Dommand added ${finalProject.pages.length} page(s) to “${projectRef.current.name}” — Ctrl+Z undoes it as one step.`,
+      );
+    } else {
+      snapshots.takeSnapshot(mode === 'replace' ? 'before-dommand-replace' : 'before-dommand-new');
+      store.loadProject(finalProject);
+      setSearchNote(
+        `⌨️ Dommand built “${finalProject.name}” — ${finalProject.pages.length} page(s). Snapshot of the previous project is in 📚 Library.`,
+      );
+    }
+    clearSelection();
+    setView({ x: 40, y: 30, scale: 1 });
+    setDommandOpen(false);
+  };
+
+  /** Finish a PDF/HTML import: add pages (one undo) or open as new project. */
+  const finishFileImport = (
+    title: string,
+    pages: Page[],
+    asNewProject: boolean,
+    lines: string[],
+    warnings: string[],
+  ) => {
+    if (asNewProject) {
+      snapshots.takeSnapshot('before-file-import');
+      const fresh = createProject(title);
+      fresh.pages = pages;
+      fresh.activePageId = pages[0]?.id ?? fresh.activePageId;
+      store.loadProject(fresh);
+    } else {
+      store.commit(appendImportedPages(projectRef.current, pages));
+    }
+    clearSelection();
+    setView({ x: 40, y: 30, scale: 1 });
+    setImportReport({
+      title: `⬆ Imported “${title}”`,
+      lines,
+      warnings,
+      errors: [],
+      actions: [],
+    });
+  };
+
+  const handlePdfImport = async (
+    choices: PdfImportChoices,
+    onProgress: (done: number, total: number) => void,
+    signal: AbortSignal,
+  ) => {
+    const file = fileImport?.file;
+    if (!file) return;
+    const { importPdfFile, blobToDataUrl } = await import('./core/pdfImport');
+    const result = await importPdfFile(
+      file,
+      { maxPages: choices.maxPages, quality: choices.quality, textOnly: choices.mode === 'text-only' },
+      onProgress,
+      signal,
+    );
+    const warnings = [...result.warnings];
+    const pages: Page[] = [];
+    let embeddedBytes = 0;
+    let uploaded = 0;
+    const srcFor = async (blob: Blob, pageNumber: number): Promise<string> => {
+      try {
+        const asset = await api.uploadAsset(blob, `${result.title} p${pageNumber}.jpg`);
+        uploaded += 1;
+        setImageEpoch((n) => n + 1);
+        return `asset:${asset.id}`;
+      } catch {
+        embeddedBytes += blob.size;
+        return blobToDataUrl(blob);
+      }
+    };
+    if (choices.mode === 'grid') {
+      const layout = layoutPdfPages(
+        result.pages.map((pg) => ({ width: pg.width, height: pg.height })),
+        'grid',
+      );
+      const canvasPage = createPage(result.title);
+      for (const [i, pg] of result.pages.entries()) {
+        if (!pg.blob) continue;
+        const box = layout[i] ?? { x: 60 + i * 40, y: 60 + i * 40, width: 520, height: 680 };
+        canvasPage.objects.push(
+          createObject('image', { x: box.x, y: box.y }, {
+            size: { width: box.width, height: box.height },
+            properties: {
+              src: await srcFor(pg.blob, pg.pageNumber),
+              alt: `${result.title} — page ${pg.pageNumber}`,
+              text: `Page ${pg.pageNumber}`,
+            },
+          }),
+        );
+      }
+      pages.push(canvasPage);
+    } else if (choices.mode === 'page-per-page') {
+      for (const pg of result.pages) {
+        if (!pg.blob) continue;
+        const studioPage = createPage(`${result.title} · p${pg.pageNumber}`);
+        const width = 760;
+        const height = Math.round((width * pg.height) / Math.max(1, pg.width));
+        studioPage.objects.push(
+          createObject('image', { x: 60, y: 60 }, {
+            size: { width, height },
+            properties: {
+              src: await srcFor(pg.blob, pg.pageNumber),
+              alt: `${result.title} — page ${pg.pageNumber}`,
+              text: `Page ${pg.pageNumber}`,
+            },
+          }),
+        );
+        pages.push(studioPage);
+      }
+    }
+    const hasText = result.pages.some((pg) => pg.text.trim().length > 0);
+    if ((choices.mode === 'text-only' || choices.includeText) && hasText) {
+      pages.push(
+        createPage(`${result.title} (text)`, null, {
+          kind: 'document',
+          markdown: pdfTextItemsToMarkdown(
+            result.pages.map((pg) => ({ pageNumber: pg.pageNumber, text: pg.text })),
+            { title: result.title },
+          ),
+        }),
+      );
+    } else if (choices.mode === 'text-only' && !hasText) {
+      pages.push(
+        createPage(`${result.title} (text)`, null, {
+          kind: 'document',
+          markdown: `# ${result.title}\n\n_No text layer was found in this PDF (it looks scanned). Re-import with page images to see the pages._`,
+        }),
+      );
+    }
+    if (embeddedBytes > 0) {
+      warnings.push(
+        `Backend unavailable, so page images embedded as data URLs (${(embeddedBytes / 1048576).toFixed(1)} MB) — the project file will be large. Start the backend and re-import to store them in the asset library.`,
+      );
+    }
+    finishFileImport(result.title, pages, choices.asNewProject, [
+      `${result.pages.length} of ${result.totalPages} PDF page(s) imported as ${pages.length} studio page(s)${uploaded ? `; ${uploaded} page image(s) in the asset library` : ''}.`,
+      choices.asNewProject
+        ? 'Opened as a new project (previous project snapshotted).'
+        : 'Added to the current project — Ctrl+Z undoes the whole import.',
+    ], warnings);
+  };
+
+  const handleHtmlImport = async (choices: HtmlImportChoices) => {
+    const file = fileImport?.file;
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      throw new Error('That HTML file is over 10 MB — too large to import safely.');
+    }
+    const converted = htmlToMarkdown(await file.text());
+    const title = converted.title || file.name.replace(/\.html?$/i, '') || 'Imported HTML';
+    const pages: Page[] = [
+      createPage(title, null, { kind: 'document', markdown: converted.markdown }),
+    ];
+    if (choices.includeImages && converted.images.length > 0) {
+      const imagesPage = createPage(`${title} (images)`);
+      converted.images.slice(0, 60).forEach((img, i) => {
+        imagesPage.objects.push(
+          createObject('image', { x: 60 + (i % 3) * 380, y: 60 + Math.floor(i / 3) * 320 }, {
+            size: { width: 340, height: 260 },
+            properties: { src: img.src, alt: img.alt, text: img.alt },
+          }),
+        );
+      });
+      pages.push(imagesPage);
+    }
+    finishFileImport(title, pages, choices.asNewProject, [
+      `Converted to a Markdown note page${pages.length > 1 ? ` plus ${Math.min(60, converted.images.length)} image object(s)` : ''}. Scripts and handlers were stripped; nothing executed.`,
+      choices.asNewProject
+        ? 'Opened as a new project (previous project snapshotted).'
+        : 'Added to the current project — Ctrl+Z undoes the whole import.',
+    ], converted.warnings);
+  };
+
   /** Page SVG with image bytes embedded (assets + fetchable URLs) so the
    *  file is self-contained; failures export as labeled placeholders. */
   const buildExportSvg = async (): Promise<string> => {
@@ -2870,6 +3097,19 @@ export default function App() {
    * nothing.
    */
   const importFile = async (file: File) => {
+    if (isPdfFile(file)) {
+      setFileImport({ file, kind: 'pdf' });
+      return;
+    }
+    if (isHtmlFile(file)) {
+      setFileImport({ file, kind: 'html' });
+      return;
+    }
+    if (isDommandFile(file) || /\.txt$/i.test(file.name)) {
+      openDommand(await file.text());
+      setSearchNote(`⌨️ Loaded “${file.name}” into Dommand — Validate, then Build.`);
+      return;
+    }
     let raw: unknown;
     try {
       raw = JSON.parse(await file.text());
@@ -3309,6 +3549,8 @@ export default function App() {
       case 'backup': void backupLibrary(); break;
       case 'import': fileRef.current?.click(); break;
       case 'zoom-fit': zoomFit(); break;
+      case 'open-dommand': openDommand(); break;
+      case 'download-agents': downloadAgentsMd(); break;
       case 'reset-layout': resetLayout(); break;
     }
   };
@@ -3363,7 +3605,10 @@ export default function App() {
     { id: 'undo', title: 'Undo', icon: '↩', keywords: 'revert back', shortcut: 'Ctrl+Z', disabledReason: store.canUndo ? null : 'Nothing to undo', run: store.undo },
     { id: 'redo', title: 'Redo', icon: '↪', keywords: 'reapply forward', shortcut: 'Ctrl+Shift+Z', disabledReason: store.canRedo ? null : 'Nothing to redo', run: store.redo },
     { id: 'save', title: 'Save project', icon: '💾', keywords: 'sync library persist', run: saveNow },
-    { id: 'import', title: 'Import project / restore backup…', icon: '⬆', keywords: 'open load file json', run: () => fileRef.current?.click() },
+    { id: 'import', title: 'Import project / PDF / HTML / Dommand / backup…', icon: '⬆', keywords: 'open load file json pdf html dommand command txt', run: () => fileRef.current?.click() },
+    { id: 'open-dommand', title: 'Open Dommand (build by commands)', icon: '⌨️', keywords: 'dommand commands dsl script build text circle structure', run: () => openDommand() },
+    { id: 'export-dommand', title: 'Export Dommand command.txt', icon: '⌨️', keywords: 'dommand command txt download script round trip', run: exportDommandTxt },
+    { id: 'download-agents', title: 'Download AGENTS.md for AI', icon: '🤖', keywords: 'agents ai chatgpt claude dommand blind build instructions', run: downloadAgentsMd },
     { id: 'search', title: 'Search objects, pages & notes…', icon: '🔍', keywords: 'find jump goto', shortcut: 'Ctrl+K', run: () => openSearch('') },
     { id: 'open-docs', title: 'Open docs (help for every feature)', icon: '📖', keywords: 'docs help guide manual how to tutorial learn', shortcut: '?', run: () => setDocsArticleId('welcome-tour') },
     ...DOCS_ARTICLES.map((article) => ({
@@ -3762,6 +4007,13 @@ export default function App() {
               📖 Docs
             </button>
             <button
+              className={`btn ${dommandOpen ? 'is-active' : ''}`}
+              onClick={() => openDommand()}
+              title="⌨️ Dommand — build a project by writing commands, export command.txt, download AGENTS.md for any AI"
+            >
+              ⌨️ Dommand
+            </button>
+            <button
               className={`btn ${codeStudioOpen ? 'is-active' : ''}`}
               onClick={() => { setTimelineOpen(false); setCodeStudioOpen((cur) => !cur); }}
               title="Code Studio — write sandboxed JavaScript that builds and animates this explanation"
@@ -3830,7 +4082,7 @@ export default function App() {
                 aria-haspopup="menu"
                 aria-expanded={exportMenuOpen}
                 onClick={() => { setMoreMenuOpen(false); setExportMenuOpen((open) => !open); }}
-                title="Export project JSON, page SVG/PNG, or a library backup"
+                title="Export project JSON, Dommand command.txt, AGENTS.md, page SVG/PNG, or a library backup"
               >
                 ⬇ Export
               </button>
@@ -3850,6 +4102,12 @@ export default function App() {
                   <button className="export-menu-item" onClick={() => void exportPagePng()}>
                     {onDocumentPage ? 'Note page as PNG (text picture)' : 'Current page as PNG'}
                   </button>
+                  <button className="export-menu-item" onClick={exportDommandTxt}>
+                    ⌨️ Dommand command.txt (.dommand.txt)
+                  </button>
+                  <button className="export-menu-item" onClick={downloadAgentsMd}>
+                    🤖 Download AGENTS.md for AI
+                  </button>
                   <button className="export-menu-item" onClick={() => void backupLibrary()}>
                     ⬇ Backup library (all projects)
                   </button>
@@ -3859,14 +4117,14 @@ export default function App() {
             <button
               className="btn"
               onClick={() => fileRef.current?.click()}
-              title="Import a project JSON or restore a library backup (or drop the file anywhere)"
+              title="Import a project JSON, PDF, HTML, Dommand command.txt, or library backup (or drop the file anywhere)"
             >
               Import
             </button>
             <input
               ref={fileRef}
               type="file"
-              accept="application/json,.json"
+              accept="application/json,.json,.pdf,.html,.htm,.txt,.dommand"
               hidden
               onChange={(e) => {
                 const f = e.target.files?.[0];
@@ -4369,6 +4627,27 @@ export default function App() {
         />
       )}
 
+      {dommandOpen && (
+        <DommandPanel
+          initialScript={dommandInitial}
+          onClose={() => setDommandOpen(false)}
+          onBuild={buildFromDommand}
+          onExportScript={() => projectToDommand(project)}
+          onDownloadAgents={downloadAgentsMd}
+          notify={(message) => setSearchNote(message)}
+        />
+      )}
+
+      {fileImport && (
+        <FileImportModal
+          file={fileImport.file}
+          kind={fileImport.kind}
+          onClose={() => setFileImport(null)}
+          onImportPdf={handlePdfImport}
+          onImportHtml={handleHtmlImport}
+        />
+      )}
+
       {importReport && (
         <ImportModal
           report={importReport}
@@ -4380,8 +4659,8 @@ export default function App() {
       {dragOver && (
         <div className="drop-overlay" aria-hidden="true">
           <div className="drop-overlay-card">
-            ⬆ Drop images to add them here, or a project (.ves.json) / library
-            backup to import it
+            ⬆ Drop images to add them here, or a project (.ves.json), PDF, HTML,
+            Dommand command.txt, or library backup to import it
           </div>
         </div>
       )}
