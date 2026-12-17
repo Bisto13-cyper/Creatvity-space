@@ -567,6 +567,12 @@ last-writer-wins on `updatedAt`, tombstones for offline uninstalls).
    assumptions) and respect its caps. Import truncates code over 50k chars
    and drops non-string code/invalid triggers, with warnings.
 
+11. **Every feature ships with docs.** The in-app 📖 Docs registry lives in
+    `src/docs/content.ts`. Adding/changing a user-facing feature means
+    adding/updating its article (summary, steps, example, tips, try-it)
+    and its id in `FEATURE_CHECKLIST` in the same slice —
+    `tests/docs.test.ts` fails otherwise.
+
 ## MCP server (preferred agent interface)
 
 If you are connected through the studio's MCP server

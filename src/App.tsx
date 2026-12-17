@@ -41,6 +41,9 @@ import {
   suggestStructureKind,
 } from './core/structureConvert';
 import { AssetsModal } from './components/AssetsModal';
+import { DocsView } from './components/DocsView';
+import { DOCS_ARTICLES, type TryItActionId } from './docs/content';
+import { defaultStructure } from './core/structures';
 import { api, ApiError } from './core/api';
 import {
   embedPageImages,
@@ -257,6 +260,10 @@ export default function App() {
   const panelActionsRef = useRef({ togglePanelById, toggleBothPanels });
   panelActionsRef.current = { togglePanelById, toggleBothPanels };
   const [pluginsOpen, setPluginsOpen] = useState(false);
+  const [pluginsInitialTab, setPluginsInitialTab] = useState<'installed' | 'marketplace'>('installed');
+  /** 📖 Docs overlay: article id when open, null closed. Project state is
+   *  untouched underneath, so closing returns exactly where you were. */
+  const [docsArticleId, setDocsArticleId] = useState<string | null>(null);
   /** 🎨 Customization builder: null closed; editingId set when editing an
    *  existing structure object. nonce remounts the window per open. */
   const [builder, setBuilder] = useState<{
@@ -3085,6 +3092,12 @@ export default function App() {
       return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el instanceof HTMLElement && el.isContentEditable);
     };
     const down = (e: KeyboardEvent) => {
+      if (docsArticleId) return; // Docs overlay owns keys (Esc, /)
+      if (e.key === '?' && !isTyping() && !e.metaKey && !e.ctrlKey && !e.altKey && !presenting && !searchOpen) {
+        e.preventDefault();
+        setDocsArticleId('welcome-tour');
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         if (!presenting) { if (searchOpen) setSearchOpen(false); else openSearch(''); }
@@ -3174,7 +3187,7 @@ export default function App() {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode, previewStepIndex, playback, exitStepPreview, searchOpen, presenting, goBackPage, animLib, pasteAnimation, showCodeToast]);
+  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode, previewStepIndex, playback, exitStepPreview, searchOpen, presenting, goBackPage, animLib, pasteAnimation, showCodeToast, docsArticleId]);
 
   const center = (o: StudioObject) => ({
     x: o.position.x + o.size.width / 2,
@@ -3244,6 +3257,62 @@ export default function App() {
   const canUngroup = selectedObjects.some((o) => o.groupId);
   const canvasRect = canvasRef.current?.getBoundingClientRect();
 
+  /* 📖 Docs try-it actions: close docs, then perform/open the real feature.
+     Insertions are normal undoable edits; nothing overwrites user content
+     (load-sample snapshots first, like the More menu). */
+  const insertExampleStructure = (kind: 'cycle' | 'toggles') => {
+    if (onDocumentPage) {
+      setSearchNote('📝 Note pages hold Markdown, not objects — switch to a canvas page to insert a structure.');
+      return;
+    }
+    const config = defaultStructure(kind);
+    const size = { ...STRUCTURE_META[kind].defaultSize };
+    const position = findSpawnPosition(
+      page.objects.map((o) => ({ ...o.position, ...o.size })),
+      viewportWorldRect(),
+      size,
+    );
+    const obj = createObject('structure', position, {
+      size,
+      properties: { text: config.title, fontSize: 16, color: '#f4f4f8', structure: config },
+    });
+    updatePage({ ...page, objects: [...page.objects, obj] });
+    setSelectedIds([obj.id]);
+    setEnteredGroupId(null);
+    setSearchNote(`🎨 Inserted ${STRUCTURE_META[kind].label} example “${config.title}” — double-click to edit, Ctrl+Z to undo.`);
+  };
+  const docsTryIt = (action: TryItActionId) => {
+    setDocsArticleId(null);
+    switch (action) {
+      case 'load-sample':
+        snapshots.takeSnapshot('before-sample');
+        store.loadProject(sampleProject());
+        clearSelection();
+        break;
+      case 'present': startPresenting(); break;
+      case 'add-text': addObject('text'); break;
+      case 'draw': if (!drawMode) toggleDrawMode(); break;
+      case 'add-note-page': addPage('document'); break;
+      case 'add-canvas-page': addPage('canvas'); break;
+      case 'open-customization': openCustomization(); break;
+      case 'insert-cycle': insertExampleStructure('cycle'); break;
+      case 'insert-toggles': insertExampleStructure('toggles'); break;
+      case 'open-timeline': openTimeline(); break;
+      case 'open-assets': setAssetsMode({ kind: 'insert' }); break;
+      case 'search': openSearch(''); break;
+      case 'commands': openSearch('>'); break;
+      case 'open-code': setTimelineOpen(false); setCodeStudioOpen(true); break;
+      case 'open-plugins': setPluginsInitialTab('installed'); setPluginsOpen(true); break;
+      case 'open-marketplace': setPluginsInitialTab('marketplace'); setPluginsOpen(true); break;
+      case 'open-library': setLibraryOpen(true); break;
+      case 'export-json': exportJson(); break;
+      case 'backup': void backupLibrary(); break;
+      case 'import': fileRef.current?.click(); break;
+      case 'zoom-fit': zoomFit(); break;
+      case 'reset-layout': resetLayout(); break;
+    }
+  };
+
   /* Command palette registry (Ctrl/Cmd+K, '>' prefix; core/commands.ts).
      Disabled commands stay visible with the reason they can't run. */
   const docReason = onDocumentPage ? 'Note pages hold Markdown, not objects' : null;
@@ -3273,7 +3342,7 @@ export default function App() {
     { id: 'explode-structure', title: 'Explode structure into objects', icon: '💥', keywords: 'convert ungroup editable native split customization', disabledReason: docReason ?? (selectedObjects.length === 1 && selectedObjects[0].type === 'structure' ? null : 'Select one structure object first'), run: () => { const sel = selectedObjects[0]; if (sel) explodeStructureObject(sel); } },
     { id: 'implode-structure', title: 'Convert selection to structure…', icon: '🎨', keywords: 'implode combine customization builder diagram', disabledReason: docReason ?? (selectedIds.length >= 1 ? null : 'Select objects first'), run: () => convertSelectionToStructure(selectedIds) },
     { id: 'restore-structure', title: 'Restore exploded structure (exact)', icon: '↩', keywords: 'implode round-trip original customization', disabledReason: docReason ?? (explodedSnapshotFor(page, selectedIds) ? null : 'Selection has no exploded-structure snapshot'), run: () => restoreExplodedStructure(selectedIds) },
-    { id: 'open-plugins', title: 'Open plugins', icon: '🧩', keywords: 'extensions tools install', run: () => setPluginsOpen(true) },
+    { id: 'open-plugins', title: 'Open plugins', icon: '🧩', keywords: 'extensions tools install', run: () => { setPluginsInitialTab('installed'); setPluginsOpen(true); } },
     { id: 'open-code', title: codeStudioOpen ? 'Close Code Studio' : 'Open Code Studio', icon: '</>', keywords: 'script javascript program api', run: () => { setTimelineOpen(false); setCodeStudioOpen((cur) => !cur); } },
     { id: 'open-timeline', title: timelineOpen ? 'Close keyframe timeline' : 'Open keyframe timeline', icon: '🎬', keywords: 'animation keyframes motion', disabledReason: docReason, run: () => { if (timelineOpen) setTimelineOpen(false); else openTimeline(); } },
     { id: 'toggle-left-panel', title: `${panelVisible('left') ? 'Hide' : 'Show'} left panel (pages & objects)`, icon: '◧', keywords: 'sidebar dock float layout', shortcut: '[', run: () => togglePanelById('left') },
@@ -3296,6 +3365,14 @@ export default function App() {
     { id: 'save', title: 'Save project', icon: '💾', keywords: 'sync library persist', run: saveNow },
     { id: 'import', title: 'Import project / restore backup…', icon: '⬆', keywords: 'open load file json', run: () => fileRef.current?.click() },
     { id: 'search', title: 'Search objects, pages & notes…', icon: '🔍', keywords: 'find jump goto', shortcut: 'Ctrl+K', run: () => openSearch('') },
+    { id: 'open-docs', title: 'Open docs (help for every feature)', icon: '📖', keywords: 'docs help guide manual how to tutorial learn', shortcut: '?', run: () => setDocsArticleId('welcome-tour') },
+    ...DOCS_ARTICLES.map((article) => ({
+      id: `docs-${article.id}`,
+      title: `Docs: ${article.title}`,
+      icon: '📖',
+      keywords: `docs help guide ${article.keywords}`,
+      run: () => setDocsArticleId(article.id),
+    })),
   ];
 
 
@@ -3429,7 +3506,7 @@ export default function App() {
         pluginNames={pluginNames}
         onPluginTool={runPluginTool}
         onAddPluginObject={addPluginObject}
-        onOpenPlugins={() => setPluginsOpen(true)}
+        onOpenPlugins={() => { setPluginsInitialTab('installed'); setPluginsOpen(true); }}
         onOpenCustomization={() => openCustomization()}
       />
       ) : (
@@ -3678,6 +3755,13 @@ export default function App() {
               ⌘ Commands
             </button>
             <button
+              className={`btn ${docsArticleId ? 'is-active' : ''}`}
+              onClick={() => setDocsArticleId('welcome-tour')}
+              title="Docs — every feature explained with examples and try-it buttons (?)"
+            >
+              📖 Docs
+            </button>
+            <button
               className={`btn ${codeStudioOpen ? 'is-active' : ''}`}
               onClick={() => { setTimelineOpen(false); setCodeStudioOpen((cur) => !cur); }}
               title="Code Studio — write sandboxed JavaScript that builds and animates this explanation"
@@ -3705,7 +3789,7 @@ export default function App() {
             </button>
             <button
               className={`btn ${pluginsOpen ? 'is-active' : ''}`}
-              onClick={() => setPluginsOpen(true)}
+              onClick={() => { setPluginsInitialTab('installed'); setPluginsOpen(true); }}
               title="Plugins — sandboxed extensions with permission-gated access"
             >
               🧩 Plugins{plugins.tools.length > 0 ? ` (${plugins.tools.length})` : ''}
@@ -4258,8 +4342,18 @@ export default function App() {
         />
       )}
 
+      {docsArticleId && (
+        <DocsView
+          key={docsArticleId}
+          initialArticleId={docsArticleId}
+          onClose={() => setDocsArticleId(null)}
+          onTryIt={docsTryIt}
+        />
+      )}
+
       {pluginsOpen && (
         <PluginsModal
+          initialTab={pluginsInitialTab}
           installed={plugins.installed}
           runtime={plugins.runtime}
           logs={plugins.logs}

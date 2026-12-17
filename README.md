@@ -13,6 +13,17 @@ Agent specification: [`AGENT.md`](AGENT.md).
 
 ## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server (stdio + authenticated HTTP, story/group tools) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots) + image upload & asset management + page design (backgrounds, page folders, note pages) + usability (dock/float/hide/resize panels, tablet touch, wheel/pinch zoom, command palette) + 🎨 Customization Structure Builder (13 diagram-in-one-object structures incl. interactive toggles)
 
+### 📖 In-app Docs
+
+The toolbar **📖 Docs** tab (or `?`, or Ctrl/Cmd+K → *Docs: …*) opens a
+built-in manual covering **every feature**: 16 categories, 51 articles,
+each with how-to steps, an example, tips/limits, live interactive demos
+(structures, toggles, animation presets, backgrounds, step-reveal), and
+**▶ Try it** buttons that close the docs and perform/open the real feature.
+Search inside docs with `/`. Content is data in `src/docs/content.ts`;
+**every feature ships with a docs entry** — `FEATURE_CHECKLIST` there is
+enforced by `tests/docs.test.ts`, so an undocumented feature fails tests.
+
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
 FastAPI + SQLite backend with agent-friendly endpoints, wired to the frontend as a project library with local-first sync.

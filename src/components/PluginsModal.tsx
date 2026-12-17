@@ -46,6 +46,8 @@ interface Props {
   onUninstall: (pluginId: string) => void;
   onClearLogs: () => void;
   onRetrySync: () => Promise<boolean>;
+  /** Deep link (Docs try-it): open straight on this tab. */
+  initialTab?: 'installed' | 'marketplace';
 }
 
 interface Candidate {
@@ -108,7 +110,7 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
  * falls back to the built-in examples generated client-side.
  */
 export function PluginsModal(p: Props) {
-  const [tab, setTab] = useState<'installed' | 'marketplace'>('installed');
+  const [tab, setTab] = useState<'installed' | 'marketplace'>(p.initialTab ?? 'installed');
   const [candidate, setCandidate] = useState<Candidate | null>(null);
   const [approveNewPerms, setApproveNewPerms] = useState(false);
   const [pasteText, setPasteText] = useState('');
