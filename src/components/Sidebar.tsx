@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CollapsibleSection } from './CollapsibleSection';
+import { Logo3D } from './Logo3D';
 import { useDismiss } from './useDismiss';
 import type { ObjectType, PageGroup, PageKind, Project } from '../core/types';
 import { MAX_PAGE_DEPTH, type PageNode } from '../core/pages';
@@ -329,7 +330,7 @@ export function Sidebar(p: Props) {
   return (
     <aside className="sidebar">
       <div className="brand">
-        <img className="brand-logo" src="/logo.svg" alt="Leklaro logo" width={40} height={40} />
+        <Logo3D size={40} pauseOnHover label="Leklaro logo" />
         <div>
           <div className="brand-name">Leklaro</div>
           <div className="brand-sub">Ideas, unfolded</div>

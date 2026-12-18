@@ -61,6 +61,12 @@ import {
 } from './core/fileImport';
 import { DOCS_ARTICLES, type TryItActionId } from './docs/content';
 import { THEMES, THEME_STORAGE_KEY, parseTheme, type ThemeId } from './core/theme';
+import {
+  LOGO3D_STORAGE_KEY,
+  parseLogo3dSettings,
+  serializeLogo3dSettings,
+  type Logo3dSettings,
+} from './core/logo3d';
 import { defaultStructure } from './core/structures';
 import { api, ApiError } from './core/api';
 import {
@@ -225,6 +231,16 @@ export default function App() {
     try { localStorage.setItem(THEME_STORAGE_KEY, theme); }
     catch { /* private mode: theme just won't persist */ }
   }, [theme]);
+  /* Floating 3D logo badge for presentation — position/size/visibility
+     persist per browser (ves.logo3d.v1). */
+  const [logoSettings, setLogoSettings] = useState<Logo3dSettings>(() => {
+    try { return parseLogo3dSettings(localStorage.getItem(LOGO3D_STORAGE_KEY)); }
+    catch { return parseLogo3dSettings(null); }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(LOGO3D_STORAGE_KEY, serializeLogo3dSettings(logoSettings)); }
+    catch { /* private mode: badge position just won't persist */ }
+  }, [logoSettings]);
   const exportMenuRef = useDismiss<HTMLSpanElement>(exportMenuOpen, () => setExportMenuOpen(false));
   const moreMenuRef = useDismiss<HTMLSpanElement>(moreMenuOpen, () => setMoreMenuOpen(false));
   const [dragOver, setDragOver] = useState(false);
@@ -3459,6 +3475,8 @@ export default function App() {
         codeToast={codeToast}
         enabledPluginIds={plugins.enabledIds}
         imageEpoch={imageEpoch}
+        logoSettings={logoSettings}
+        onLogoSettingsChange={setLogoSettings}
       />
     );
   }
@@ -3568,6 +3586,10 @@ export default function App() {
       case 'theme-leklaro': setTheme('leklaro'); break;
       case 'theme-dark': setTheme('dark'); break;
       case 'theme-light': setTheme('light'); break;
+      case 'present-logo':
+        setLogoSettings((cur) => ({ ...cur, visible: true }));
+        startPresenting();
+        break;
     }
   };
 
@@ -3587,6 +3609,8 @@ export default function App() {
     { id: 'new-note-page', title: 'New note page (Markdown)', icon: '📝', keywords: 'add document page notes', run: () => addPage('document') },
     { id: 'new-nested-page', title: 'New nested page inside this page', icon: '⤵', keywords: 'add child subpage dive', disabledReason: pageDepth(project.pages, page.id) >= MAX_PAGE_DEPTH ? `Max nesting depth (${MAX_PAGE_DEPTH}) reached` : null, run: () => addNestedPage(page.id) },
     { id: 'present', title: 'Present', icon: '▶', keywords: 'slideshow story play fullscreen', run: startPresenting },
+    { id: 'toggle-logo3d', title: `${logoSettings.visible ? 'Hide' : 'Show'} 3D logo in presentation`, icon: '◆', keywords: 'logo 3d spin floating badge presentation brand movable drag', shortcut: 'L (presenting)', run: () => setLogoSettings((cur) => ({ ...cur, visible: !cur.visible })) },
+    { id: 'present-logo3d', title: 'Present with floating 3D logo', icon: '◆', keywords: 'logo 3d spin present badge drag corner', run: () => { setLogoSettings((cur) => ({ ...cur, visible: true })); startPresenting(); } },
     { id: 'export-json', title: 'Export project JSON', icon: '⬇', keywords: 'download save ves file', run: exportJson },
     { id: 'export-svg', title: 'Export page as SVG', icon: '⬇', keywords: 'download vector image', run: () => void exportPageSvg() },
     { id: 'export-png', title: 'Export page as PNG', icon: '⬇', keywords: 'download raster image picture', run: () => void exportPagePng() },
@@ -4184,6 +4208,19 @@ export default function App() {
                     onClick={() => { setMoreMenuOpen(false); resetLayout(); }}
                   >
                     Reset panel layout
+                  </button>
+                  <button
+                    className="export-menu-item"
+                    role="menuitemcheckbox"
+                    aria-checked={logoSettings.visible}
+                    title="Floating spinning Leklaro badge over slides — drag it anywhere while presenting, double-click snaps to a corner, L toggles"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setLogoSettings((cur) => ({ ...cur, visible: !cur.visible }));
+                    }}
+                  >
+                    ◆ 3D logo in presentation
+                    {logoSettings.visible && <span className="theme-check">✓</span>}
                   </button>
                   <div className="theme-menu-head" role="presentation">Theme</div>
                   {THEMES.map((t) => (

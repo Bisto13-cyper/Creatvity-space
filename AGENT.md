@@ -12,7 +12,13 @@ Studio). Internal identifiers keep their historical names for compatibility
 `.ves.json`, repo/folder names) — do not rename them. Logo: the square tile
 in `public/logo.svg` (exact artwork embedded as WebP-in-SVG so the repo
 stays text-only for push tooling; `public/favicon.svg` alongside), shown as-is with
-no banner/background behind it. Three themes (`src/core/theme.ts`, CSS
+no banner/background behind it. In-app, the mark also exists as a
+real-time CSS-3D spinning object (`src/components/Logo3D.tsx`, settings/
+geometry in `src/core/logo3d.ts`, persisted `ves.logo3d.v1`): sidebar +
+Docs header (hover pauses, reduced-motion = static tile), and a floating
+draggable badge in presentation (drag anywhere, double-click snaps to a
+corner, scroll/+/- resize, `L` toggles; only its bounds capture clicks).
+No WebGL/three.js — keep it that way unless justified. Three themes (`src/core/theme.ts`, CSS
 variables under `data-theme` in `src/styles.css`): `leklaro` (default,
 logo navy/blue/cyan), `dark`, `light`; persisted as `ves.theme.v1`,
 switchable via ⋯ More → Theme and Ctrl/Cmd+K. Themes restyle chrome only —
@@ -54,7 +60,7 @@ are in workspace units; `position` is the object's top-left corner.
                                 // orthogonal to nesting, organizational only
       "background": {            // optional designed background (absent =
         "color": "#171d38",      //   classic dark dotted look)
-        "pattern": "dots",       // dots | grid | lines | none
+        "pattern": "dots",       // dots | grid | lines | vertical-lines | none
         "patternColor": "rgba(148, 163, 255, 0.2)",
         "gradient": { "from": "#171d38", "to": "#0c0f1e", "angle": 135 }
       },
@@ -172,13 +178,13 @@ are in workspace units; `position` is the object's top-left corner.
 ### Page backgrounds, page folders & note pages
 
 - **Background** (`page.background`, additive): `{color, pattern:
-  dots|grid|lines|none, patternColor?, gradient?: {from, to, angle}}`.
+  dots|grid|lines|vertical-lines|none, patternColor?, gradient?: {from, to, angle}}`.
   Absent = classic dark dotted look (editor `#10121d`, stage `#0d0f1a`).
   A present-but-partial background defaults `color` to `#10121d` and
   `pattern` to `"none"` (explicit background = plain unless a pattern is
   asked for). Angle is CSS degrees (0 = to top, 90 = to right), normalized
   mod 360. Renders in editor (pattern pans/zooms with the world),
-  presentation, and SVG/PNG export. Keep text contrast in mind: light
+  presentation, note-page backdrop, and SVG/PNG export. Keep text contrast in mind: light
   backgrounds need dark text objects. Invalid colors/patterns/gradients
   are repaired with warnings on import; MCP rejects them with fix-it
   messages.

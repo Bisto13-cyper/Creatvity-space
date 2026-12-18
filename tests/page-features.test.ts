@@ -110,6 +110,36 @@ test('background SVG: gradient/pattern defs; default stays solid rect', () => {
   assert.match(designed.defs, /x1="0" y1="0\.5" x2="1" y2="0\.5"/);
 });
 
+test('vertical-lines pattern: normalize, CSS, SVG; lines stays horizontal', () => {
+  const bg = normalizePageBackground({
+    color: '#07182e', pattern: 'vertical-lines', patternColor: '#22d3ee',
+  });
+  assert.equal(bg?.pattern, 'vertical-lines');
+  const css = pageBackgroundCss(bg, { variant: 'presentation' });
+  assert.equal(css.backgroundImage, 'linear-gradient(90deg, #22d3ee 1px, transparent 1px)');
+  assert.equal(css.backgroundSize, '28px 28px');
+  const editor = pageBackgroundCss(bg, { variant: 'editor', scale: 2, offsetX: 3, offsetY: 4 });
+  assert.equal(editor.backgroundSize, '56px 56px');
+  assert.equal(editor.backgroundPosition, '3px 4px');
+  const esc = (x: string) => x;
+  const svg = pageBackgroundSvg(bg, { x: 0, y: 0, width: 100, height: 80 }, esc, 'vl');
+  assert.match(svg.defs, /pattern id="vl-pattern"/);
+  assert.match(svg.defs, /M 0\.5 0 L 0\.5 28/); // vertical stroke
+  assert.match(svg.defs, /stroke="#22d3ee"/);
+  assert.match(svg.body, /url\(#vl-pattern\)/);
+  // The old 'lines' pattern is unchanged (horizontal).
+  const horiz = pageBackgroundCss(
+    { color: '#07182e', pattern: 'lines', patternColor: '#22d3ee' },
+    { variant: 'presentation' },
+  );
+  assert.equal(horiz.backgroundImage, 'linear-gradient(#22d3ee 1px, transparent 1px)');
+  const horizSvg = pageBackgroundSvg(
+    { color: '#07182e', pattern: 'lines', patternColor: '#22d3ee' },
+    { x: 0, y: 0, width: 10, height: 10 }, esc, 'hl',
+  );
+  assert.match(horizSvg.defs, /M 0 0\.5 L 28 0\.5/);
+});
+
 test('page SVG export carries the designed background', () => {
   const project = sampleProject();
   const svg = pageToSvg(project, project.pages[0]);

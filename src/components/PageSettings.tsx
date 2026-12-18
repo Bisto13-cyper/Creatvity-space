@@ -116,7 +116,8 @@ export function PageSettings(p: Props) {
         >
           <option value="dots">Dots</option>
           <option value="grid">Grid</option>
-          <option value="lines">Lines</option>
+          <option value="lines">Lines (horizontal)</option>
+          <option value="vertical-lines">Vertical lines</option>
           <option value="none">None</option>
         </select>
         <input

@@ -45,7 +45,7 @@ MAX_BATCH_GROUPS = 50
 MAX_MARKDOWN_LENGTH = 200_000
 MAX_PAGE_GROUPS = 100
 PAGE_KINDS = ("canvas", "document")
-BACKGROUND_PATTERNS = ("dots", "grid", "lines", "none")
+BACKGROUND_PATTERNS = ("dots", "grid", "lines", "vertical-lines", "none")
 DEFAULT_BACKGROUND_COLOR = "#10121d"
 
 ANIMATION_PRESETS = ("fade-in", "slide-in", "pop", "pulse", "float", "spin", "draw-on")
@@ -2007,7 +2007,7 @@ def require_canvas_page(page: dict[str, Any], action: str) -> None:
 def validate_background(value: Any) -> dict[str, Any] | None:
     """A background object, or None to clear (classic studio look).
 
-    Shape: {color, pattern: dots|grid|lines|none, patternColor?,
+    Shape: {color, pattern: dots|grid|lines|vertical-lines|none, patternColor?,
     gradient?: {from, to, angle}}. Partial objects default color to the
     classic canvas color and pattern to "none" (an explicit background is
     plain unless a pattern is asked for) — same rules as the frontend.

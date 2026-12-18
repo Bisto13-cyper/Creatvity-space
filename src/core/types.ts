@@ -415,14 +415,14 @@ export interface PresentationStep {
 }
 
 /** Page background pattern (see core/pageFeatures.ts). */
-export type PageBackgroundPattern = 'dots' | 'grid' | 'lines' | 'none';
+export type PageBackgroundPattern = 'dots' | 'grid' | 'lines' | 'vertical-lines' | 'none';
 
 /**
  * Designed page background. Additive optional field: absent = the classic
  * studio look (dark #10121d + dots in the editor, slightly darker stage in
  * presentation), so older v1 files render exactly as before.
  * - `color` is the base fill (also the fallback under a gradient).
- * - `pattern` overlays dots/grid/lines; when a background object is present
+ * - `pattern` overlays dots/grid/lines (horizontal) / vertical-lines; when a background object is present
  *   but `pattern` is omitted on import it defaults to 'none' (an explicit
  *   background means "plain unless a pattern is asked for").
  * - `gradient` (from → to at `angle` degrees, CSS convention: 0 = to top,

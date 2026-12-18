@@ -1840,6 +1840,7 @@ label.btn { display: inline-flex; align-items: center; cursor: pointer; }
   background-size: 22px 22px;
 }
 .docs-demo-stage.is-bg { height: 200px; display: grid; place-items: center; }
+.docs-demo-stage.is-logo3d { height: 220px; display: grid; place-items: center; background: radial-gradient(circle at 50% 42%, #0b2340, #04101f 72%); }
 .docs-bg-card {
   background: var(--structure-bg); border: 1px solid var(--border-strong); border-radius: 12px;
   padding: 14px 20px; font-weight: 700;
@@ -1944,3 +1945,151 @@ label.btn { display: inline-flex; align-items: center; cursor: pointer; }
 *::-webkit-scrollbar { width: 10px; height: 10px; }
 *::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
 *::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- 3D spinning Leklaro logo (CSS 3D, no WebGL) ---------- */
+.logo3d {
+  --logo-size: 40px;
+  --logo-spin: 9s;
+  position: relative; display: inline-block; flex: 0 0 auto;
+  perspective: calc(var(--logo-size) * 5.2);
+  -webkit-tap-highlight-color: transparent;
+}
+.logo3d-fallback { display: block; width: 100%; height: 100%; border-radius: 24%; }
+.logo3d-float {
+  position: absolute; inset: 0; display: block;
+  transform-style: preserve-3d;
+  animation: logo3d-float calc(var(--logo-spin) * 0.62) ease-in-out infinite alternate;
+}
+.logo3d-scene {
+  position: absolute; inset: 4%; display: block;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+.logo3d-scene.is-spinning { animation: logo3d-spin var(--logo-spin) linear infinite; }
+.logo3d-scene.is-posed { transform: rotateX(-14deg) rotateY(-26deg); }
+.logo3d.is-brand:hover .logo3d-scene,
+.logo3d.is-brand:hover .logo3d-float,
+.logo3d.is-brand:hover .logo3d-orbit,
+.logo3d.is-paused .logo3d-scene,
+.logo3d.is-paused .logo3d-float,
+.logo3d.is-paused .logo3d-orbit { animation-play-state: paused; }
+@keyframes logo3d-spin {
+  from { transform: rotateX(-13deg) rotateY(0deg); }
+  to { transform: rotateX(-13deg) rotateY(360deg); }
+}
+@keyframes logo3d-float {
+  from { transform: translateY(calc(var(--logo-size) * 0.018)); }
+  to { transform: translateY(calc(var(--logo-size) * -0.035)); }
+}
+.logo3d-frame, .logo3d-plane, .logo3d-core, .logo3d-orbit, .logo3d-dot {
+  position: absolute; display: block; pointer-events: none;
+}
+.logo3d-frame {
+  border-radius: 23%;
+  border: max(1.5px, calc(var(--logo-size) * 0.035)) solid rgba(34, 211, 238, .82);
+  background: linear-gradient(145deg, rgba(18, 136, 201, .20), rgba(7, 24, 46, .06) 55%, rgba(34, 211, 238, .18));
+  box-shadow:
+    inset 0 0 calc(var(--logo-size) * .16) rgba(34, 211, 238, .28),
+    0 0 calc(var(--logo-size) * .10) rgba(18, 136, 201, .35);
+  backface-visibility: visible;
+}
+.logo3d-frame.is-outer {
+  inset: 0; border-color: rgba(56, 189, 248, .9);
+  transform: translateZ(calc(var(--logo-size) * -0.16));
+}
+.logo3d-frame.is-middle {
+  inset: 15%; border-color: rgba(34, 211, 238, .78);
+  transform: translateZ(calc(var(--logo-size) * 0.02)) rotate(0.001deg);
+}
+.logo3d-frame.is-inner {
+  inset: 29%; border-color: rgba(165, 243, 252, .92);
+  background: linear-gradient(145deg, rgba(34, 211, 238, .22), rgba(11, 95, 165, .10));
+  transform: translateZ(calc(var(--logo-size) * 0.20));
+}
+.logo3d-plane { inset: 0; opacity: .92; backface-visibility: visible; }
+.logo3d-plane.is-back {
+  clip-path: polygon(50% 0, 100% 24%, 100% 78%, 50% 100%, 0 78%, 0 24%);
+  background: linear-gradient(160deg, #0b5fa5, #07182e 72%);
+  transform: translateZ(calc(var(--logo-size) * -0.24));
+}
+.logo3d-plane.is-left {
+  clip-path: polygon(4% 26%, 42% 8%, 50% 50%, 42% 92%, 4% 74%);
+  background: linear-gradient(150deg, rgba(18, 136, 201, .88), rgba(7, 42, 82, .72));
+  transform: translateZ(calc(var(--logo-size) * -0.05)) rotateY(-18deg);
+  transform-origin: 50% 50%;
+}
+.logo3d-plane.is-right {
+  clip-path: polygon(96% 26%, 58% 8%, 50% 50%, 58% 92%, 96% 74%);
+  background: linear-gradient(210deg, rgba(34, 211, 238, .92), rgba(11, 95, 165, .74));
+  transform: translateZ(calc(var(--logo-size) * 0.08)) rotateY(18deg);
+  transform-origin: 50% 50%;
+}
+.logo3d-plane.is-top {
+  clip-path: polygon(50% 1%, 92% 24%, 50% 50%, 8% 24%);
+  background: linear-gradient(180deg, rgba(125, 211, 252, .95), rgba(18, 136, 201, .55));
+  transform: translateZ(calc(var(--logo-size) * 0.14)) rotateX(16deg);
+  transform-origin: 50% 50%;
+}
+.logo3d-plane.is-bottom {
+  clip-path: polygon(8% 76%, 50% 50%, 92% 76%, 50% 99%);
+  background: linear-gradient(0deg, rgba(34, 211, 238, .88), rgba(11, 95, 165, .58));
+  transform: translateZ(calc(var(--logo-size) * 0.12)) rotateX(-16deg);
+  transform-origin: 50% 50%;
+}
+.logo3d-core {
+  left: 50%; top: 50%; width: 21%; height: 21%; border-radius: 50%;
+  background: radial-gradient(circle at 38% 34%, #ffffff 0 12%, #a5f3fc 30%, #22d3ee 58%, #0b5fa5 100%);
+  box-shadow:
+    0 0 calc(var(--logo-size) * .16) rgba(34, 211, 238, .95),
+    0 0 calc(var(--logo-size) * .34) rgba(18, 136, 201, .55);
+  transform: translate(-50%, -50%) translateZ(calc(var(--logo-size) * 0.30));
+}
+.logo3d-orbit {
+  inset: 7%; border-radius: 50%;
+  border: max(1px, calc(var(--logo-size) * 0.016)) solid rgba(165, 243, 252, .55);
+  transform-style: preserve-3d;
+  transform: rotateX(72deg) rotateZ(0deg) translateZ(calc(var(--logo-size) * 0.10));
+  animation: logo3d-orbit calc(var(--logo-spin) * 0.78) linear infinite;
+}
+@keyframes logo3d-orbit {
+  from { transform: rotateX(72deg) rotateZ(0deg) translateZ(calc(var(--logo-size) * 0.10)); }
+  to { transform: rotateX(72deg) rotateZ(360deg) translateZ(calc(var(--logo-size) * 0.10)); }
+}
+.logo3d-dot {
+  width: 9%; height: 9%; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fff, #67e8f9 45%, #0891b2);
+  box-shadow: 0 0 calc(var(--logo-size) * .10) rgba(34, 211, 238, .95);
+  transform: translate(-50%, -50%) translateZ(calc(var(--logo-size) * 0.08));
+}
+.logo3d-dot.is-a { left: 50%; top: 0; }
+.logo3d-dot.is-b { left: 93%; top: 75%; width: 7.5%; height: 7.5%; }
+.logo3d-dot.is-c { left: 7%; top: 75%; width: 6.5%; height: 6.5%; }
+.logo3d-shadow {
+  position: absolute; left: 18%; right: 18%; bottom: -4%; height: 9%;
+  border-radius: 50%; pointer-events: none;
+  background: radial-gradient(ellipse, rgba(34, 211, 238, .38), transparent 68%);
+  filter: blur(2px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .logo3d-float, .logo3d-scene, .logo3d-orbit { animation: none !important; }
+}
+
+/* Floating presentation badge: only its own bounds capture clicks, so
+   slide advance / portals / triggers elsewhere are untouched. */
+.presentation-logo3d {
+  position: absolute; z-index: 6; display: block;
+  transform: translate(-50%, -50%);
+  cursor: grab; touch-action: none; user-select: none;
+  border-radius: 26%; outline: none;
+  filter: drop-shadow(0 14px 28px rgba(2, 12, 27, .45));
+}
+.presentation-logo3d:active { cursor: grabbing; }
+.presentation-logo3d:focus-visible {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--accent-2);
+}
+.presentation-logo3d .logo3d { pointer-events: none; }
+.presentation-logo-controls { display: inline-flex; gap: 4px; align-items: center; }
+.presentation-logo-controls .btn { padding-inline: 9px; }
+@media (pointer: coarse) {
+  .presentation-logo-controls .btn { min-width: 44px; min-height: 44px; }
+}

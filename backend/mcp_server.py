@@ -175,7 +175,7 @@ grouping already-grouped objects merges their groups). Use
 
 ## Page design, folders & note pages
 Pages may carry a designed **background** {color, pattern:
-dots|grid|lines|none, patternColor?, gradient?: {from, to, angle}} — set
+dots|grid|lines|vertical-lines|none, patternColor?, gradient?: {from, to, angle}} — set
 it via `create_page`/`update_page` (background=null clears to the classic
 dark dotted look). It renders in the editor, presentation, and SVG/PNG
 export. Keep text contrast in mind on light backgrounds.
@@ -466,7 +466,7 @@ Background = Annotated[
     dict[str, Any] | None,
     Field(
         description=(
-            "Designed page background {color, pattern: dots|grid|lines|none, "
+            "Designed page background {color, pattern: dots|grid|lines|vertical-lines|none, "
             "patternColor?, gradient?: {from, to, angle}}. Omit for the "
             "classic dark dotted look."
         )

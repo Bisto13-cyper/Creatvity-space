@@ -761,3 +761,23 @@ def test_serializer_emits_canonical_forms() -> None:
     assert "toggle-item" in rich
     assert "reveal:click-steps:300:pop" in rich
     _parse_ok(rich)
+
+
+def test_vertical_lines_pattern_parses_and_round_trips() -> None:
+    project = _parse_ok(
+        'project "VL"\n'
+        'page "Intro" bg:#07182e pattern:vertical-lines '
+        'pattern-color:#22d3ee\n'
+        'rect "A" id:a\n'
+        'page "Restyled"\n'
+        'background bg:#0f172a pattern:vertical-lines\n'
+        'rect "B" id:b\n')
+    assert project["pages"][0]["background"] == {
+        "color": "#07182e", "pattern": "vertical-lines",
+        "patternColor": "#22d3ee",
+    }
+    assert project["pages"][1]["background"]["pattern"] == "vertical-lines"
+    script = project_to_dommand(project)
+    assert "pattern:vertical-lines" in script
+    again = _parse_ok(script)
+    assert again["pages"][0]["background"]["pattern"] == "vertical-lines"

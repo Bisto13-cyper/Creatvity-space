@@ -11,6 +11,7 @@ import {
   type TryItActionId,
 } from '../docs/content';
 import { StructureView } from './StructureView';
+import { Logo3D } from './Logo3D';
 import { STRUCTURE_KINDS, STRUCTURE_META, defaultStructure } from '../core/structures';
 import { sampleStaggerReveal, staggerTotalMs } from '../core/structureReveal';
 import type { StructureConfig } from '../core/types';
@@ -100,6 +101,7 @@ const BG_DEMO: { label: string; style: React.CSSProperties }[] = [
   { label: 'Classic dots', style: { background: '#14161f radial-gradient(circle, #2a2e45 1.2px, transparent 1.3px)', backgroundSize: '22px 22px' } },
   { label: 'Indigo gradient', style: { background: 'linear-gradient(135deg, #1b1e3a, #3b2a6b)' } },
   { label: 'Grid blueprint', style: { background: '#10203a linear-gradient(#24406b 1px, transparent 1px), #10203a linear-gradient(90deg, #24406b 1px, transparent 1px)', backgroundSize: '26px 26px' } },
+  { label: 'Vertical lines', style: { background: '#07182e linear-gradient(90deg, rgba(34,211,238,.28) 1px, transparent 1px)', backgroundSize: '26px 26px' } },
   { label: 'Warm lines', style: { background: 'repeating-linear-gradient(0deg, #241a16 0 23px, #3a2a20 23px 24px)' } },
   { label: 'Plain deep', style: { background: '#0b2e2a' } },
 ];
@@ -119,6 +121,17 @@ function BackgroundsDemo() {
         <div className="docs-bg-card">Your explanation, designed</div>
       </div>
       <p className="docs-demo-caption">Click empty canvas → Page settings to apply color, pattern, and gradient to a real page.</p>
+    </div>
+  );
+}
+
+function Logo3dDemo() {
+  return (
+    <div className="docs-demo">
+      <div className="docs-demo-stage is-logo3d">
+        <Logo3D size={148} label="Leklaro 3D logo" />
+      </div>
+      <p className="docs-demo-caption">The real CSS-3D mark — nested folded planes, glowing core, orbiting dots. In presentation it floats over the slide and drags anywhere.</p>
     </div>
   );
 }
@@ -161,6 +174,7 @@ function DocsDemo({ kind }: { kind: DocsDemoKind }) {
     case 'animation': return <AnimationDemo />;
     case 'backgrounds': return <BackgroundsDemo />;
     case 'reveal': return <RevealDemo />;
+    case 'logo3d': return <Logo3dDemo />;
   }
 }
 
@@ -275,7 +289,7 @@ export function DocsView({ initialArticleId, onClose, onTryIt }: Props) {
         >
           ☰
         </button>
-        <div className="docs-title docs-brand"><img className="brand-logo" src="/logo.svg" alt="" width={30} height={30} /> Leklaro 📖 Docs</div>
+        <div className="docs-title docs-brand"><Logo3D size={30} pauseOnHover /> Leklaro 📖 Docs</div>
         <input
           ref={searchRef}
           className="docs-search"

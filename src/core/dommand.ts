@@ -165,7 +165,7 @@ forward to things defined later in the script.
                  [created:<iso>] [updated:<iso>] [version:1]
   page-group "Folder" [id:..] [color:#7c5cff] [collapsed:true]
   page "Intro" [id:..] [layout:flow|grid|radial]
-               [bg:#0f172a] [pattern:dots|grid|lines|none]
+               [bg:#0f172a] [pattern:dots|grid|lines|vertical-lines|none]
                [pattern-color:"rgba(148, 163, 255, 0.20)"]
                [gradient:#111111-#222222@90]
                [group:"Folder"|group-id:..]
@@ -181,7 +181,7 @@ forward to things defined later in the script.
   page. Objects before any \`page\` line land on an implicit first page.
 - \`layout\` chooses auto-placement for objects without x/y on that page
   (default flow). See "Layout" below.
-- Background: \`bg\` is the base color, \`pattern\` overlays dots/grid/lines,
+- Background: \`bg\` is the base color, \`pattern\` overlays dots/grid/lines (horizontal) / vertical-lines,
   \`gradient:#from-#to@angle\` (angle in degrees, 90 = to the right)
   replaces the flat fill. Colors with spaces must be quoted; gradients
   with such colors use gradient-from:/gradient-to:/gradient-angle:.
@@ -613,7 +613,7 @@ const DIRECTIONS = ['left', 'right', 'up', 'down'];
 const TRIGGER_EVENT_NAMES = ['click', 'hover', 'step-enter', 'after-delay'];
 const TOGGLE_CONTENT_TYPES = ['markdown', 'page', 'explanation', 'workflow'];
 const CODE_TRIGGERS = ['manual', 'click', 'present-step'];
-const PATTERNS = ['dots', 'grid', 'lines', 'none'];
+const PATTERNS = ['dots', 'grid', 'lines', 'vertical-lines', 'none'];
 const TRACK_NAMES: KeyframeTrackName[] = ['opacity', 'x', 'y', 'scale', 'rotation'];
 
 const COMMON_OBJECT_PROPS = [

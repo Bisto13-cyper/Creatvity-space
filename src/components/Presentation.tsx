@@ -12,6 +12,15 @@ import {
   type Camera,
 } from '../core/animation';
 import { ObjectView } from './ObjectView';
+import { Logo3D } from './Logo3D';
+import {
+  DEFAULT_LOGO3D_SETTINGS,
+  clampLogoPosition,
+  logoCornerPosition,
+  nextLogoCorner,
+  resizedLogoSize,
+  type Logo3dSettings,
+} from '../core/logo3d';
 import { connectionMounted, culledObjectIds } from '../core/culling';
 import {
   resolveEventTriggers,
@@ -62,6 +71,9 @@ interface Props {
   enabledPluginIds?: ReadonlySet<string>;
   /** Asset upload/delete epoch for image refetch (see ObjectView). */
   imageEpoch?: number;
+  /** Floating 3D logo badge settings (persisted by App). */
+  logoSettings?: Logo3dSettings;
+  onLogoSettingsChange?: (settings: Logo3dSettings) => void;
 }
 
 const CAMERA_MS = 750;
@@ -82,7 +94,35 @@ export function Presentation({
   codeToast,
   enabledPluginIds,
   imageEpoch = 0,
+  logoSettings: logoSettingsProp,
+  onLogoSettingsChange,
 }: Props) {
+  const [localLogoSettings, setLocalLogoSettings] = useState<Logo3dSettings>(
+    DEFAULT_LOGO3D_SETTINGS,
+  );
+  const logoSettings = logoSettingsProp ?? localLogoSettings;
+  const updateLogoSettings = useCallback(
+    (next: Logo3dSettings) => {
+      if (onLogoSettingsChange) onLogoSettingsChange(next);
+      else setLocalLogoSettings(next);
+    },
+    [onLogoSettingsChange],
+  );
+  const logoSettingsRef = useRef(logoSettings);
+  logoSettingsRef.current = logoSettings;
+  /** Live drag position (fractions); committed to settings on release. */
+  const [logoDragPos, setLogoDragPos] = useState<{ x: number; y: number } | null>(null);
+  /** Manual double-tap detection: pointer capture + preventDefault on
+   *  pointerdown suppresses the native dblclick in some browsers. */
+  const logoLastTapAt = useRef(0);
+  const logoDrag = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
   const frames = useMemo(() => buildPresentation(project), [project]);
   const pageNameById = useMemo(
     () => new Map(project.pages.map((pg) => [pg.id, pg.name])),
@@ -373,10 +413,20 @@ export function Presentation({
         prev();
       } else if (e.key === 'Home') go(0);
       else if (e.key === 'End') go(frames.length - 1);
+      else if (e.key === 'l' || e.key === 'L') {
+        const cur = logoSettingsRef.current;
+        updateLogoSettings({ ...cur, visible: !cur.visible });
+      } else if ((e.key === '+' || e.key === '=') && logoSettingsRef.current.visible) {
+        const cur = logoSettingsRef.current;
+        updateLogoSettings({ ...cur, size: resizedLogoSize(cur.size, 12) });
+      } else if ((e.key === '-' || e.key === '_') && logoSettingsRef.current.visible) {
+        const cur = logoSettingsRef.current;
+        updateLogoSettings({ ...cur, size: resizedLogoSize(cur.size, -12) });
+      }
     };
     window.addEventListener('keydown', down);
     return () => window.removeEventListener('keydown', down);
-  }, [next, prev, go, frames.length, onExit]);
+  }, [next, prev, go, frames.length, onExit, updateLogoSettings]);
 
   const center = (o: StudioObject) => ({
     x: o.position.x + o.size.width / 2,
@@ -626,6 +676,104 @@ export function Presentation({
             })}
         </div>
         )}
+        {logoSettings.visible && (() => {
+          const pos = clampLogoPosition(
+            logoDragPos?.x ?? logoSettings.x,
+            logoDragPos?.y ?? logoSettings.y,
+            logoSettings.size,
+            stageSize.width,
+            stageSize.height,
+          );
+          return (
+            <div
+              className="presentation-logo3d"
+              data-testid="presentation-logo3d"
+              role="button"
+              tabIndex={0}
+              aria-label="Leklaro 3D logo. Drag to move, double-click to snap to the next corner, scroll or use plus and minus to resize, L to hide."
+              title="Drag me anywhere · double-click snaps to a corner · scroll resizes · L hides"
+              style={{
+                left: `${pos.x * 100}%`,
+                top: `${pos.y * 100}%`,
+                width: logoSettings.size,
+                height: logoSettings.size,
+              }}
+              onClick={(e) => e.stopPropagation()}
+              onWheel={(e) => {
+                e.stopPropagation();
+                updateLogoSettings({
+                  ...logoSettings,
+                  size: resizedLogoSize(logoSettings.size, e.deltaY < 0 ? 10 : -10),
+                });
+              }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+                logoDrag.current = {
+                  pointerId: e.pointerId,
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  startX: pos.x,
+                  startY: pos.y,
+                  moved: false,
+                };
+                setLogoDragPos(pos);
+              }}
+              onPointerMove={(e) => {
+                const drag = logoDrag.current;
+                if (!drag || drag.pointerId !== e.pointerId) return;
+                e.stopPropagation();
+                const dx = e.clientX - drag.startClientX;
+                const dy = e.clientY - drag.startClientY;
+                if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+                setLogoDragPos(
+                  clampLogoPosition(
+                    drag.startX + dx / Math.max(1, stageSize.width),
+                    drag.startY + dy / Math.max(1, stageSize.height),
+                    logoSettings.size,
+                    stageSize.width,
+                    stageSize.height,
+                  ),
+                );
+              }}
+              onPointerUp={(e) => {
+                const drag = logoDrag.current;
+                if (!drag || drag.pointerId !== e.pointerId) return;
+                e.stopPropagation();
+                logoDrag.current = null;
+                if (drag.moved && logoDragPos) {
+                  updateLogoSettings({ ...logoSettings, ...logoDragPos });
+                  logoLastTapAt.current = 0;
+                } else if (!drag.moved) {
+                  const now = performance.now();
+                  if (now - logoLastTapAt.current < 500) {
+                    logoLastTapAt.current = 0;
+                    const corner = nextLogoCorner(logoSettings.x, logoSettings.y);
+                    updateLogoSettings({
+                      ...logoSettings,
+                      ...logoCornerPosition(
+                        corner,
+                        logoSettings.size,
+                        stageSize.width,
+                        stageSize.height,
+                      ),
+                    });
+                  } else {
+                    logoLastTapAt.current = now;
+                  }
+                }
+                setLogoDragPos(null);
+              }}
+              onPointerCancel={() => {
+                logoDrag.current = null;
+                setLogoDragPos(null);
+              }}
+            >
+              <Logo3D size={logoSettings.size} spinSeconds={logoSettings.spinSeconds} />
+            </div>
+          );
+        })()}
       </div>
 
       <div className="presentation-progress" aria-hidden>
@@ -689,6 +837,47 @@ export function Presentation({
           >
             {hasSubStepAdvance(subSteps) ? 'Reveal →' : 'Next →'}
           </button>
+          <span className="presentation-logo-controls" aria-label="3D logo controls">
+            <button
+              className="btn"
+              aria-pressed={logoSettings.visible}
+              data-testid="presentation-logo-toggle"
+              onClick={() =>
+                updateLogoSettings({ ...logoSettings, visible: !logoSettings.visible })
+              }
+              title={`${logoSettings.visible ? 'Hide' : 'Show'} the floating 3D Leklaro logo (L). Drag it anywhere while presenting; double-click snaps it to a corner.`}
+            >
+              ◆ Logo
+            </button>
+            <button
+              className="btn"
+              disabled={!logoSettings.visible}
+              onClick={() =>
+                updateLogoSettings({
+                  ...logoSettings,
+                  size: resizedLogoSize(logoSettings.size, -12),
+                })
+              }
+              title="Smaller 3D logo (−)"
+              aria-label="Smaller 3D logo"
+            >
+              −
+            </button>
+            <button
+              className="btn"
+              disabled={!logoSettings.visible}
+              onClick={() =>
+                updateLogoSettings({
+                  ...logoSettings,
+                  size: resizedLogoSize(logoSettings.size, 12),
+                })
+              }
+              title="Bigger 3D logo (+)"
+              aria-label="Bigger 3D logo"
+            >
+              ＋
+            </button>
+          </span>
           <button className="btn danger" onClick={onExit} title="Exit presentation (Esc)">
             ✕ Exit
           </button>

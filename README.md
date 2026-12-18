@@ -48,6 +48,19 @@ One Dark and a light highlight style. Themes restyle app chrome only —
 page backgrounds and object colors are user content and never change.
 The Leklaro theme is the default regardless of OS light/dark setting.
 
+**◆ 3D spinning logo** — the mark is recreated as a real-time CSS-3D
+object (nested folded planes, glowing core, orbiting dots; no WebGL, no
+three.js) spinning around its Y axis in the sidebar and Docs header
+(hover pauses it; `prefers-reduced-motion` shows the static tile). While
+presenting it floats over the slide as a badge you can **drag anywhere**
+(mouse or touch), **double-click to snap to the next corner**, resize
+(scroll / `+` / `−` / bar buttons), and hide/show with **`L`** or the
+◆ Logo button (also ⋯ More → *3D logo in presentation* and Ctrl/Cmd+K).
+Only the badge's own bounds capture clicks, so slide advance, portals,
+triggers, and toggles are untouched. Position (as stage fractions),
+size, and visibility persist per browser in `ves.logo3d.v1`
+(`src/core/logo3d.ts` + `src/components/Logo3D.tsx`).
+
 This codebase is the small, stable core the roadmap asks for first: a working
 workspace, a versioned project format, local persistence, undo/redo, and a
 FastAPI + SQLite backend with agent-friendly endpoints, wired to the frontend as a project library with local-first sync.
@@ -349,10 +362,11 @@ without them behave exactly as before.
 - **Page backgrounds** — click empty canvas (nothing selected) and the
   inspector becomes **Page settings**: name, sidebar folder, and background
   design — color swatches + custom color, pattern (`dots` / `grid` /
-  `lines` / `none`) with its own color, and an optional gradient
-  (from/to/angle). Backgrounds render on the editor canvas (the pattern
-  pans/zooms with the world), on the presentation stage, and in SVG/PNG
-  export (gradient + pattern defs). No background set = the classic dark
+  `lines` (horizontal) / `vertical-lines` / `none`) with its own color,
+  and an optional gradient (from/to/angle; Dommand:
+  `pattern:vertical-lines`). Backgrounds render on the editor canvas (the
+  pattern pans/zooms with the world), on the presentation stage, behind
+  note pages, and in SVG/PNG export (gradient + pattern defs). No background set = the classic dark
   dotted look, unchanged. Edits are undoable and coalesce while picking.
 - **Page folders (groups)** — 🗂 above the page list creates a folder;
   headers carry a color dot (click to recolor), collapse chevron, page
@@ -1026,6 +1040,7 @@ Structures (7 requested + 6 creative additions):
 | Ctrl/Cmd+D | Duplicate selection |
 | P · Esc | Toggle draw mode · exit draw/connect/group/step-preview |
 | ▶ Present: ←/→/Space · Home/End · Esc | Prev/next step · first/last · exit (clicking a `</>` object runs its script instead of advancing) |
+| ▶ Present: L · + / − | Show/hide floating 3D logo · resize it (drag to move, double-click snaps to a corner) |
 | Code Studio: Ctrl/Cmd+Enter · Tab | Run script in sandbox · insert spaces |
 | Delete / Backspace | Delete selection (locked objects are kept) |
 | Space+drag / drag background · wheel | Pan · zoom to cursor (Shift+wheel pans, Ctrl+wheel = trackpad pinch) |
@@ -1182,7 +1197,7 @@ Projects are versioned JSON documents. Stable ids, no embedded binaries
 ```
 
 Pages may also carry `background`
-(`{color, pattern: dots|grid|lines|none, patternColor?, gradient?: {from, to, angle}}`),
+(`{color, pattern: dots|grid|lines|vertical-lines|none, patternColor?, gradient?: {from, to, angle}}`),
 `groupId` (sidebar folder; folders live in `project.pageGroups`:
 `{id, name, color?, collapsed?}` — organizational only, orthogonal to
 `parentPageId` nesting), `kind: "document"` + `markdown` (note pages;

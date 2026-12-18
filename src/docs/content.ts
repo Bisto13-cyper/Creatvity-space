@@ -10,7 +10,7 @@
  * `tryIt` action id that App wires to the real feature.
  */
 
-export type DocsDemoKind = 'structures' | 'toggles' | 'animation' | 'backgrounds' | 'reveal';
+export type DocsDemoKind = 'structures' | 'toggles' | 'animation' | 'backgrounds' | 'reveal' | 'logo3d';
 
 export type TryItActionId =
   | 'load-sample'
@@ -39,7 +39,8 @@ export type TryItActionId =
   | 'reset-layout'
   | 'theme-leklaro'
   | 'theme-dark'
-  | 'theme-light';
+  | 'theme-light'
+  | 'present-logo';
 
 export const TRY_IT_ACTIONS: TryItActionId[] = [
   'load-sample', 'present', 'add-text', 'draw', 'add-note-page', 'add-canvas-page',
@@ -47,7 +48,7 @@ export const TRY_IT_ACTIONS: TryItActionId[] = [
   'open-assets', 'search', 'commands', 'open-code', 'open-plugins',
   'open-marketplace', 'open-library', 'export-json', 'backup', 'import',
   'zoom-fit', 'open-dommand', 'download-agents', 'reset-layout',
-  'theme-leklaro', 'theme-dark', 'theme-light',
+  'theme-leklaro', 'theme-dark', 'theme-light', 'present-logo',
 ];
 
 export interface DocsCategory {
@@ -99,7 +100,7 @@ export const DOCS_CATEGORIES: DocsCategory[] = [
  * with the same id. Add your feature id + article in the same slice.
  */
 export const FEATURE_CHECKLIST: string[] = [
-  'welcome-tour', 'run-scripts', 'interface-map', 'themes-brand', 'sample-project',
+  'welcome-tour', 'run-scripts', 'interface-map', 'themes-brand', 'logo-3d', 'sample-project',
   'add-objects', 'select-move-resize', 'multi-select-marquee', 'grouping',
   'layers-lock-hide', 'align-duplicate-spawn', 'inspector-properties',
   'pages-basics', 'nested-portals', 'note-pages', 'page-folders', 'backgrounds',
@@ -145,11 +146,19 @@ export const DOCS_ARTICLES: DocsArticle[] = [
     related: ['panels', 'tablet-touch'] }),
   a({ id: 'themes-brand', category: 'getting-started', icon: '◆', title: 'Themes & the Leklaro brand',
     keywords: 'theme leklaro dark light appearance color mode logo brand default navy cyan',
-    summary: 'Leklaro ships three themes: Leklaro (default — deep navy, blue and cyan sampled from the folded-planes logo), Dark (neutral grays), and Light (clean light panels, dark text, blue accent). The logo is just its square tile — in the sidebar, Docs header, favicon, and README, with no banner behind it.',
+    summary: 'Leklaro ships three themes: Leklaro (default — deep navy, blue and cyan sampled from the folded-planes logo), Dark (neutral grays), and Light (clean light panels, dark text, blue accent). The logo is just its square tile in the favicon and README, and a real-time 3D spinning version of the mark in the sidebar and Docs header — see the 3D logo article.',
     steps: ['Open ⋯ More in the toolbar → Theme → Leklaro / Dark / Light (✓ marks the current one).', 'Or press Ctrl/Cmd+K and run “Theme: Light” (or Dark / Leklaro).', 'The choice is remembered in this browser (localStorage ves.theme.v1) and applied before first paint on reload.', 'Panels, modals, Docs, menus, the timeline, toasts, scrollbars, and the code editor all follow the theme — CodeMirror switches between One Dark and a light highlight style live, without losing your place.'],
     example: 'Switch to Light while the Code Studio is open: the editor, console, and autocomplete retheme instantly and your cursor and undo history stay put. Switch back to Leklaro for the navy/cyan logo look.',
     tips: ['Leklaro is the default for everyone until you pick another theme — your operating system light/dark setting is intentionally not consulted, so the brand theme is what you first see.', 'Themes restyle app chrome only. Page backgrounds and object/structure colors are your content and are never changed by a theme switch — a dark-designed page stays dark in Light theme.', 'Formerly Visual Explanation Studio: internal identifiers (ves.* storage keys, the project format id, .ves.json) keep their old names so existing projects and settings keep working.'],
-    tryIt: { action: 'theme-light', label: '☀️ Try the Light theme' }, related: ['interface-map', 'welcome-tour'] }),
+    tryIt: { action: 'theme-light', label: '☀️ Try the Light theme' }, related: ['logo-3d', 'interface-map', 'welcome-tour'] }),
+  a({ id: 'logo-3d', category: 'getting-started', icon: '◆', title: 'The 3D spinning logo — movable while presenting',
+    keywords: 'logo 3d spin rotate floating badge presentation drag move corner resize hide show brand',
+    summary: 'The Leklaro mark is recreated as a real-time CSS-3D object — nested folded planes around a glowing core with orbiting dots — spinning around its Y axis in the sidebar and Docs header. While presenting it becomes a floating badge you can drag anywhere over the slide.',
+    steps: ['▶ Present: the badge floats over the slide (bottom-right by default). Drag it with mouse or finger to move it — only its own bounds capture clicks, so slide advance, portals, triggers, and toggles elsewhere work as always.', 'Double-click / double-tap the badge to snap it to the next corner. Scroll over it, press + / −, or use the − / ＋ buttons in the presentation bar to resize.', 'Press L or the ◆ Logo button in the presentation bar to hide/show it. In the editor, ⋯ More → “3D logo in presentation” and Ctrl/Cmd+K commands toggle it too.', 'Position, size, and visibility are remembered per browser (localStorage ves.logo3d.v1) — re-present and it is exactly where you left it, at any window size.'],
+    example: 'Present the sample, drag the spinning badge to the top-left while you talk, double-click to snap it bottom-left for the next slide, then press L to hide it for a clean close.',
+    tips: ['Pure CSS 3D — no WebGL and no extra library, so it costs almost nothing and pauses when the tab is hidden or (in the sidebar/Docs) while you hover it.', 'If your system prefers reduced motion, the static logo tile is shown instead of the spin.', 'The badge is presentation chrome only: it never enters your project, exports, or Dommand scripts.'],
+    demo: 'logo3d',
+    tryIt: { action: 'present-logo', label: '◆ Present with the floating 3D logo' }, related: ['themes-brand', 'story-steps-present'] }),
   a({ id: 'sample-project', category: 'getting-started', icon: '🌐', title: 'The sample project tour',
     keywords: 'how the internet works demo example dns packets',
     summary: '“How the Internet Works” ships as a living demo: three pages in a Story folder, a connected diagram, grouped pyramid, markdown note, hand-drawn underline, animations, a 4-step story, a portal to a nested Inside DNS page with Explore DNS toggles, and a click-script on 📦 Packets.',
@@ -236,10 +245,10 @@ export const DOCS_ARTICLES: DocsArticle[] = [
     tips: ['Presentation/search order is always depth-first page order, never folder order.'],
     related: ['pages-basics'] }),
   a({ id: 'backgrounds', category: 'pages', icon: '🎨', title: 'Page backgrounds & design',
-    keywords: 'background color pattern dots grid lines gradient design page settings',
-    summary: 'Each page can have its own background: color, pattern (dots/grid/lines/none) with its own color, and an optional gradient. It renders in editor, presentation, note pages, and SVG/PNG export.',
-    steps: ['Click empty canvas so nothing is selected → Page settings.', 'Pick a swatch or custom color; choose a pattern; toggle gradient and set from/to/angle.', 'Reset to classic restores the default dark dotted look.'],
-    example: 'Sample page 1 uses an indigo gradient with dots. Try the live swatches below, then apply one to your page.',
+    keywords: 'background color pattern dots grid lines vertical-lines vertical gradient design page settings',
+    summary: 'Each page can have its own background: color, pattern (dots/grid/lines/vertical-lines/none — lines are horizontal, vertical-lines run top-to-bottom) with its own color, and an optional gradient. It renders in editor, presentation, note pages, and SVG/PNG export.',
+    steps: ['Click empty canvas so nothing is selected → Page settings.', 'Pick a swatch or custom color; choose a pattern (Dots, Grid, Lines, Vertical lines, or None) and its color; toggle gradient and set from/to/angle.', 'In Dommand: pattern:vertical-lines (pattern-color: sets the line color). Reset to classic restores the default dark dotted look.'],
+    example: 'Sample page 1 uses an indigo gradient with dots. Try the live swatches below — including Vertical lines on Leklaro navy — then apply one to your page. The pattern shows in editor, presentation, note-page backdrop, and SVG/PNG export.',
     demo: 'backgrounds', related: ['inspector-properties', 'import-export'] }),
 
   /* ---------------- Drawing & notes ---------------- */
@@ -317,9 +326,9 @@ export const DOCS_ARTICLES: DocsArticle[] = [
   a({ id: 'story-steps-present', category: 'animation', icon: '▶', title: 'Story steps & presenting',
     keywords: 'present presentation story steps speaker notes fullscreen advance reveal',
     summary: 'Story steps reveal objects in beats with speaker notes and camera framing. ▶ Present plays the whole project page by page, depth-first through nesting.',
-    steps: ['Select objects → Story steps panel → ＋ Step from selection; rename, add notes, reorder.', '▶ Present: →/Space/click advances, ← back, Home/End jump, Esc exits.', 'Code objects, portals, triggers, and toggles intercept clicks before advancing.', 'Note pages present as readable slides; text clicks never advance.'],
+    steps: ['Select objects → Story steps panel → ＋ Step from selection; rename, add notes, reorder.', '▶ Present: →/Space/click advances, ← back, Home/End jump, Esc exits.', 'Code objects, portals, triggers, and toggles intercept clicks before advancing.', 'Note pages present as readable slides; text clicks never advance.', 'The floating 3D Leklaro badge can be dragged anywhere mid-talk — L hides/shows it (see the 3D logo article).'],
     example: 'Present the sample: four steps on page 1, then it flows into Inside DNS.',
-    tryIt: { action: 'present', label: '▶ Start presenting' }, related: ['structure-reveal', 'event-triggers'] }),
+    tryIt: { action: 'present', label: '▶ Start presenting' }, related: ['logo-3d', 'structure-reveal', 'event-triggers'] }),
   a({ id: 'keyframe-timeline', category: 'animation', icon: '🎬', title: 'Keyframe timeline (multi-object)',
     keywords: 'keyframes timeline tracks opacity position scale rotation scrub stagger align',
     summary: 'The 🎬 Timeline drawer lists every keyframed object with track lanes (Opacity, X/Y, Scale, Rotation) on one shared playhead. Scrub poses everything at once; stagger/align choreograph delays.',
@@ -517,7 +526,7 @@ export const DOCS_ARTICLES: DocsArticle[] = [
     keywords: 'keyboard shortcuts hotkeys keys ctrl cmd shift alt esc space',
     summary: 'Every shortcut in the studio. The command palette (Ctrl+K, then >) runs all of these by name if you forget one.',
     steps: ['Ctrl/Cmd+K — search + commands (> = commands only). ? — open these docs.', 'Ctrl+Z / Ctrl+Shift+Z — undo/redo. Ctrl+G / Ctrl+Shift+G — group/ungroup.', 'P — draw. [ ] — panels. Alt+← — back a page. Esc — close/exit layer by layer.'],
-    example: 'In presentation: →/Space next, ← prev, Home/End jump, Esc exit.',
+    example: 'In presentation: →/Space next, ← prev, Home/End jump, L toggles the floating 3D logo (+/− resizes it), Esc exit.',
     table: { head: ['Keys', 'Action'], rows: [
       ['Ctrl/Cmd+K', 'Search + command palette (> = commands only; ↑↓ + Enter)'],
       ['?', 'Open Docs (this tab)'],
@@ -535,6 +544,7 @@ export const DOCS_ARTICLES: DocsArticle[] = [
       ['Ctrl/Cmd+Shift+C / V', 'Copy / paste animation'],
       ['P · Esc', 'Draw mode · exit draw/connect/group/preview'],
       ['Present: ←/→/Space · Home/End · Esc', 'Prev/next · first/last · exit'],
+      ['Present: L · + / −', 'Show/hide floating 3D logo · resize it (drag to move, double-click snaps to a corner)'],
       ['Code Studio: Ctrl/Cmd+Enter · Tab', 'Run script · indent'],
       ['Timeline: Space · ←/→ · Del', 'Play/pause · nudge playhead · delete keyframe'],
       ['Delete / Backspace', 'Delete selection (locked kept)'],

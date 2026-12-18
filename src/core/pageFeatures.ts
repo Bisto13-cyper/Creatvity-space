@@ -23,6 +23,7 @@ export const PAGE_BACKGROUND_PATTERNS: PageBackgroundPattern[] = [
   'dots',
   'grid',
   'lines',
+  'vertical-lines',
   'none',
 ];
 
@@ -78,7 +79,7 @@ export function normalizePageBackground(
       pattern = bg.pattern as PageBackgroundPattern;
     } else {
       warnings?.push(
-        `The ${label} pattern “${String(bg.pattern)}” is not dots/grid/lines/none; used none.`,
+        `The ${label} pattern “${String(bg.pattern)}” is not dots/grid/lines/vertical-lines/none; used none.`,
       );
     }
   }
@@ -130,6 +131,8 @@ function patternImage(pattern: PageBackgroundPattern, patternColor: string): str
       );
     case 'lines':
       return `linear-gradient(${patternColor} 1px, transparent 1px)`;
+    case 'vertical-lines':
+      return `linear-gradient(90deg, ${patternColor} 1px, transparent 1px)`;
     case 'none':
       return null;
   }
@@ -253,7 +256,9 @@ export function pageBackgroundSvg(
         ? `<circle cx="1" cy="1" r="1.2" fill="${pc}"/>`
         : background.pattern === 'grid'
           ? `<path d="M ${PATTERN_TILE} 0 L 0 0 0 ${PATTERN_TILE}" fill="none" stroke="${pc}" stroke-width="1"/>`
-          : `<path d="M 0 0.5 L ${PATTERN_TILE} 0.5" fill="none" stroke="${pc}" stroke-width="1"/>`;
+          : background.pattern === 'vertical-lines'
+            ? `<path d="M 0.5 0 L 0.5 ${PATTERN_TILE}" fill="none" stroke="${pc}" stroke-width="1"/>`
+            : `<path d="M 0 0.5 L ${PATTERN_TILE} 0.5" fill="none" stroke="${pc}" stroke-width="1"/>`;
     defs.push(
       `<pattern id="${id}" width="${PATTERN_TILE}" height="${PATTERN_TILE}" patternUnits="userSpaceOnUse">${inner}</pattern>`,
     );

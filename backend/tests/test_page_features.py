@@ -70,6 +70,15 @@ def test_create_and_update_page_background() -> None:
     assert page["background"] == {"color": "#241430", "pattern": "lines"}
     domain.update_page(project, page, background={"pattern": "dots"})
     assert page["background"]["pattern"] == "dots"
+    domain.update_page(
+        project, page,
+        background={"color": "#07182e", "pattern": "vertical-lines",
+                    "patternColor": "#22d3ee"},
+    )
+    assert page["background"] == {
+        "color": "#07182e", "pattern": "vertical-lines",
+        "patternColor": "#22d3ee",
+    }
     domain.update_page(project, page, background=None)
     assert "background" not in page
     summary = next(s for s in domain.page_summaries(project) if s["id"] == page["id"])

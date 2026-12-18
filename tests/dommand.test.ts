@@ -435,6 +435,23 @@ rect "B" id:b
   assert.deepEqual(back, project);
 });
 
+test('vertical-lines pattern parses and round-trips', () => {
+  const project = parseOk(`
+project "VL"
+page "Intro" bg:#07182e pattern:vertical-lines pattern-color:#22d3ee
+rect "A" id:a
+page "Restyled"
+background bg:#0f172a pattern:vertical-lines
+rect "B" id:b
+`);
+  assert.equal(project.pages[0].background?.pattern, 'vertical-lines');
+  assert.equal(project.pages[0].background?.patternColor, '#22d3ee');
+  assert.equal(project.pages[1].background?.pattern, 'vertical-lines');
+  const script = projectToDommand(project);
+  assert.match(script, /pattern:vertical-lines/);
+  assert.deepEqual(parseOk(script), project);
+});
+
 test('Python/MCP alternate forms parse cleanly; serializer stays canonical', () => {
   // Every line below uses a form the Python exporter (backend/app/dommand.py)
   // emits instead of the canonical TS grammar.
