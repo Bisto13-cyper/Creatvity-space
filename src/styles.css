@@ -1052,6 +1052,11 @@ label.btn { display: inline-flex; align-items: center; cursor: pointer; }
 .presentation-world .obj-trigger-badge { display: none; }
 .presentation-world .obj.has-click-anim-trigger,
 .presentation-world .obj.has-hover-anim-trigger { pointer-events: auto; cursor: pointer; }
+/* Live data + math stay interactive on the presentation stage: the
+   slider track owns its pointer (drag never advances the story) and
+   clicking a multi-state equation advances its derivation state. */
+.presentation-world .obj-slider-track { pointer-events: auto; }
+.presentation-world .obj-equation { pointer-events: auto; cursor: pointer; }
 .presentation-world .obj.has-click-anim-trigger:hover,
 .presentation-world .obj.has-hover-anim-trigger:hover {
   outline: 2px dashed var(--warn); outline-offset: 3px;
@@ -2395,3 +2400,104 @@ p.quiz-validation { padding-left: 12px; }
   .quiz-controls { grid-template-columns: 1fr; }
   .quiz-card, .quiz-flip-inner, .quiz-flip-face { min-height: 180px; }
 }
+
+/* ---------- live data: chart + slider objects ---------- */
+.obj-chart { display: block; border-radius: 14px; }
+.obj-slider {
+  width: 100%; height: 100%; border-radius: 14px; padding: 12px 16px;
+  border: 1px solid var(--border); display: flex; flex-direction: column;
+  gap: 8px; box-sizing: border-box; overflow: hidden;
+}
+.obj-slider.is-duplicate { border-color: var(--warn); border-style: dashed; }
+.obj-slider-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.obj-slider-label { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obj-slider-value { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.obj-slider-track {
+  position: relative; height: 28px; flex: none; margin: 2px 2px 0; cursor: pointer;
+  touch-action: none; outline: none; border-radius: 999px;
+}
+.obj-slider-track::before {
+  content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 8px;
+  transform: translateY(-50%); border-radius: 999px;
+  background: rgba(148, 163, 255, 0.28);
+}
+.obj-slider-track:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.obj-slider-fill {
+  position: absolute; left: 0; top: 50%; height: 8px; transform: translateY(-50%);
+  border-radius: 999px; background: #1288c9; pointer-events: none;
+}
+.obj-slider-thumb {
+  position: absolute; top: 50%; width: 22px; height: 22px; border-radius: 50%;
+  transform: translate(-50%, -50%); background: #22d3ee;
+  border: 2px solid rgba(10, 12, 24, 0.6); pointer-events: none;
+  box-shadow: 0 2px 8px var(--shadow);
+}
+.obj-slider-foot {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 11px; opacity: 0.75; font-variant-numeric: tabular-nums;
+}
+.obj-slider-var { font-family: ui-monospace, monospace; }
+
+/* inspector chart data table */
+.chart-rows { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.chart-row { display: grid; grid-template-columns: 1fr 74px 30px 24px; gap: 4px; align-items: center; }
+.chart-row .text-input { min-width: 0; }
+.chart-row input[type='color'] { width: 30px; height: 30px; padding: 1px; }
+.binding-warning { color: var(--warn); }
+
+/* ---------- math: equation objects (∑, KaTeX lazy-loaded) ---------- */
+.obj-equation {
+  width: 100%; height: 100%; border-radius: 14px; padding: 14px 18px;
+  border: 1px solid rgba(148, 163, 255, 0.35); box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden; position: relative;
+}
+.obj-equation-label {
+  position: absolute; top: 8px; left: 14px; font-size: 12px;
+  opacity: 0.65; font-weight: 600; pointer-events: none;
+  max-width: calc(100% - 70px); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.obj-equation-counter {
+  position: absolute; right: 12px; bottom: 8px; font-size: 12px;
+  opacity: 0.65; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.obj-equation-body { max-width: 100%; overflow: hidden; }
+.obj-equation-body .katex-display { margin: 0; padding: 4px 0; }
+.obj-equation-plain {
+  font-family: Georgia, 'Times New Roman', serif; font-style: italic;
+  line-height: 1.35; overflow-wrap: anywhere;
+}
+/* State transform: fade + gentle rise/scale (morph feel) on state change. */
+@keyframes equation-state-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.equation-state-enter { animation: equation-state-in 420ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .equation-state-enter { animation: none; }
+}
+/* inspector equation editor */
+.equation-states { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; }
+.equation-state-row {
+  border: 1px solid var(--border); border-radius: 10px; padding: 8px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.equation-state-row.is-current { border-color: var(--accent); }
+.equation-state-head {
+  display: flex; align-items: center; gap: 6px; font-size: 12px;
+}
+.equation-state-head .spacer { flex: 1; }
+.equation-latex-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px; line-height: 1.45;
+}
+.equation-preview {
+  border: 1px dashed var(--border); border-radius: 10px; min-height: 64px;
+  display: flex; align-items: center; justify-content: center;
+  padding: 8px; overflow: hidden; background: rgba(148, 163, 255, 0.06);
+  color: var(--text);
+}
+.equation-preview .obj-equation { border: none; background: transparent !important; }
+.equation-symbols { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.equation-symbols .btn { padding: 3px 8px; font-size: 13px; }

@@ -1,7 +1,16 @@
 import { parseAssetRef } from './assets';
+import {
+  chartSvgInner,
+  collectVariables,
+  normalizeChart,
+  normalizeSlider,
+  sliderSvgInner,
+  substituteBindings,
+} from './liveData';
 import { strokePath } from './drawing';
+import { equationSvgInner, normalizeEquation } from './equation';
 import { isDocumentPage, pageBackgroundSvg } from './pageFeatures';
-import type { Page, Project, StudioObject, StructureConfig } from './types';
+import type { Connection, Page, Project, StudioObject, StructureConfig } from './types';
 import {
   columnBoxes,
   cyclePositions,
@@ -287,13 +296,17 @@ function objectSvg(
   obj: StudioObject,
   pageNameById?: Map<string, string>,
   imageSrcOverrides?: Map<string, string>,
+  unresolvedImagesAsPlaceholders = false,
+  variables: Record<string, number> = {},
 ): string {
   const { x, y } = obj.position;
   const { width: w, height: h } = obj.size;
   const p = obj.properties;
   const fontSize = typeof p.fontSize === 'number' ? p.fontSize : 16;
   const color = typeof p.color === 'string' ? p.color : '#f4f4f8';
-  const text = typeof p.text === 'string' ? p.text : '';
+  const rawText = typeof p.text === 'string' ? p.text : '';
+  // {{bindings}} export as their current values (static snapshot).
+  const text = substituteBindings(rawText, variables).text;
   switch (obj.type) {
     case 'shape': {
       const shape =
@@ -340,6 +353,12 @@ function objectSvg(
       if (assetId) {
         return placeholder(`🖼️ ${alt || 'Image unavailable'}`, `${assetId} unavailable`);
       }
+      // Self-contained exports (scrollytelling HTML) must make no external
+      // requests: anything that is not an embedded data:image becomes a
+      // labeled placeholder instead of a live reference.
+      if (unresolvedImagesAsPlaceholders && !/^data:image\//i.test(resolved)) {
+        return placeholder(`🖼️ ${alt || 'Image unavailable'}`, 'image not embedded');
+      }
       return `<image href="${escapeXml(resolved)}" x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" preserveAspectRatio="xMidYMid slice"/>`;
     }
     case 'drawing': {
@@ -360,8 +379,58 @@ function objectSvg(
         textBlock(footer, x, y + h - 30, w, 30, 11, '#9aa0b8')
       );
     }
+    case 'chart': {
+      const config = normalizeChart(p.chart);
+      if (!config) {
+        return (
+          `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="14" fill="#1d2033" stroke="#343a5e"/>` +
+          textBlock('📊 Chart', x, y, w, h, fontSize, color, { anchor: 'middle', bold: true })
+        );
+      }
+      // Static snapshot at current slider values (also in scrolly HTML).
+      return `<g transform="translate(${num(x)} ${num(y)})">${chartSvgInner(config, variables, w, h, { color, fill: typeof p.fill === 'string' ? p.fill : undefined })}</g>`;
+    }
+    case 'slider': {
+      const config = normalizeSlider(p.slider);
+      if (!config) {
+        return (
+          `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="14" fill="#1d2033" stroke="#343a5e"/>` +
+          textBlock('🎚️ Slider', x, y, w, h, fontSize, color, { anchor: 'middle', bold: true })
+        );
+      }
+      return `<g transform="translate(${num(x)} ${num(y)})">${sliderSvgInner(config, w, h, { color, fill: typeof p.fill === 'string' ? p.fill : undefined })}</g>`;
+    }
+    case 'equation': {
+      const config = normalizeEquation(p.equation);
+      if (!config) {
+        return (
+          `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="14" fill="#1d2033" stroke="#343a5e"/>` +
+          textBlock('∑ Equation', x, y, w, h, fontSize, color, { anchor: 'middle', bold: true })
+        );
+      }
+      // Styled plain-text snapshot of the current state (bindings
+      // substituted): KaTeX fonts/CSS would break self-contained
+      // SVG/scrolly export. The app renders full KaTeX.
+      return `<g transform="translate(${num(x)} ${num(y)})">${equationSvgInner(config, variables, w, h, { color, fill: typeof p.fill === 'string' ? p.fill : undefined, label: text && text !== config.states[0] ? text : undefined })}</g>`;
+    }
     case 'structure': {
-      const config = normalizeStructure(p.structure);
+      const rawConfig = normalizeStructure(p.structure);
+      const config = rawConfig
+        ? {
+            ...rawConfig,
+            title: substituteBindings(rawConfig.title, variables).text,
+            items: rawConfig.items.map((item) => ({
+              ...item,
+              label: substituteBindings(item.label, variables).text,
+              description: item.description
+                ? substituteBindings(item.description, variables).text
+                : item.description,
+              children: item.children?.map(
+                (c) => substituteBindings(c, variables).text,
+              ),
+            })),
+          }
+        : null;
       if (!config) {
         return (
           `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" rx="14" fill="#1d2033" stroke="#343a5e"/>` +
@@ -385,6 +454,33 @@ export interface PageSvgOptions {
    * without an override export as labeled placeholders.
    */
   imageSrcOverrides?: Map<string, string>;
+  /**
+   * Interactive-export hooks (scrollytelling HTML, core/scrolly.ts): wrap
+   * each object / connection in a <g> carrying these attributes, so a
+   * runtime can reveal them step by step. Absent = plain static SVG,
+   * byte-for-byte the classic export.
+   */
+  objectGroupAttrs?: (obj: StudioObject) => Record<string, string> | undefined;
+  connectionGroupAttrs?: (conn: Connection) => Record<string, string> | undefined;
+  /** Prefix for internal ids (arrow marker, background defs) so several
+   *  page SVGs can share one HTML document without id collisions. */
+  idPrefix?: string;
+  /** Omit the XML declaration, xmlns, and width/height for inline HTML
+   *  embedding (CSS sizes the <svg>; viewBox is kept). */
+  inline?: boolean;
+  /** Extra attributes for the root <svg> element (class, data-*, role…). */
+  svgAttrs?: Record<string, string>;
+  /** Images without an embedded data:image override export as labeled
+   *  placeholders, never as external references. */
+  unresolvedImagesAsPlaceholders?: boolean;
+}
+
+/** Serialize a small attribute record, escaping every value. */
+function attrsToString(attrs: Record<string, string> | undefined): string {
+  if (!attrs) return '';
+  return Object.entries(attrs)
+    .map(([key, value]) => ` ${key}="${escapeXml(value)}"`)
+    .join('');
 }
 
 /**
@@ -407,7 +503,7 @@ function documentPageToSvg(project: Project, page: Page, options: PageSvgOptions
     page.background,
     { x: 0, y: 0, width, height },
     escapeXml,
-    'ves-page-bg',
+    `${options.idPrefix ?? 'ves-'}page-bg`,
     options.background ?? '#10121d',
   );
   const tspans = lines
@@ -417,8 +513,10 @@ function documentPageToSvg(project: Project, page: Page, options: PageSvgOptions
     )
     .join('');
   return [
-    `<?xml version="1.0" encoding="UTF-8"?>`,
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${num(height)}" viewBox="0 0 ${width} ${num(height)}">`,
+    ...(options.inline ? [] : [`<?xml version="1.0" encoding="UTF-8"?>`]),
+    options.inline
+      ? `<svg viewBox="0 0 ${width} ${num(height)}" preserveAspectRatio="xMidYMid meet"${attrsToString(options.svgAttrs)}>`
+      : `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${num(height)}" viewBox="0 0 ${width} ${num(height)}"${attrsToString(options.svgAttrs)}>`,
     `<title>${escapeXml(project.name)} — ${escapeXml(page.name)}</title>`,
     bg.defs ? `<defs>${bg.defs}</defs>` : '',
     bg.body,
@@ -459,6 +557,7 @@ export function pageToSvg(project: Project, page: Page, options: PageSvgOptions 
   const viewW = Math.max(200, maxX - minX + padding * 2);
   const viewH = Math.max(160, maxY - minY + padding * 2);
 
+  const variables = collectVariables(project).values;
   const center = (o: StudioObject) => ({
     x: o.position.x + o.size.width / 2,
     y: o.position.y + o.size.height / 2,
@@ -473,22 +572,33 @@ export function pageToSvg(project: Project, page: Page, options: PageSvgOptions 
       const mx = (a.x + b.x) / 2;
       const my = (a.y + b.y) / 2 - 40;
       const label = c.label
-        ? `<text x="${num(mx)}" y="${num(my - 8)}" text-anchor="middle" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#c9d4ff">${escapeXml(c.label)}</text>`
+        ? `<text x="${num(mx)}" y="${num(my - 8)}" text-anchor="middle" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#c9d4ff">${escapeXml(substituteBindings(c.label, variables).text)}</text>`
         : '';
-      return `<path d="M ${num(a.x)} ${num(a.y)} Q ${num(mx)} ${num(my)} ${num(b.x)} ${num(b.y)}" fill="none" stroke="#9db4ff" stroke-width="2.5" marker-end="url(#ves-arrow)"/>${label}`;
+      const path = `<path d="M ${num(a.x)} ${num(a.y)} Q ${num(mx)} ${num(my)} ${num(b.x)} ${num(b.y)}" fill="none" stroke="#9db4ff" stroke-width="2.5" marker-end="url(#${options.idPrefix ?? 'ves-'}arrow)"/>${label}`;
+      const connAttrs = options.connectionGroupAttrs?.(c);
+      return connAttrs ? `<g${attrsToString(connAttrs)}>${path}</g>` : path;
     })
     .join('\n');
 
   const pageNameById = new Map(project.pages.map((pg) => [pg.id, pg.name]));
   const objects = visible
     .map((o) => {
-      const svg = objectSvg(o, pageNameById, options.imageSrcOverrides);
+      const svg = objectSvg(
+        o,
+        pageNameById,
+        options.imageSrcOverrides,
+        options.unresolvedImagesAsPlaceholders,
+        variables,
+      );
       // Static rotation exports as-is (keyframed motion is not exported —
       // the SVG is the resting pose).
       const rotation = o.properties.rotation;
-      return typeof rotation === 'number' && rotation !== 0
-        ? `<g transform="rotate(${num(rotation)} ${num(o.position.x + o.size.width / 2)} ${num(o.position.y + o.size.height / 2)})">${svg}</g>`
-        : svg;
+      const posed =
+        typeof rotation === 'number' && rotation !== 0
+          ? `<g transform="rotate(${num(rotation)} ${num(o.position.x + o.size.width / 2)} ${num(o.position.y + o.size.height / 2)})">${svg}</g>`
+          : svg;
+      const objAttrs = options.objectGroupAttrs?.(o);
+      return objAttrs ? `<g${attrsToString(objAttrs)}>${posed}</g>` : posed;
     })
     .join('\n');
   // Designed page background (gradient/pattern defs + rects); without one
@@ -498,14 +608,16 @@ export function pageToSvg(project: Project, page: Page, options: PageSvgOptions 
     page.background,
     { x: viewX, y: viewY, width: viewW, height: viewH },
     escapeXml,
-    'ves-page-bg',
+    `${options.idPrefix ?? 'ves-'}page-bg`,
     options.background ?? '#10121d',
   );
   return [
-    `<?xml version="1.0" encoding="UTF-8"?>`,
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${num(viewW)}" height="${num(viewH)}" viewBox="${num(viewX)} ${num(viewY)} ${num(viewW)} ${num(viewH)}">`,
+    ...(options.inline ? [] : [`<?xml version="1.0" encoding="UTF-8"?>`]),
+    options.inline
+      ? `<svg viewBox="${num(viewX)} ${num(viewY)} ${num(viewW)} ${num(viewH)}" preserveAspectRatio="xMidYMid meet"${attrsToString(options.svgAttrs)}>`
+      : `<svg xmlns="http://www.w3.org/2000/svg" width="${num(viewW)}" height="${num(viewH)}" viewBox="${num(viewX)} ${num(viewY)} ${num(viewW)} ${num(viewH)}"${attrsToString(options.svgAttrs)}>`,
     `<title>${escapeXml(project.name)} — ${escapeXml(page.name)}</title>`,
-    `<defs><marker id="ves-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9db4ff"/></marker>${bg.defs}</defs>`,
+    `<defs><marker id="${options.idPrefix ?? 'ves-'}arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9db4ff"/></marker>${bg.defs}</defs>`,
     bg.body,
     connections,
     objects,

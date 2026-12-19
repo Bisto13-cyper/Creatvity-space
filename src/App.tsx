@@ -76,6 +76,8 @@ import {
   type Logo3dSettings,
 } from './core/logo3d';
 import { defaultStructure } from './core/structures';
+import { collectVariables, defaultSlider, normalizeSlider } from './core/liveData';
+import { quadraticEquation } from './core/equation';
 import { api, ApiError } from './core/api';
 import {
   embedPageImages,
@@ -116,6 +118,12 @@ import {
   type ProjectSnapshot,
 } from './core/backup';
 import { pageToSvg } from './core/exportPage';
+import {
+  buildScrollyHtml,
+  embedProjectImages,
+  extractScrollySteps,
+  scrollyFilename,
+} from './core/scrolly';
 import {
   cloneProject,
   createDrawingObject,
@@ -462,6 +470,12 @@ export default function App() {
     () => new Map(project.pages.map((pg) => [pg.id, pg.name])),
     [project.pages],
   );
+  /** 📊 Live data: project-wide slider variables for {{bindings}}. */
+  const variableScope = useMemo(() => collectVariables(project), [project]);
+  const duplicateSliderIds = useMemo(
+    () => new Set(variableScope.sliders.filter((r) => r.duplicate).map((r) => r.objectId)),
+    [variableScope],
+  );
   const selectedObjects = useMemo(
     () => page.objects.filter((o) => selectedIds.includes(o.id)),
     [page.objects, selectedIds],
@@ -622,6 +636,39 @@ export default function App() {
     [page, updatePage],
   );
 
+  /**
+   * Slider drag/keyboard (editor or presentation, any page): writes the
+   * new value into the slider object so bindings/chart rows re-render
+   * live. Coalesced — a whole drag is one undo step. The value persists
+   * in the project (autosave/sync), like any other edit.
+   */
+  const handleSliderValue = useCallback(
+    (pageId: string, obj: StudioObject, value: number) => {
+      const config = normalizeSlider(obj.properties.slider);
+      if (!config || config.value === value) return;
+      const next: StudioObject = {
+        ...obj,
+        properties: { ...obj.properties, slider: { ...config, value } },
+      };
+      store.commit(
+        {
+          ...project,
+          pages: project.pages.map((pg) =>
+            pg.id === pageId
+              ? { ...pg, objects: pg.objects.map((o) => (o.id === obj.id ? next : o)) }
+              : pg,
+          ),
+        },
+        `slider-${obj.id}`,
+      );
+    },
+    [project, store],
+  );
+  const stableSliderValue = useCallback(
+    (obj: StudioObject, value: number) => handleSliderValue(page.id, obj, value),
+    [handleSliderValue, page.id],
+  );
+
   const clearSelection = useCallback(() => {
     setSelectedIds([]);
     setEnteredGroupId(null);
@@ -671,6 +718,15 @@ export default function App() {
       return;
     }
     let obj = createObject(type, { x: 0, y: 0 });
+    if (type === 'slider') {
+      // Fresh variable name so a second slider never silently shadows.
+      const taken = new Set(variableScope.sliders.map((r) => r.config.name));
+      let name = 'value';
+      let n = 2;
+      while (taken.has(name)) { name = `value${n}`; n += 1; }
+      const slider = { ...defaultSlider(name), label: name === 'value' ? 'Value' : `Value ${n - 1}` };
+      obj = { ...obj, properties: { ...obj.properties, text: slider.label, slider } };
+    }
     if (type === 'shape' && shape) {
       obj = { ...obj, properties: { ...obj.properties, shape, text: shape === 'circle' ? 'Idea' : 'Block' } };
     }
@@ -3004,6 +3060,30 @@ export default function App() {
   };
 
   /**
+   * 📜 Scrollytelling export: the whole project as one self-contained HTML
+   * file — sticky stage, scroll-driven step reveal + camera framing.
+   * Images embed as data URIs when fetchable; failures placeholder.
+   */
+  const exportScrollyHtml = async () => {
+    setExportMenuOpen(false);
+    const { overrides, failures } = await embedProjectImages(project, api.baseUrl);
+    downloadBlob(
+      new Blob([buildScrollyHtml(project, { imageSrcOverrides: overrides })], {
+        type: 'text/html',
+      }),
+      scrollyFilename(project),
+    );
+    const stepCount = extractScrollySteps(project).length;
+    setSearchNote(
+      `📜 Exported scrollytelling HTML — ${stepCount} scroll step${stepCount === 1 ? '' : 's'}, ` +
+        'one self-contained file that works offline. Open it in any browser and scroll.' +
+        (failures.length > 0
+          ? ` Note: ${failures.length} image(s) could not be embedded (backend offline or blocked by the image host) and exported as labeled placeholders.`
+          : ''),
+    );
+  };
+
+  /**
    * Download a whole-library backup bundle. When the backend is up this is
    * every stored project, with the current local version merged in if it
    * has unsynced edits (or is not in the library yet). Offline, the bundle
@@ -3473,6 +3553,24 @@ export default function App() {
     };
   }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode, previewStepIndex, playback, exitStepPreview, searchOpen, presenting, goBackPage, animLib, pasteAnimation, showCodeToast, docsArticleId, quizOpen]);
 
+  /* 🎓 Quiz: due-count badge (whole-project deck vs the SRS store).
+     Recomputed when the project changes and when the quiz closes
+     (grading inside it writes the store, not the project). */
+  const quizDueCount = useMemo(() => {
+    try {
+      const storeSrs = loadSrsStore() ?? {};
+      const now = Date.now();
+      // isDue counts new cards as due (core semantics).
+      return buildQuizDeck(project, 'project').filter((card) =>
+        isDue(storeSrs[srsKey(project.id, card.id)], now),
+      ).length;
+    } catch {
+      return 0;
+    }
+    // quizOpen is a deliberate dependency: closing the quiz re-reads SRS.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, quizOpen]);
+
   const center = (o: StudioObject) => ({
     x: o.position.x + o.size.width / 2,
     y: o.position.y + o.size.height / 2,
@@ -3492,6 +3590,9 @@ export default function App() {
         imageEpoch={imageEpoch}
         logoSettings={logoSettings}
         onLogoSettingsChange={setLogoSettings}
+        variables={variableScope.values}
+        duplicateSliderIds={duplicateSliderIds}
+        onSliderValue={handleSliderValue}
       />
     );
   }
@@ -3543,23 +3644,6 @@ export default function App() {
   const canUngroup = selectedObjects.some((o) => o.groupId);
   const canvasRect = canvasRef.current?.getBoundingClientRect();
 
-  /* 🎓 Quiz: due-count badge (whole-project deck vs the SRS store).
-     Recomputed when the project changes and when the quiz closes
-     (grading inside it writes the store, not the project). */
-  const quizDueCount = useMemo(() => {
-    try {
-      const storeSrs = loadSrsStore() ?? {};
-      const now = Date.now();
-      // isDue counts new cards as due (core semantics).
-      return buildQuizDeck(project, 'project').filter((card) =>
-        isDue(storeSrs[srsKey(project.id, card.id)], now),
-      ).length;
-    } catch {
-      return 0;
-    }
-    // quizOpen is a deliberate dependency: closing the quiz re-reads SRS.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, quizOpen]);
   const openQuiz = (mode: QuizModeFilter = 'all') => {
     setQuizInitialMode(mode);
     setQuizNonce((n) => n + 1);
@@ -3597,6 +3681,81 @@ export default function App() {
     setEnteredGroupId(null);
     setSearchNote(`🎨 Inserted ${STRUCTURE_META[kind].label} example “${config.title}” — double-click to edit, Ctrl+Z to undo.`);
   };
+  const insertLiveDataExample = () => {
+    if (onDocumentPage) {
+      setSearchNote('📝 Note pages hold Markdown, not objects — switch to a canvas page to insert live data.');
+      return;
+    }
+    const taken = new Set(variableScope.sliders.map((r) => r.config.name));
+    let name = 'users';
+    let n = 2;
+    while (taken.has(name)) { name = `users${n}`; n += 1; }
+    const base = findSpawnPosition(
+      page.objects.map((o) => ({ ...o.position, ...o.size })),
+      viewportWorldRect(),
+      { width: 900, height: 380 },
+    );
+    const slider = createObject('slider', base, {
+      size: { width: 400, height: 110 },
+      properties: {
+        text: 'Users', fontSize: 16, color: '#f4f4f8',
+        fill: 'rgba(255, 255, 255, 0.04)',
+        slider: { name, label: 'Users', value: 120, min: 0, max: 500, step: 10, unit: ' users' },
+      },
+    });
+    const text = createObject('text', { x: base.x, y: base.y + 140 }, {
+      size: { width: 400, height: 90 },
+      properties: {
+        text: `With {{${name}}} users, about {{round(${name} * 0.4)}} are active daily.`,
+        fontSize: 22, color: '#dfe3f5',
+      },
+    });
+    const chart = createObject('chart', { x: base.x + 440, y: base.y }, {
+      size: { width: 460, height: 340 },
+      properties: {
+        text: 'Audience by segment', fontSize: 16, color: '#f4f4f8',
+        fill: 'rgba(255, 255, 255, 0.04)',
+        chart: {
+          kind: 'bar', title: 'Audience by segment', xLabel: 'Segment', yLabel: 'People',
+          rows: [
+            { label: 'Visitors', value: 120, valueExpr: name },
+            { label: 'Active', value: 48, valueExpr: `round(${name} * 0.4)` },
+            { label: 'Paying', value: 12, valueExpr: `round(${name} * 0.1)` },
+          ],
+        },
+      },
+    });
+    updatePage({ ...page, objects: [...page.objects, slider, text, chart] });
+    setSelectedIds([slider.id]);
+    setEnteredGroupId(null);
+    setSearchNote(`📊 Inserted live data: drag the Users slider — the text and chart follow {{${name}}}. Ctrl+Z to undo.`);
+  };
+  const insertEquationExample = () => {
+    if (onDocumentPage) {
+      setSearchNote('📝 Note pages hold Markdown, not objects — switch to a canvas page to insert an equation.');
+      return;
+    }
+    const size = { width: 720, height: 190 };
+    const position = findSpawnPosition(
+      page.objects.map((o) => ({ ...o.position, ...o.size })),
+      viewportWorldRect(),
+      size,
+    );
+    const obj = createObject('equation', position, {
+      size,
+      properties: {
+        text: 'Quadratic formula derivation',
+        fontSize: 32,
+        color: '#f4f4f8',
+        fill: 'rgba(255, 255, 255, 0.04)',
+        equation: { ...quadraticEquation(), fontSize: 32 },
+      },
+    });
+    updatePage({ ...page, objects: [...page.objects, obj] });
+    setSelectedIds([obj.id]);
+    setEnteredGroupId(null);
+    setSearchNote('∑ Inserted the quadratic-formula derivation (4 states) — edit states in the inspector, present and click it to transform. Ctrl+Z to undo.');
+  };
   const docsTryIt = (action: TryItActionId) => {
     setDocsArticleId(null);
     switch (action) {
@@ -3622,6 +3781,7 @@ export default function App() {
       case 'open-marketplace': setPluginsInitialTab('marketplace'); setPluginsOpen(true); break;
       case 'open-library': setLibraryOpen(true); break;
       case 'export-json': exportJson(); break;
+      case 'export-scrolly': void exportScrollyHtml(); break;
       case 'backup': void backupLibrary(); break;
       case 'import': fileRef.current?.click(); break;
       case 'zoom-fit': zoomFit(); break;
@@ -3637,6 +3797,10 @@ export default function App() {
         break;
       case 'open-quiz': openQuiz(); break;
       case 'load-quiz-sample': loadGermanSampleQuiz(); break;
+      case 'add-chart': addObject('chart'); break;
+      case 'insert-live-data': insertLiveDataExample(); break;
+      case 'add-equation': addObject('equation'); break;
+      case 'insert-equation-example': insertEquationExample(); break;
     }
   };
 
@@ -3651,6 +3815,11 @@ export default function App() {
     { id: 'add-note', title: 'Add markdown note object', icon: '🗒', keywords: 'insert sticky markdown', disabledReason: docReason, run: () => addObject('note') },
     { id: 'add-container', title: 'Add container', icon: '▦', keywords: 'insert group box portal frame', disabledReason: docReason, run: () => addObject('container') },
     { id: 'add-image', title: 'Add image…', icon: '🖼', keywords: 'insert picture upload asset', disabledReason: docReason, run: () => addObject('image') },
+    { id: 'add-chart', title: 'Add chart (bar/line/pie, CSV data)', icon: '📊', keywords: 'insert chart graph data csv bar line pie plot statistics', disabledReason: docReason, run: () => addObject('chart') },
+    { id: 'add-slider', title: 'Add slider variable', icon: '🎚️', keywords: 'insert slider variable live data binding parameter control', disabledReason: docReason, run: () => addObject('slider') },
+    { id: 'insert-live-data', title: 'Insert live data example (slider + chart + bound text)', icon: '📊', keywords: 'live data slider chart binding variable example demo', disabledReason: docReason, run: insertLiveDataExample },
+    { id: 'add-equation', title: 'Add equation (LaTeX math)', icon: '∑', keywords: 'insert equation math latex formula katex derivation algebra calculus', disabledReason: docReason, run: () => addObject('equation') },
+    { id: 'insert-equation-example', title: 'Insert quadratic derivation example (4 states)', icon: '∑', keywords: 'equation math latex quadratic formula derivation example demo states highlight', disabledReason: docReason, run: insertEquationExample },
     { id: 'draw', title: drawMode ? 'Exit draw mode' : 'Draw (freehand sketch)', icon: '✏️', keywords: 'pen pencil stroke sketch', shortcut: 'P', disabledReason: docReason, run: toggleDrawMode },
     { id: 'new-canvas-page', title: 'New canvas page', icon: '▤', keywords: 'add page slide', run: () => addPage('canvas') },
     { id: 'new-note-page', title: 'New note page (Markdown)', icon: '📝', keywords: 'add document page notes', run: () => addPage('document') },
@@ -3665,6 +3834,7 @@ export default function App() {
     { id: 'export-svg', title: 'Export page as SVG', icon: '⬇', keywords: 'download vector image', run: () => void exportPageSvg() },
     { id: 'export-png', title: 'Export page as PNG', icon: '⬇', keywords: 'download raster image picture', run: () => void exportPagePng() },
     { id: 'export-md', title: 'Export note page as Markdown (.md)', icon: '📝', keywords: 'download markdown source', disabledReason: onDocumentPage ? null : 'Only note pages export as Markdown', run: exportPageMarkdown },
+    { id: 'export-scrolly', title: 'Export scrollytelling HTML (scroll story)', icon: '📜', keywords: 'scrollytelling scroll story webpage html share publish article blog offline self contained', run: () => void exportScrollyHtml() },
     { id: 'backup-library', title: 'Backup library (all projects)', icon: '⬇', keywords: 'download archive restore', run: () => void backupLibrary() },
     { id: 'open-library', title: 'Open project library', icon: '📚', keywords: 'projects snapshots open', run: () => setLibraryOpen(true) },
     { id: 'open-assets', title: 'Open image assets', icon: '🖼', keywords: 'images upload library', disabledReason: docReason, run: () => setAssetsMode({ kind: 'insert' }) },
@@ -4191,7 +4361,7 @@ export default function App() {
                 aria-haspopup="menu"
                 aria-expanded={exportMenuOpen}
                 onClick={() => { setMoreMenuOpen(false); setExportMenuOpen((open) => !open); }}
-                title="Export project JSON, Dommand command.txt, AGENTS.md, page SVG/PNG, or a library backup"
+                title="Export project JSON, scrollytelling HTML, Dommand command.txt, AGENTS.md, page SVG/PNG, or a library backup"
               >
                 ⬇ Export
               </button>
@@ -4210,6 +4380,9 @@ export default function App() {
                   </button>
                   <button className="export-menu-item" onClick={() => void exportPagePng()}>
                     {onDocumentPage ? 'Note page as PNG (text picture)' : 'Current page as PNG'}
+                  </button>
+                  <button className="export-menu-item" onClick={() => void exportScrollyHtml()}>
+                    📜 Scrollytelling HTML (scroll story)
                   </button>
                   <button className="export-menu-item" onClick={exportDommandTxt}>
                     ⌨️ Dommand command.txt (.dommand.txt)
@@ -4543,6 +4716,9 @@ export default function App() {
                   pageNameById={pageNameById}
                   onOpenPage={navigateToPage}
                   structureReveal={structureReveal}
+                  variables={variableScope.values}
+                  onSliderValue={stableSliderValue}
+                  duplicateSlider={duplicateSliderIds.has(obj.id)}
                 />
               );
             })}

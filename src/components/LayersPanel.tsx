@@ -38,6 +38,9 @@ const TYPE_ICON: Record<StudioObject['type'], string> = {
   drawing: '✏️',
   plugin: '🧩',
   structure: '🎨',
+  chart: '📊',
+  slider: '🎚️',
+  equation: '∑',
 };
 
 /** Fixed row geometry (mirrored in styles.css) — windowing math needs it. */

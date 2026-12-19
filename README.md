@@ -16,12 +16,12 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md) (internal). External AIs: send them [`AGENTS.md`](AGENTS.md) — generated, downloadable in-app — and they can build projects blind via Dommand commands.
 
-## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server (stdio + authenticated HTTP, story/group tools) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots) + image upload & asset management + page design (backgrounds, page folders, note pages) + usability (dock/float/hide/resize panels, tablet touch, wheel/pinch zoom, command palette) + 🎨 Customization Structure Builder (13 diagram-in-one-object structures incl. interactive toggles) + 🎓 Quiz Mode (flashcards / choice / fill-blank, auto-generated cards, spaced repetition)
+## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server (stdio + authenticated HTTP, story/group tools) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots) + image upload & asset management + page design (backgrounds, page folders, note pages) + usability (dock/float/hide/resize panels, tablet touch, wheel/pinch zoom, command palette) + 🎨 Customization Structure Builder (13 diagram-in-one-object structures incl. interactive toggles) + 🎓 Quiz Mode (flashcards / choice / fill-blank, auto-generated cards, spaced repetition) + 📜 scrollytelling HTML export + 📊 live data objects (bar/line/pie charts, slider variables, {{bindings}}) + ∑ math/equation objects (LaTeX derivations, step transform, lazy KaTeX)
 
 ### 📖 In-app Docs
 
 The toolbar **📖 Docs** tab (or `?`, or Ctrl/Cmd+K → *Docs: …*) opens a
-built-in manual covering **every feature**: 18 categories, 60 articles,
+built-in manual covering **every feature**: 20 categories, 65 articles,
 each with how-to steps, an example, tips/limits, live interactive demos
 (structures, toggles, animation presets, backgrounds, step-reveal), and
 **▶ Try it** buttons that close the docs and perform/open the real feature.
@@ -78,15 +78,18 @@ FastAPI + SQLite backend with agent-friendly endpoints, wired to the frontend as
 | 7 | Save locally, reopen without data loss | localStorage autosave + **Save**; Export/Import project JSON; autosync to the backend SQLite library when it is running |
 | 8 | Undo / redo | Toolbar + Ctrl/Cmd+Z, Ctrl+Shift+Z / Ctrl+Y (history in `src/core/store.ts`) |
 
-First open loads a sample project, *How the Internet Works*, across three pages
-(a connected diagram + a pyramid of blocks, plus a nested *Inside DNS* page
-behind a portal container — double-click **⤵ Dive inside DNS** to dive in)
+First open loads a sample project, *How the Internet Works*, across five pages
+(a connected diagram + a pyramid of blocks, a nested *Inside DNS* page
+behind a portal container — double-click **⤵ Dive inside DNS** to dive in —
+a 📊 *Live data* page where a Users slider drives bound text and a chart,
+and a ∑ *Math* page with a quadratic-formula derivation and a slider-bound
+equation)
 so the studio is alive immediately.
 The pyramid blocks are pre-grouped to showcase grouping; page 1 has a
 markdown note and a hand-drawn underline to showcase notes + drawing.
 Page 1 also has animations and a 4-step story — hit **▶ Present**. It also
 showcases page design: a subtle indigo-gradient + dots background, and all
-three pages filed in a **Story** sidebar folder (see *Page design* below).
+five pages filed in a **Story** sidebar folder (see *Page design* below).
 
 ### Multi-select, grouping & layers
 
@@ -244,8 +247,8 @@ three pages filed in a **Story** sidebar folder (see *Page design* below).
   `after-delay` fires `delayMs` after reveal (a step change cancels a
   pending one). Triggered playback temporarily overrides the target's
   resting/ambient motion, then releases (ambient repeats are capped).
-  **Click precedence: code script > portal > ⚡ animation trigger >
-  advance** — an unplayable trigger (missing target / no motion to replay)
+  **Click precedence: 🎚️ slider track > code script > portal > ∑ equation
+  state > ⚡ animation trigger > advance** — an unplayable trigger (missing target / no motion to replay)
   falls through so the story never feels stuck. Sample: hover 🧭 Your
   Browser to pulse it; once DNS is revealed, click the browser to pop DNS.
 - **Copy/paste animations + animation library:** **⧉ Copy animation**
@@ -424,8 +427,35 @@ expose `kind`, `groupId`/`groupName`, `background`, and capped read-only
   (`how-the-internet-works-2026-12-15.ves.json`, pretty-printed); the
   current page as **SVG** or **PNG** (objects, connections, drawings, and
   text on the studio background; hidden objects omitted; text wrapping is
-  approximate and Markdown notes export as plain text); and
-  **⬇ Backup library**.
+  approximate and Markdown notes export as plain text);
+  **📜 Scrollytelling HTML** (below); and **⬇ Backup library**.
+- **📜 Scrollytelling export:** ⬇ Export → **Scrollytelling HTML** (or
+  Ctrl/Cmd+K → *Export scrollytelling HTML*) writes the whole project as
+  **one self-contained `.html` file** (`<slug>-scrolly-<date>.html`): a
+  sticky stage renders each page (the SVG export renderer, tagged per
+  object/connection) while story cards scroll beside it. Scrolling drives
+  step reveal (objects/connections appear as their story step arrives,
+  unstepped objects from the page's first beat), camera framing (the stage
+  viewBox tweens to frame revealed objects, or a step's stored camera,
+  approximated), and a simplified structure stagger (a structure eases in
+  as a whole, duration scaled by item count). Cards come from step
+  titles/speaker notes (falling back to revealed-object labels), implicit
+  whole-page beats for step-less pages, and note pages as full Markdown
+  cards beside an outline sheet; pages flow depth-first, nested included.
+  Progress bar, Prev/Next buttons, arrow/PageUp/PageDown/Home/End keys,
+  `#step-N` deep links, a `prefers-reduced-motion` mode (everything
+  visible, no animation), a print stylesheet (all pages + steps stacked),
+  and a no-JS fallback are built in. **No external requests:** images embed
+  as data URIs when fetchable (`asset:` refs via the backend, external
+  URLs attempted; failures become labeled placeholders and are reported),
+  Markdown links flatten to plain text, a strict CSP meta
+  (`default-src 'none'`; inline style/script + `data:` images only) locks
+  the file down, and all content is escaped / safe-Markdown rendered —
+  project code, triggers, keyframes, and quiz cards never run in the
+  export (portals/toggles show labels/expanded text; equations show a
+  styled plain-text snapshot of their current state — no KaTeX fonts in
+  the single file). Generator:
+  `src/core/scrolly.ts` (pure, Node-tested in `tests/scrolly.test.ts`).
 - **Library backup bundle:** one JSON file
   (`ves-library-backup-YYYY-MM-DD.json`,
   `{kind: "ves-library-backup", version: 1, exportedAt, projects: [...],
@@ -1033,7 +1063,9 @@ project into a study session. Any object can carry a card in
 Inspector **🎓 Quiz** section, so the card travels with the object it
 tests. Cards also **auto-generate** with zero setup: toggles items become
 title→content flashcards, structures yield hide-one / which-belongs
-choice cards, and note-page / note headings become flashcards.
+choice cards, multi-state equations yield derivation-recall flashcards
+(state shown → next state), and note-page / note headings become
+flashcards.
 
 - **Session overlay:** scope page or whole project, deck All / Review
   due / New, optional shuffle; flip flashcards, choice cards with
@@ -1059,6 +1091,88 @@ choice cards, and note-page / note headings become flashcards.
   `create_object`/`update_object` accept a `quiz` param (tool count
   unchanged: 50); Code Studio snapshots expose `quiz` and create/update
   accept it. See `AGENT.md` → Quiz Mode.
+
+### 📊 Live data — charts, sliders & {{bindings}}
+
+**📊 Chart** and **🎚️ Slider** are first-class object types (palette, or
+Ctrl/Cmd+K → *Add chart* / *Add slider variable* / *Insert live data
+example*). A slider defines a **project-wide variable**
+`properties.slider` — `{name, label, value, min, max, step, unit?}` —
+and a chart is one object holding data `properties.chart` —
+`{kind: 'bar'|'line'|'pie', title, rows: [{label, value, valueExpr?,
+color?}], xLabel?, yLabel?, showValues?}` (max 50 rows). The sample
+project's **Live data** page shows the trio: a `users` slider, bound
+text, and a bar chart whose rows are expressions.
+
+- **Bindings:** text/shape/container/note labels, structure item
+  labels, chart titles/row labels, and connection labels embed
+  `{{name}}` or `{{expression}}`; chart rows use `valueExpr`. The
+  evaluator (`src/core/liveData.ts`) is a hand-written parser — numbers,
+  variables, `+ - * / %`, parentheses, unary minus, and
+  `min/max/round/floor/ceil/abs` (≤200 chars). **No `eval`/`Function`**;
+  injection attempts are parse errors. Unknown variables render as
+  `{{?name}}` placeholders with an inspector warning, never a crash; a
+  failing `valueExpr` falls back to the row's stored `value`.
+  `\{{x}}` escapes to a literal. Duplicate slider names: the first in
+  page order wins, later ones are flagged ⚠.
+- **Chart data entry:** inspector row table (label ·
+  value-or-expression · color), paste CSV/TSV (delimiter auto-detected,
+  header row skipped, `=expr` values, optional color column), or
+  **⬆ Import CSV file**. Bar/line get axes, ticks, value labels, and a
+  zero baseline for negatives; pie shows percentages + legend
+  (negatives count as 0).
+- **Presenting:** drag a slider track (pointer/touch) or focus it and
+  use ←/→, PageUp/PageDown, Home/End — bound text/charts update live
+  and the story **never advances**. Click precedence: **slider track >
+  code script > portal > ∑ equation state > ⚡ trigger > advance**
+  (clicking the card
+  outside the track follows the normal rules). Editor dragging works
+  the same way; the value persists in the project, one undo step per
+  drag. SVG/PNG and 📜 scrollytelling exports snapshot current values.
+- **Everywhere else:** Dommand `slider "Users" name:users value:120
+  min:0 max:500 step:10` and `chart "Audience" kind:bar
+  data:"Visitors:users|Active:round(users * 0.4)"` (TS + Python
+  round-trip; `data-json:` escape for labels with `|`/`:`); MCP
+  `create_object`/`update_object` accept `chart`/`slider` configs
+  (tool count unchanged: 50); Code Studio snapshots expose them and
+  create/update validate strictly; search indexes chart labels and
+  slider names. Import normalization repairs bad configs with warnings.
+  See `AGENT.md` → Live data.
+
+### ∑ Math — equations & derivations
+
+**∑ Equation** is a first-class object type (palette, or Ctrl/Cmd+K →
+*Add equation* / *Insert quadratic derivation example*). It holds
+`properties.equation` — `{states: [LaTeX…] (1–12, each ≤1000 chars),
+stateIndex?, display?, color?, fontSize?, align?}` — so one object can
+be a whole **derivation**: while presenting, clicking the equation (or
+Next/→) transforms it to the next state with a fade/morph **before**
+the story advances, and Prev un-advances (landing forward shows state
+1, backward/jump the last state; equations and click-step structures
+share one sub-step queue). `\highlight{...}` accents a key term, and
+terms changed vs the previous state auto-highlight. States may embed
+slider bindings — `f(x) = {{a}}x^2 + {{a * 3}}x + 1` follows the `a`
+slider live. The sample project's **Math** page shows both: the
+4-state quadratic-formula derivation and the slider-bound equation.
+
+- **Editor:** inspector LaTeX textarea per state with add / remove /
+  reorder / duplicate, live preview, a symbol palette (fractions, sqrt,
+  Greek, operators, highlight), align + display/inline, and the
+  quadratic-derivation example button.
+- **Renderer decision — lazy KaTeX:** KaTeX loads on demand only when
+  an equation first renders (projects without math pay nothing),
+  rendered with `trust: false` and one custom `\highlight` macro;
+  dangerous commands (`\href`, `\includegraphics`, `\html…`,
+  `\newcommand`, …) are rejected in strict paths and stripped with a
+  warning on import. SVG/PNG/scrolly exports use a styled plain-text
+  snapshot of the current state instead, since KaTeX CSS/fonts would
+  break the self-contained export.
+- **Everywhere else:** Dommand `equation "Label"` + `state "…"` lines
+  (escape backslashes: `\\frac`; TS + Python round-trip); MCP
+  `create_object`/`update_object` accept an `equation` config (tool
+  count unchanged: 50); Code Studio snapshots expose it and
+  create/update validate strictly; search indexes the LaTeX and its
+  plain-text form. See `AGENT.md` → Math.
 
 ### Keyboard shortcuts
 

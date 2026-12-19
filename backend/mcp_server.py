@@ -100,6 +100,9 @@ in the app dives into that page (never its own page or an ancestor).
 - `container` — frame / portal doorway (default 420x300)
 - `drawing` — freehand stroke: `points` are {x, y} relative to position
 - `structure` — a whole diagram as ONE object (see Structures below)
+- `chart` — 📊 data chart as ONE object (see Live data below)
+- `slider` — 🎚️ variable slider as ONE object (see Live data below)
+- `equation` — ∑ LaTeX equation / derivation as ONE object (see Math below)
 Existing `plugin` objects are host-stamped cards: preserve them, you cannot
 create new ones.
 
@@ -132,6 +135,61 @@ markdown|page|explanation|workflow (default explanation), `content`
 `steps` (≤10 strings ≤80; workflow mini-flow). Those keys are rejected on
 other kinds. Structure title/labels/children/toggle content are searchable
 via `search_library`.
+
+## Live data (📊 charts, 🎚️ sliders, {{bindings}})
+A `slider` defines a project-wide variable: create with type="slider" plus
+a `slider` config {name (/^[A-Za-z_][A-Za-z0-9_]{0,31}$/, never
+min/max/round/floor/ceil/abs), label (≤80), value, min, max, step (>0),
+unit? (≤24)} (default 340x110). Duplicate names: the first slider in page
+order wins; later ones are flagged. A `chart` is one object: type="chart"
+plus a `chart` config {kind: bar|line|pie, title (≤120), rows: 1-50 of
+{label (≤80), value, valueExpr?, color?}, xLabel?, yLabel?, showValues?}
+(default 460x320). `text` mirrors the chart title / slider label unless
+passed explicitly. Both configs also work in create_objects/create_diagram
+specs and replace wholesale via update_object (no partial row edits; they
+cannot be cleared — delete the object instead). No dedicated tools, like
+structures.
+**Bindings:** text/shape/container/note labels, structure item labels,
+chart titles/labels, and connection labels may embed {{name}} or
+{{expression}}; chart rows use valueExpr. Expressions are SAFE arithmetic
+only — numbers, variables, + - * / %, parentheses, unary minus, and
+min/max/round/floor/ceil/abs (≤200 chars) — parsed, never executed as
+code. Unknown variables render as a {{?name}} placeholder with a warning,
+never an error; a failing valueExpr falls back to the row's stored value.
+Dragging a slider in the editor or presentation updates bound text/charts
+live and never advances the story (presentation click precedence: slider
+track > code script > portal > equation next state > animation trigger >
+advance). SVG/scrolly exports snapshot current values. Chart
+labels/expressions and slider name/label are searchable. To build an
+interactive explanation: add a slider, a chart whose rows are expressions
+over it, and a text object with {{bindings}}, then reveal them in story
+steps.
+
+## Math (∑ equations & derivations)
+An `equation` is one object: type="equation" plus an `equation` config
+{states: [LaTeX, ...] (1-12, each ≤1000 chars), stateIndex?, display?
+(default true; false = inline), color?, fontSize? (8-96), align?:
+left|center|right} (default 520x160; `text` is the label). Multiple
+states are a derivation: in presentation, clicking the equation (or
+Next/→) advances one state with a fade/morph before the story advances;
+Prev un-advances. Landing forward shows state 1, landing backward/jumping
+shows the last state; the authored stateIndex is the editor/export state.
+`\\highlight{...}` renders a term with an accent box, and terms that
+changed vs the previous state are auto-highlighted. States may embed
+slider bindings {{a}} / {{a * 3}} (substituted before rendering; unknown
+names show a placeholder). Dangerous LaTeX commands (\\href, \\url,
+\\includegraphics, \\htmlClass/\\htmlId/\\htmlStyle/\\htmlData,
+\\class/\\id/\\style/\\data, \\input/\\include, \\def/\\newcommand
+family, \\catcode, \\csname, ...) are rejected with a fix-it message —
+the app renders with KaTeX trust:false, so only math typesetting is
+possible. The config also works in create_objects/create_diagram specs
+and replaces wholesale via update_object (cannot be cleared — delete the
+object instead). LaTeX and plain-text forms are searchable; multi-state
+equations auto-generate derivation-recall quiz cards. SVG/PNG/scrolly
+export a styled plain-text snapshot of the current state (no KaTeX
+fonts in self-contained files). Dommand: `equation "Label"` followed by
+`state "ax^2 + bx + c = 0"` lines (escape backslashes: \\\\frac), or
+inline `states:"x^2=1;; x=1"`.
 
 ## Quiz cards (🎓 Quiz Mode)
 Any object may carry an authored `quiz` card: {question (≤500), kind:
@@ -168,7 +226,8 @@ targetId?, preset?, keyframes?}}] — clicking/hovering/revealing the source
 plays motion on itself or a same-page target (omit preset+keyframes to
 replay the target's own motion; in create_diagram use
 action.target_temp_id for new objects). Presentation click precedence:
-code script > portal > animation trigger > advance. Hover fires in
+slider track (drag/keyboard) > code script > portal > equation next
+state > animation trigger > advance. Hover fires in
 presentation only.
 `code` + `codeTrigger` (manual|click|present-step) attach a Code Studio
 script; it only runs in the app's sandbox when the user runs/triggers it.
@@ -224,8 +283,12 @@ command.txt): `project "Name"`, `page "Intro" layout:flow bg:#0f172a`,
 `circle "Start" id:start`, `rect "Idea" right-of:start`,
 `connect start -> idea "becomes"`, `structure cycle "Plan"
 items:"A|B|C"`, `step "Beat" objects:start,idea`, toggles, animation,
-triggers, code blocks, note pages, and quiz cards
-(`quiz "Ich ___ müde." answer:"bin" kind:choice choices:"bin|bist|ist"`). Omit x:/y: and auto-layout
+triggers, code blocks, note pages, quiz cards
+(`quiz "Ich ___ müde." answer:"bin" kind:choice choices:"bin|bist|ist"`),
+live data (`slider "Users" name:users value:120 min:0 max:500 step:10`,
+`chart "Audience" kind:bar data:"Visitors:users|Active:round(users * 0.4)"`,
+text with {{users}} bindings), and math (`equation "Derivation"` +
+`state "ax^2 + bx + c = 0"` lines). Omit x:/y: and auto-layout
 (flow/grid/radial) places objects without overlap — prefer that when
 building blind. Fastest whole-project path: `validate_dommand` the
 script, fix line errors, then `build_from_dommand` creates it in the
@@ -755,7 +818,13 @@ _OBJECT_PARAMS_DOC = (
     "diagram objects (kinds: cycle flow pyramid radial nested comparison "
     "toggles timeline funnel matrix kanban venn staircase; see "
     "get_studio_guide for item counts/caps — on update it replaces the "
-    "whole config)."
+    "whole config), chart config {kind: bar|line|pie, title, rows: "
+    "[{label, value, valueExpr?, color?}], xLabel?, yLabel?, showValues?} "
+    "for type=chart, slider config {name, label, value, min, max, step, "
+    "unit?} for type=slider (defines a {{name}} binding variable), "
+    "equation config {states: [LaTeX...], stateIndex?, display?, color?, "
+    "fontSize?, align?} for type=equation (derivation states; "
+    "\\highlight{...} accents a term; dangerous LaTeX commands rejected)."
 )
 
 
@@ -816,8 +885,10 @@ def create_object(
         Field(
             description=(
                 "Object type: text, shape, note, image, container, drawing, "
-                "or structure (diagram-in-one-object; requires the structure "
-                "config param)."
+                "structure (diagram-in-one-object; requires the structure "
+                "config param), chart (requires the chart config param), "
+                "slider (requires the slider config param), or equation "
+                "(requires the equation config param)."
             )
         ),
     ],
@@ -870,6 +941,43 @@ def create_object(
             )
         ),
     ] = None,
+    chart: Annotated[
+        Any | None,
+        Field(
+            description=(
+                "Chart config for type=chart: {kind: bar|line|pie, title, "
+                "rows: [{label, value, valueExpr?, color?}] (1-50), "
+                "xLabel?, yLabel?, showValues?}. valueExpr is a safe "
+                "expression over slider variables (e.g. 'users * 0.4'). "
+                "See get_studio_guide."
+            )
+        ),
+    ] = None,
+    slider: Annotated[
+        Any | None,
+        Field(
+            description=(
+                "Slider variable config for type=slider: {name, label, "
+                "value, min, max, step, unit?}. Bindings reference it as "
+                "{{name}}. See get_studio_guide."
+            )
+        ),
+    ] = None,
+    equation: Annotated[
+        Any | None,
+        Field(
+            description=(
+                "Equation config for type=equation: {states: [LaTeX, ...] "
+                "(1-12, each <=1000 chars), stateIndex?, display?, color?, "
+                "fontSize?, align?: left|center|right}. Multiple states = "
+                "a derivation advanced by clicking in presentation; "
+                "\\highlight{...} accents a term; {{slider}} bindings "
+                "substitute live values; dangerous commands (\\href, "
+                "\\includegraphics, \\html..., \\newcommand, ...) are "
+                "rejected. See get_studio_guide."
+            )
+        ),
+    ] = None,
 ) -> dict[str, Any]:
     _require_scope("write", "create_object")
     spec = _object_spec(
@@ -882,6 +990,7 @@ def create_object(
             "keyframes": keyframes, "rotation": rotation, "triggers": triggers,
             "code": code, "codeTrigger": code_trigger,
             "linkedPageId": linked_page_id, "quiz": quiz, "structure": structure,
+            "chart": chart, "slider": slider, "equation": equation,
         }
     )
 
@@ -956,6 +1065,43 @@ def update_object(
             )
         ),
     ] = None,
+    chart: Annotated[
+        Any | None,
+        Field(
+            description=(
+                "Chart config for type=chart: {kind: bar|line|pie, title, "
+                "rows: [{label, value, valueExpr?, color?}] (1-50), "
+                "xLabel?, yLabel?, showValues?}. valueExpr is a safe "
+                "expression over slider variables (e.g. 'users * 0.4'). "
+                "See get_studio_guide."
+            )
+        ),
+    ] = None,
+    slider: Annotated[
+        Any | None,
+        Field(
+            description=(
+                "Slider variable config for type=slider: {name, label, "
+                "value, min, max, step, unit?}. Bindings reference it as "
+                "{{name}}. See get_studio_guide."
+            )
+        ),
+    ] = None,
+    equation: Annotated[
+        Any | None,
+        Field(
+            description=(
+                "Equation config for type=equation: {states: [LaTeX, ...] "
+                "(1-12, each <=1000 chars), stateIndex?, display?, color?, "
+                "fontSize?, align?: left|center|right}. Multiple states = "
+                "a derivation advanced by clicking in presentation; "
+                "\\highlight{...} accents a term; {{slider}} bindings "
+                "substitute live values; dangerous commands (\\href, "
+                "\\includegraphics, \\html..., \\newcommand, ...) are "
+                "rejected. See get_studio_guide."
+            )
+        ),
+    ] = None,
     clear_animation: bool = False,
     clear_keyframes: bool = False,
     clear_triggers: bool = False,
@@ -974,6 +1120,7 @@ def update_object(
             "keyframes": keyframes, "rotation": rotation, "triggers": triggers,
             "code": code, "codeTrigger": code_trigger,
             "linkedPageId": linked_page_id, "quiz": quiz, "structure": structure,
+            "chart": chart, "slider": slider, "equation": equation,
         }
     )
     clear = tuple(
@@ -1047,7 +1194,9 @@ def create_objects(
             description=(
                 "Array of object specs, each {type, text?, x?, y?, width?, "
                 "height?, fill?, color?, fontSize?, shape?, src?, "
-                "structure? (required for type=structure), quiz?, ...} "
+                "structure? (required for type=structure), chart? (required for "
+                "type=chart), slider? (required for type=slider), equation? "
+                "(required for type=equation), quiz?, ...} "
                 "(snake_case keys like font_size also accepted). Max 100. "
                 "All specs are validated before any object is created."
             )

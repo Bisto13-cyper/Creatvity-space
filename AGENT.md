@@ -140,6 +140,15 @@ are in workspace units; `position` is the object's top-left corner.
     "pluginIcon": "🟨",          // plugin only: card icon (text only)
     "structure": { /* structure only: whole-diagram config, see
                       "Structures" below; "text" mirrors structure.title */ },
+    "chart": { /* chart only: {kind: bar|line|pie, title, rows:
+                  [{label, value, valueExpr?, color?}], xLabel?, yLabel?,
+                  showValues?}; "text" mirrors chart.title; see
+                  "Live data" below */ },
+    "slider": { /* slider only: {name, label, value, min, max, step,
+                   unit?} — defines {{name}}; "text" mirrors slider.label */ },
+    "equation": { /* equation only: {states: [LaTeX…] (1-12, ≤1000 chars
+                     each), stateIndex?, display?, color?, fontSize?,
+                     align?} — "text" is the label; see "Math" below */ },
     "quiz": {                    // optional 🎓 Quiz Mode card (any type);
       "question": "Ich ___ Student.",  // see "Quiz Mode" below
       "kind": "fill-blank",      // flashcard | choice | fill-blank
@@ -283,8 +292,8 @@ under the same format validation.
   (keyframes over preset). Triggered playback is a finite override
   (ambient `infinite` capped to 3) that wins over resting/ambient motion,
   then releases; a `studio.animate` script override wins over a triggered
-  one. **Presentation click precedence: code script > portal > ⚡ trigger
-  > advance**; an unplayable trigger (missing target, or replaying a
+  one. **Presentation click precedence: slider track > code script >
+  portal > ∑ equation state > ⚡ trigger > advance**; an unplayable trigger (missing target, or replaying a
   target with no motion) falls through to advance. MCP: `triggers` param
   on create/update_object, `clear_triggers` to remove; in create_diagram
   specs use `action.target_temp_id` for objects created in the same call.
@@ -430,7 +439,9 @@ check, `Esc` exit).
 
 **Auto-generated cards** need no authoring and are collected alongside
 authored ones: toggles items → title→content flashcards; structures →
-hide-one / which-belongs choice cards; note-page and note headings →
+hide-one / which-belongs choice cards; multi-state equations →
+derivation-recall flashcards (state shown, next state is the answer);
+note-page and note headings →
 flashcards (heading asks, text under it answers). Prefer authored cards
 when the exact tested fact matters (e.g. a grammar gap); rely on
 auto-generation for quick revision of existing lesson pages. The bundled
@@ -454,6 +465,159 @@ Studio snapshots expose `quiz`, and `objects.create` / `objects.update`
 accept it. When building a lesson for a learner, add quiz cards to the
 key objects (and/or toggles + note headings, which auto-generate) so the
 project is revisable the day it is presented.
+
+### Live data (📊 charts, 🎚️ sliders, {{bindings}})
+
+Two object types make explanations interactive (`src/core/liveData.ts`,
+pure/testable; backend mirror `validate_chart`/`validate_slider`/
+`expression_error` in `backend/app/objects.py`):
+
+- **`slider`** (default 340×110) defines a project-wide variable:
+  `properties.slider = {name, label, value, min, max, step, unit?}`.
+  `name` matches `/^[A-Za-z_][A-Za-z0-9_]{0,31}$/` and is never a
+  reserved function name (`min/max/round/floor/ceil/abs`); label ≤80,
+  unit ≤24, all numbers finite, `min < max`, `0 < step ≤ range`,
+  `value ∈ [min, max]`. `text` mirrors the label. **Duplicate names:
+  the first slider in page/object order wins**; later ones are flagged
+  ⚠ in editor/presentation/inspector and import warns. Hidden sliders
+  still define variables.
+- **`chart`** (default 460×320): `properties.chart = {kind:
+  'bar'|'line'|'pie', title (≤120), rows: 1–50 × {label (≤80), value
+  (finite), valueExpr?, color?}, xLabel?, yLabel?, showValues?}`.
+  `showValues` is stored only when `false`. `text` mirrors the title.
+  A row's `valueExpr` wins at render; stored `value` is the fallback
+  when evaluation fails. Data entry: inspector table, CSV/TSV paste
+  (`parseChartCsv`: delimiter auto-detect, header skip, quoted fields,
+  currency/%/thousands stripping, `=expr` rows, color column), CSV
+  file import. Geometry/SVG is shared (`computeChartLayout`,
+  `chartSvgInner`, `sliderSvgInner`) across editor, presentation,
+  SVG/PNG export, and scrollytelling (static snapshot at current
+  values).
+
+**Bindings & expressions.** Text/shape/container/note/plugin labels,
+structure title/item labels/descriptions/children/center label, chart
+title/row labels, and connection labels substitute `{{name}}` /
+`{{expression}}` at render (`substituteBindings`); `\{{x}}` escapes.
+The evaluator is a hand-written recursive-descent parser — **never
+`eval`/`Function`** — grammar: numbers, variables, `+ - * / %`,
+parentheses, unary +/-, `min/max` (1–16 args), `round(x[, digits])`,
+`floor/ceil/abs`. Caps: 200 chars, 100 tokens, depth 32. Unknown
+variable / divide-by-zero / non-finite → `{{?expr}}` placeholder +
+warning (inspector lists variables and warnings), never a crash.
+
+**Interaction & precedence.** Slider tracks drag by pointer/touch
+(pointer capture, `touch-action: none`) in editor and presentation;
+focused tracks take ←/→/↑/↓, PageUp/PageDown, Home/End. Dragging
+updates bound objects live, persists the value (commit coalescing =
+one undo step per drag), and **never advances the story**. Presentation
+click precedence: **slider track > code script > portal > ∑ equation
+state > ⚡ trigger > advance**; the card outside the track follows
+normal rules. Locked
+sliders are inert.
+
+**Authoring paths.** Palette 📊/🎚️ (slider names auto-uniqued),
+Ctrl/Cmd+K add/insert-example, Docs try-its (`add-chart`,
+`insert-live-data`), sample *Live data* page. Dommand:
+`slider "Users" name:users value:120 min:0 max:500 step:10 unit:" users"`,
+`chart "Audience" kind:bar data:"Visitors:users~120|Active:round(users * 0.4)@#0ea47a|Paying:12" x-label:"Segment" values:false`
+(axis props are `x-label:`/`y-label:` — `x:`/`y:` are position;
+`data-json:` escape for `|`/`:` labels; `chart-json:`/`slider-json:`
+full configs) — TS + Python parity, round-trip tested. MCP
+`create_object`/`update_object` + batch specs accept `chart`/`slider`
+configs (required on create, replace wholesale on update, cannot
+clear; no new tool, still 50). Code Studio snapshots expose
+`chart`/`slider`; create/update validate strictly (config only on its
+own type; text patches re-mirror title/label). Search indexes chart
+title/kind/axis/row labels/expressions and slider name/label/unit
+(frontend + backend). Import normalization repairs invalid configs
+with warnings instead of rejecting.
+
+Equation states reuse this binding machinery (`substituteBindings` /
+`collectVariables`) — see Math below.
+
+### Math (∑ equations & derivations)
+
+One object type (`src/core/equation.ts`, pure/testable; backend mirror
+`validate_equation` in `backend/app/objects.py`):
+
+- **`equation`** (default 520×160): `properties.equation = {states:
+  string[] (1–12 LaTeX states, each ≤1000 chars), stateIndex?,
+  display? (default true; only `false` stored), color?, fontSize?
+  (8–96), align?: left|center|right (center omitted)}`. `text` is the
+  label (shown top-left when it differs from the first state).
+  Canonical form omits defaults (`stateIndex: 0`, `display: true`,
+  `align: 'center'`).
+- **Step transform.** Multiple states are a derivation. In presentation
+  the equation joins the same sub-step queue as click-step structures
+  (reading order): clicking it (or Next/→) advances one state with a
+  fade/rise transition **before** the story advances; Prev un-advances.
+  Landing forward shows state 1, landing backward/jumping shows the
+  last state; an equation not entering the current frame rests on its
+  last state. The authored `stateIndex` is the editor/export state.
+  Click precedence: **slider track > code script > portal > ∑ equation
+  state > ⚡ trigger > advance** (at the last state, clicks fall
+  through to trigger/story).
+- **Highlighting.** `\highlight{...}` is a custom macro rendering an
+  accent box; additionally, terms changed vs the previous state are
+  auto-highlighted (conservative atom diff — skipped when >60% of the
+  equation changed, max 8 wraps, never inside scripts/explicit
+  highlights).
+- **Bindings.** States may embed `{{a}}` / `{{a * 3}}` slider bindings,
+  substituted before rendering via liveData's `substituteBindings`;
+  unknown names render `\text{?name}`.
+- **Renderer decision: lazy KaTeX.** KaTeX is dynamically imported
+  (`src/components/EquationView.tsx`) only when an equation first
+  renders, so projects without math pay nothing; rendered with
+  `trust: false`, `throwOnError: false`, `strict: 'ignore'`, capped
+  expansion, and the single `\highlight` macro. Dangerous commands
+  (`\href`, `\url`, `\includegraphics`, `\htmlClass/Id/Style/Data`,
+  `\class/\id/\style/\data`, `\input/\include`, macro-definition
+  family, `\catcode`, `\csname`, …) are rejected by strict validation
+  (MCP/Code Studio/Dommand) and stripped with warnings on import
+  repair. Plain-text fallback shows until KaTeX loads / if it fails.
+- **Export snapshot.** SVG/PNG/scrolly render a styled plain-text
+  snapshot of the current authored state (bindings substituted,
+  `\frac{a}{b}` → `(a)/(b)`, Greek/operators → Unicode, `∑ n/total`
+  counter) — KaTeX CSS/fonts would break the self-contained export, so
+  exports never reference them.
+- **Authoring paths.** Palette ∑ Equation, Ctrl/Cmd+K add /
+  insert-quadratic-derivation (4 states), Docs try-its (`add-equation`,
+  `insert-equation-example`), sample *Math* page (quadratic derivation
+  + slider-bound `f(x) = {{a}}x^2 + {{a * 3}}x + 1`). Inspector: LaTeX
+  textarea per state, add/remove/reorder/duplicate, live preview,
+  symbol palette (fractions, sqrt, Greek, operators, highlight),
+  align/display. Dommand: `equation "Label"` + `state "…"` lines
+  (escape backslashes: `\\frac`), inline `states:"a ;; b"`,
+  `latex:`, `display:`/`align:`/`state-index:`, `equation-json:`
+  escape — TS + Python parity, round-trip tested. MCP
+  `create_object`/`update_object` + batch specs accept `equation`
+  (required on create, replace wholesale on update, cannot clear; no
+  new tool, still 50). Code Studio snapshots expose `equation`;
+  create/update validate strictly. Search indexes raw LaTeX + plain
+  text (frontend + backend). Multi-state equations auto-generate
+  derivation-recall quiz cards. Import normalization repairs invalid
+  configs (truncates, strips dangerous commands) with warnings.
+
+### Scrollytelling export (📜 single-file HTML)
+
+⬇ Export → **Scrollytelling HTML** (Ctrl/Cmd+K, Docs try-it) writes the
+whole project as one self-contained `.html` file (`src/core/scrolly.ts`,
+pure/testable; page rendering reuses `pageToSvg` tagged groups in
+`core/exportPage.ts`). Sticky stage + scrolling cards: beats are the
+presentation frames (depth-first pages, story steps, implicit beats for
+step-less/note pages), cards carry step title/note (label fallback) or
+note-page Markdown, scroll reveals objects/connections by first-reveal
+beat, the stage viewBox tweens to frame revealed objects (stored cameras
+approximated from a 1200×800 reference), structures stagger simplified
+(whole-object, duration by item count). Progress bar, Prev/Next, keyboard,
+`#step-N`, reduced-motion (all visible), print (stacked), no-JS fallback.
+**No external requests:** images embed as data URIs when fetchable
+(`asset:` via backend, external attempted; failures placeholder +
+reported), Markdown links flatten to text, strict CSP meta, everything
+escaped/safe-rendered; code/triggers/keyframes/quiz/portals are inert in
+the export. Additive only — project format unchanged, no backend/MCP
+surface. Agents: to make a project scrolly-ready, author steps with
+reader-facing titles/notes; nothing else is required.
 
 ### Code Studio scripts & the `studio` API (v1)
 

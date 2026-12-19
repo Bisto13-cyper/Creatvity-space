@@ -32,8 +32,11 @@ import type {
   PageBackground,
   PageKind,
   Project,
+  ChartConfig,
+  EquationConfig,
   QuizConfig,
   ShapeKind,
+  SliderConfig,
   StudioObject,
   StructureConfig,
 } from './types';
@@ -42,6 +45,19 @@ import { pageDepth, pagePathLabel } from './pages';
 import { normalizeTriggers, pruneDanglingTriggers } from './triggers';
 import { defaultStructure, normalizeStructure, structureConfigError } from './structures';
 import { normalizeQuiz } from './quiz';
+import {
+  chartConfigError,
+  defaultChart,
+  defaultSlider,
+  normalizeChart,
+  normalizeSlider,
+  sliderConfigError,
+} from './liveData';
+import {
+  defaultEquation,
+  equationConfigError,
+  normalizeEquation,
+} from './equation';
 
 /* ---------------- limits ---------------- */
 
@@ -68,7 +84,7 @@ export const CODE_TRIGGERS: Array<{ value: CodeTrigger; label: string }> = [
 ];
 
 const TRIGGER_SET = new Set<string>(CODE_TRIGGERS.map((t) => t.value));
-const OBJECT_TYPES = new Set<string>(['text', 'shape', 'note', 'image', 'container', 'drawing', 'plugin', 'structure']);
+const OBJECT_TYPES = new Set<string>(['text', 'shape', 'note', 'image', 'container', 'drawing', 'plugin', 'structure', 'chart', 'slider', 'equation']);
 const ANIMATION_PRESET_SET = new Set<string>([
   'fade-in',
   'slide-in',
@@ -153,6 +169,12 @@ export interface ObjectSnapshot {
   structure?: StructureConfig;
   /** Authored Quiz Mode card, when set (see core/quiz.ts). */
   quiz?: QuizConfig;
+  /** Chart config (type 'chart' only; see core/liveData.ts). */
+  chart?: ChartConfig;
+  /** Slider variable config (type 'slider' only). */
+  slider?: SliderConfig;
+  /** Equation config (type 'equation' only; LaTeX states). */
+  equation?: EquationConfig;
 }
 
 export interface PageSnapshot {
@@ -221,6 +243,15 @@ export function snapshotObject(object: StudioObject, pageId: string): ObjectSnap
       ? { structure: JSON.parse(JSON.stringify(p.structure)) as StructureConfig }
       : {}),
     ...(p.quiz ? { quiz: JSON.parse(JSON.stringify(p.quiz)) as QuizConfig } : {}),
+    ...(object.type === 'chart' && p.chart
+      ? { chart: JSON.parse(JSON.stringify(p.chart)) as ChartConfig }
+      : {}),
+    ...(object.type === 'slider' && p.slider
+      ? { slider: JSON.parse(JSON.stringify(p.slider)) as SliderConfig }
+      : {}),
+    ...(object.type === 'equation' && p.equation
+      ? { equation: JSON.parse(JSON.stringify(p.equation)) as EquationConfig }
+      : {}),
   };
 }
 
@@ -312,6 +343,12 @@ export interface ObjectPatch {
   structure?: StructureConfig;
   /** Authored Quiz Mode card (any type; validated, capped). null removes. */
   quiz?: QuizConfig | null;
+  /** Chart config (type 'chart'; validated, capped). */
+  chart?: ChartConfig;
+  /** Slider variable config (type 'slider'; validated, capped). */
+  slider?: SliderConfig;
+  /** Equation config (type 'equation'; validated, capped). */
+  equation?: EquationConfig;
 }
 
 export type CodeMutationRequest =
@@ -501,11 +538,11 @@ function assertTriggerTargets(
 const PATCH_KEYS = new Set([
   'text', 'x', 'y', 'width', 'height', 'position', 'size', 'fill', 'color',
   'fontSize', 'shape', 'src', 'alt', 'stroke', 'strokeWidth', 'points', 'visible',
-  'locked', 'animation', 'keyframes', 'rotation', 'triggers', 'structure', 'quiz',
+  'locked', 'animation', 'keyframes', 'rotation', 'triggers', 'structure', 'quiz', 'chart', 'slider', 'equation',
 ]);
 
 /** Validate + normalize an update patch (also used for create specs). */
-export function validateObjectPatch(raw: unknown, current?: StudioObject): ObjectPatch {
+export function validateObjectPatch(raw: unknown, current?: StudioObject, targetType?: ObjectType): ObjectPatch {
   if (!isRecord(raw)) throw new CodeApiError('Expected an object of properties to set.');
   for (const key of Object.keys(raw)) {
     if (!PATCH_KEYS.has(key)) {
@@ -581,6 +618,48 @@ export function validateObjectPatch(raw: unknown, current?: StudioObject): Objec
   } else if (patch.text !== undefined && current?.type === 'structure' && current.properties.structure) {
     patch.structure = { ...current.properties.structure, title: patch.text };
   }
+  const effectiveType = current?.type ?? targetType;
+  if (raw.chart !== undefined) {
+    if (effectiveType && effectiveType !== 'chart') {
+      throw new CodeApiError(
+        `"chart" config is only allowed on objects of type "chart"; this object is type "${effectiveType}". Create one with type: 'chart' instead.`,
+      );
+    }
+    const error = chartConfigError(raw.chart);
+    if (error) throw new CodeApiError(`Invalid "chart": ${error}`);
+    patch.chart = normalizeChart(raw.chart)!;
+    if (patch.text === undefined) patch.text = patch.chart.title;
+  } else if (patch.text !== undefined && current?.type === 'chart' && current.properties.chart) {
+    patch.chart = { ...current.properties.chart, title: patch.text };
+  }
+  if (raw.slider !== undefined) {
+    if (effectiveType && effectiveType !== 'slider') {
+      throw new CodeApiError(
+        `"slider" config is only allowed on objects of type "slider"; this object is type "${effectiveType}". Create one with type: 'slider' instead.`,
+      );
+    }
+    const error = sliderConfigError(raw.slider);
+    if (error) throw new CodeApiError(`Invalid "slider": ${error}`);
+    patch.slider = normalizeSlider(raw.slider)!;
+    if (patch.text === undefined) patch.text = patch.slider.label;
+  } else if (patch.text !== undefined && current?.type === 'slider' && current.properties.slider) {
+    patch.slider = { ...current.properties.slider, label: patch.text };
+  }
+  if (raw.equation !== undefined) {
+    if (effectiveType && effectiveType !== 'equation') {
+      throw new CodeApiError(
+        `"equation" config is only allowed on objects of type "equation"; this object is type "${effectiveType}". Create one with type: 'equation' instead.`,
+      );
+    }
+    const error = equationConfigError(raw.equation);
+    if (error) throw new CodeApiError(`Invalid "equation": ${error}`);
+    patch.equation = normalizeEquation(raw.equation)!;
+    // Mirror color/fontSize into the common props when the config sets them.
+    if (patch.equation.color && patch.color === undefined) patch.color = patch.equation.color;
+    if (patch.equation.fontSize && patch.fontSize === undefined) {
+      patch.fontSize = patch.equation.fontSize;
+    }
+  }
   return patch;
 }
 
@@ -615,6 +694,9 @@ const CREATE_DEFAULTS: Record<ObjectType, { size: { width: number; height: numbe
   drawing: { size: { width: 200, height: 120 }, properties: { points: [], stroke: '#ffb020', strokeWidth: 3 } },
   plugin: { size: { width: 220, height: 150 }, properties: { text: 'Plugin card', fill: '#2a2e45', color: '#f4f4f8', fontSize: 16 } },
   structure: { size: { width: 460, height: 420 }, properties: { text: 'The Cycle', fontSize: 16, color: '#f4f4f8', structure: defaultStructure('cycle') } },
+  chart: { size: { width: 460, height: 320 }, properties: { text: 'Chart', fontSize: 16, color: '#f4f4f8', fill: 'rgba(255, 255, 255, 0.04)', chart: defaultChart() } },
+  slider: { size: { width: 340, height: 110 }, properties: { text: 'Value', fontSize: 16, color: '#f4f4f8', fill: 'rgba(255, 255, 255, 0.04)', slider: defaultSlider() } },
+  equation: { size: { width: 520, height: 160 }, properties: { text: 'Equation', fontSize: 28, color: '#f4f4f8', fill: 'rgba(255, 255, 255, 0.04)', equation: defaultEquation() } },
 };
 
 function mapPage(project: Project, pageId: string, fn: (page: Page) => Page): Project {
@@ -762,7 +844,7 @@ export function applyCodeMutation(
       }
       const objectType = type as ObjectType;
       const defaults = CREATE_DEFAULTS[objectType];
-      const patch = validateObjectPatch(rest);
+      const patch = validateObjectPatch(rest, undefined, objectType);
       assertTriggerTargets(project.pages.find((p) => p.id === pageId)!, patch);
       if (pluginTypeDef) {
         // Registered defaults fill anything the create spec left unset.

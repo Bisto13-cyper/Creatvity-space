@@ -37,6 +37,23 @@ import { ANIMATION_PRESETS, EASING_NAMES, defaultAnimation } from './animation';
 import { STRUCTURE_KINDS, STRUCTURE_META, STRUCTURE_PALETTE } from './structures';
 import { QUIZ_KINDS, normalizeQuiz } from './quiz';
 import {
+  CHART_KINDS,
+  chartConfigError,
+  decodeChartData,
+  defaultChart,
+  defaultSlider,
+  encodeChartData,
+  normalizeChart,
+  normalizeSlider,
+  sliderConfigError,
+} from './liveData';
+import {
+  EQUATION_ALIGNS,
+  defaultEquation,
+  equationConfigError,
+  normalizeEquation,
+} from './equation';
+import {
   PROJECT_FORMAT,
   PROJECT_FORMAT_VERSION,
   type AnimationPreset,
@@ -56,7 +73,10 @@ import {
   type PageGroup,
   type PresentationStep,
   type Project,
+  type ChartConfig,
+  type EquationConfig,
   type QuizConfig,
+  type SliderConfig,
   type StructureConfig,
   type StructureItem,
   type StructureKind,
@@ -118,6 +138,10 @@ export const DOMMAND_COMMANDS = [
   'drawing',
   'plugin',
   'structure',
+  'chart',
+  'slider',
+  'equation',
+  'state',
   'item',
   'toggle-item',
   'quiz',
@@ -207,6 +231,10 @@ forward to things defined later in the script.
   plugin    "Label" plugin-id:<id> [plugin-type:card]
             [plugin-title:"…"] [plugin-icon:"🧩"] [props]
   structure <kind> "Title" [structure props] [object props]
+  chart     "Title" [chart props] [object props]
+  slider    "Label" name:<variable> [slider props] [object props]
+  equation  "Label" [equation props] [object props]
+  state     "LaTeX…"                  # attaches to the equation above
   item      "Label" [item props]       # attaches to the structure above
   toggle-item "Label" [item props]     # alias of item, for toggles
   quiz      "Question" answer:"A" [quiz props] [object props]
@@ -269,6 +297,73 @@ Item props (item / toggle-item lines, after their structure line):
 Items without color: get the studio palette color for their position.
 Inline items: and item lines may be combined; item lines append.
 
+## Live data (📊 charts, 🎚️ sliders, {{bindings}})
+
+  slider "Users" name:users value:120 min:0 max:500 step:10 unit:" users"
+  chart "Audience" kind:bar data:"Visitors:users|Active:round(users * 0.4)|Paying:12"
+        x-label:"Segment" y-label:"People" values:true
+  text "With {{users}} users, {{round(users * 0.4)}} are active daily."
+
+A slider defines a project-wide variable (name: matches
+[A-Za-z_][A-Za-z0-9_]{0,31}, never min/max/round/floor/ceil/abs).
+Duplicate names: the first slider in page order wins. Text/shape/
+container/note labels, structure item labels, chart titles/labels, and
+connection labels may embed {{name}} or {{expression}} bindings;
+unknown variables render as a {{?name}} placeholder, never an error.
+Expressions are SAFE arithmetic only: numbers, variables, + - * / %,
+parentheses, unary minus, and min/max/round/floor/ceil/abs — no other
+code ever runs. Dragging a slider (editor or presentation) updates
+bound text and charts live and never advances the story.
+
+Chart props:
+  kind:bar|line|pie (default bar)
+  data:"Label:value|Label2:expr~fallback@#color|…"   (1-50 rows;
+        value is a number or an expression over slider variables;
+        ~fallback is the value shown if the expression fails;
+        @color sets the row color)
+  data-json:"<json rows>"   escape hatch when a label contains | or :
+  x-label:"Axis label"  y-label:"Axis label"  values:false (hide value labels)
+  chart-json:"<json>"       escape hatch: the whole config verbatim
+Without data:, a chart gets sample rows. In the app, chart data also
+imports from pasted CSV/TSV or a .csv file (inspector).
+
+Slider props: name:<variable> (required) value:n min:n max:n step:n
+unit:"…" — defaults value:50 min:0 max:100 step:1; min < max and
+step > 0 are required. slider-json:"<json>" is the verbatim escape
+hatch. SVG/scrolly exports snapshot charts/sliders/bindings at the
+sliders' current values.
+
+## Math (∑ equations, LaTeX states)
+
+  equation "Quadratic formula derivation" id:quad size:32
+  state "ax^2 + bx + c = 0"
+  state "x^2 + \\\\frac{b}{a}x = -\\\\frac{c}{a}"
+  state "x = \\\\frac{-b \\\\pm \\\\sqrt{\\\\highlight{b^2 - 4ac}}}{2a}"
+  equation "E = mc^2"                 # one state: the label IS the LaTeX
+  equation "Bound" states:"f(x) = {{a}}x^2 ;; f'(x) = 2{{a}}x"
+
+An equation holds 1-12 LaTeX states (each ≤1000 chars) forming a step
+transform: while presenting, clicking the equation (or advancing)
+moves to the next state before the story advances; Prev un-advances.
+Landing forward shows the first state, backward/jump the last.
+\\highlight{...} accents a term; terms changed vs the previous state
+accent automatically. {{name}} slider bindings substitute before
+rendering. Remember JSON escaping in quoted strings: write \\\\frac for
+\\frac. Blocked commands (\\href, \\includegraphics, \\htmlClass,
+macro definitions like \\newcommand) are errors — equations render
+with KaTeX trust:false, so no links/HTML ever execute. SVG/scrolly
+exports show a styled plain-text snapshot of the current state.
+
+Equation props:
+  states:"latex1 ;; latex2"   inline states, separated by " ;; "
+  latex:"…"                   single state (label stays the plain label)
+  display:true|false          block vs inline style (default true)
+  align:left|center|right     (default center)
+  state-index:n               state shown in editor/export (default 0)
+  equation-json:"<json>"      escape hatch: the whole config verbatim
+  color:/size: set the equation color/font size too. state lines after
+  an equation line append states (the serializer emits them that way).
+
 ## Quiz cards (🎓 Quiz Mode)
 
   quiz "Ich ___ müde." answer:"bin" kind:choice choices:"bin|bist|ist" hint:"…" explanation:"…" id:q1
@@ -283,7 +378,8 @@ may list alternatives: answer:"Danke|Vielen Dank". hint:/explanation:
 are optional. Common object props apply (id/x/y/w/h/fill/color/size/…);
 shape:rect|circle makes it a shape block instead of text, and text:"…"
 overrides the visible label when it differs from the question. Quiz Mode
-also builds cards automatically from toggles, structures, and note-page
+also builds cards automatically from toggles, structures, multi-state
+equations (derivation recall), and note-page
 headings — author quiz lines for the questions that matter most.
 
 ## Connections, groups, steps, portals
@@ -671,6 +767,10 @@ const ALLOWED_PROPS: Record<string, string[]> = {
     'reveal-order', 'structure-json',
   ],
   quiz: [...COMMON_OBJECT_PROPS, 'answer', 'kind', 'choices', 'hint', 'explanation', 'shape'],
+  chart: [...COMMON_OBJECT_PROPS, 'kind', 'data', 'data-json', 'x-label', 'y-label', 'values', 'chart-json'],
+  slider: [...COMMON_OBJECT_PROPS, 'name', 'value', 'min', 'max', 'step', 'unit', 'slider-json'],
+  equation: [...COMMON_OBJECT_PROPS, 'states', 'latex', 'display', 'align', 'state-index', 'equation-json'],
+  state: [],
   item: ['id', 'color', 'icon', 'desc', 'description', 'children', 'content-type', 'content', 'page', 'page-id', 'steps', 'item-json'],
   'toggle-item': ['id', 'color', 'icon', 'desc', 'description', 'children', 'content-type', 'content', 'page', 'page-id', 'steps', 'item-json'],
   connect: ['id', 'label', 'extra-json'],
@@ -710,6 +810,9 @@ const OBJECT_DEFAULTS: Record<ObjectType, { size: { width: number; height: numbe
   container: { size: { width: 420, height: 300 }, properties: { fill: 'rgba(124, 92, 255, 0.08)', color: '#c9bcff', fontSize: 16 } },
   drawing: { size: { width: 200, height: 120 }, properties: { points: [], stroke: '#ffb020', strokeWidth: 3 } },
   structure: { size: { width: 460, height: 420 }, properties: { fontSize: 16, color: '#f4f4f8' } },
+  chart: { size: { width: 460, height: 320 }, properties: { fontSize: 16, color: '#f4f4f8', fill: 'rgba(255, 255, 255, 0.04)' } },
+  slider: { size: { width: 340, height: 110 }, properties: { fontSize: 16, color: '#f4f4f8', fill: 'rgba(255, 255, 255, 0.04)' } },
+  equation: { size: { width: 520, height: 160 }, properties: { fontSize: 28, color: '#f4f4f8', fill: 'rgba(255, 255, 255, 0.04)' } },
   plugin: {
     size: { width: 220, height: 150 },
     properties: { fill: '#2a2e45', color: '#f4f4f8', fontSize: 16, pluginId: 'unknown', pluginType: 'card', pluginTitle: 'Plugin card', pluginIcon: '🧩' },
@@ -762,6 +865,8 @@ function parseDommandInner(
   const pageIds = new Set<string>();
   let current: PageState | null = null;
   let lastStructure: { state: PageState; object: StudioObject; line: number } | null = null;
+  let lastEquation: { object: StudioObject; line: number } | null = null;
+  const allEquations: Array<{ object: StudioObject; line: number }> = [];
 
   const deferred: Array<() => void> = [];
   const connectionOverrides = new Map<StudioObject, unknown>();
@@ -1394,6 +1499,12 @@ function parseDommandInner(
         lastStructure = null;
       }
     }
+    if (p.command !== 'state' && p.command !== 'equation') {
+      // state lines attach to the most recent equation; anything else ends it
+      if (!['animate', 'keyframes', 'trigger', 'code', 'connect', 'step', 'group', 'portal'].includes(p.command)) {
+        lastEquation = null;
+      }
+    }
 
     switch (p.command) {
       case 'project': {
@@ -1665,6 +1776,171 @@ function parseDommandInner(
           if (shapeKind) o.properties.shape = shapeKind as 'rect' | 'circle';
           if (quiz) o.properties.quiz = quiz;
         });
+        break;
+      }
+
+      case 'chart': {
+        // Positional arg is the chart title; text: overrides only the
+        // object's plain label (serializer emits both when they differ).
+        const title = (p.args.length > 0
+          ? p.args.map((a) => a.value).join(' ')
+          : labelOf(p)) ?? 'Chart';
+        let config: ChartConfig | undefined;
+        const chartJson = jsonProp(p, 'chart-json');
+        if (chartJson) {
+          const error = chartConfigError(chartJson);
+          if (error) err(p.line, `Invalid chart-json: ${error}`);
+          else config = normalizeChart(chartJson)!;
+        } else {
+          const kindRaw = str(p, 'kind');
+          const kind = choice(p, 'kind', CHART_KINDS, 'chart kind') ?? 'bar';
+          let rows = defaultChart().rows;
+          const dataRaw = str(p, 'data');
+          let dataJson: unknown;
+          if (str(p, 'data-json') !== undefined) {
+            try {
+              dataJson = JSON.parse(str(p, 'data-json')!);
+            } catch {
+              err(p.line, 'Prop "data-json:" does not hold valid JSON.');
+            }
+          }
+          if (dataJson !== undefined) {
+            const candidate = { kind, title, rows: dataJson };
+            const error = chartConfigError(candidate);
+            if (error) err(p.line, `Invalid data-json: ${error}`);
+            else rows = normalizeChart(candidate)!.rows;
+          } else if (dataRaw !== undefined) {
+            const decoded = decodeChartData(dataRaw);
+            if (decoded.error) err(p.line, decoded.error);
+            else rows = decoded.rows;
+          }
+          const valuesRaw = str(p, 'values');
+          const candidate: ChartConfig = {
+            kind: kind as ChartConfig['kind'],
+            title,
+            rows,
+            ...(str(p, 'x-label') !== undefined ? { xLabel: str(p, 'x-label') } : {}),
+            ...(str(p, 'y-label') !== undefined ? { yLabel: str(p, 'y-label') } : {}),
+            ...(valuesRaw === 'false' ? { showValues: false } : {}),
+          };
+          if (valuesRaw !== undefined && valuesRaw !== 'true' && valuesRaw !== 'false') {
+            err(p.line, `values:"${valuesRaw}" must be true or false.`);
+          }
+          const error = kindRaw !== undefined && !(CHART_KINDS as string[]).includes(kindRaw)
+            ? null
+            : chartConfigError(candidate);
+          if (error) err(p.line, `Invalid chart: ${error}`);
+          else config = normalizeChart(candidate)!;
+        }
+        addObject(p, 'chart', str(p, 'text') ?? config?.title ?? title, (o) => {
+          o.properties.chart = config ?? defaultChart();
+        });
+        break;
+      }
+      case 'slider': {
+        const label = p.args.length > 0
+          ? p.args.map((a) => a.value).join(' ')
+          : labelOf(p);
+        let config: SliderConfig | undefined;
+        const sliderJson = jsonProp(p, 'slider-json');
+        if (sliderJson) {
+          const error = sliderConfigError(sliderJson);
+          if (error) err(p.line, `Invalid slider-json: ${error}`);
+          else config = normalizeSlider(sliderJson)!;
+        } else {
+          const name = str(p, 'name');
+          if (!name) {
+            err(p.line, 'slider needs a variable name: slider "Users" name:users value:120 min:0 max:500 step:10.');
+          }
+          const candidate: SliderConfig = {
+            name: name ?? 'value',
+            label: label ?? name ?? 'Value',
+            value: num(p, 'value') ?? 50,
+            min: num(p, 'min') ?? 0,
+            max: num(p, 'max') ?? 100,
+            step: num(p, 'step') ?? 1,
+            ...(str(p, 'unit') !== undefined ? { unit: str(p, 'unit') } : {}),
+          };
+          const error = name ? sliderConfigError(candidate) : null;
+          if (error) err(p.line, `Invalid slider: ${error}`);
+          else if (name) config = normalizeSlider(candidate)!;
+        }
+        addObject(p, 'slider', str(p, 'text') ?? config?.label ?? label ?? 'Value', (o) => {
+          o.properties.slider = config ?? defaultSlider();
+        });
+        break;
+      }
+
+
+      case 'equation': {
+        const label = p.args.length > 0
+          ? p.args.map((a) => a.value).join(' ')
+          : undefined;
+        let config: EquationConfig | undefined;
+        const equationJson = jsonProp(p, 'equation-json');
+        if (equationJson) {
+          const error = equationConfigError(equationJson);
+          if (error) err(p.line, `Invalid equation-json: ${error}`);
+          else config = normalizeEquation(equationJson)!;
+        } else {
+          const statesRaw = str(p, 'states');
+          const latexRaw = str(p, 'latex') ?? p.block;
+          const states = statesRaw !== undefined
+            ? statesRaw.split(';;').map((st) => st.trim()).filter(Boolean)
+            : latexRaw !== undefined
+              ? [latexRaw]
+              : [];
+          const alignRaw = str(p, 'align');
+          const align = choice(p, 'align', EQUATION_ALIGNS, 'equation align');
+          const display = bool(p, 'display');
+          const stateIndex = num(p, 'state-index');
+          // States may still arrive via following `state` lines, so an
+          // empty states list is finalized after the whole script.
+          config = {
+            states,
+            ...(stateIndex !== undefined ? { stateIndex } : {}),
+            ...(display !== undefined ? { display } : {}),
+            ...(align ? { align: align as EquationConfig['align'] } : {}),
+          };
+          if (alignRaw !== undefined && !align) config.align = undefined;
+        }
+        const hasStates = (config?.states.length ?? 0) > 0;
+        const text = str(p, 'text') ?? label ?? 'Equation';
+        const obj = addObject(p, 'equation', text, (o) => {
+          const cfg: EquationConfig = config ?? defaultEquation();
+          // color:/size: double as the equation color/font size (but
+          // equation-json is verbatim — common props stay separate).
+          if (!equationJson && typeof o.properties.color === 'string' && str(p, 'color') !== undefined) {
+            cfg.color = o.properties.color;
+          }
+          if (!equationJson && typeof o.properties.fontSize === 'number' && (str(p, 'size') !== undefined || str(p, 'font-size') !== undefined)) {
+            cfg.fontSize = o.properties.fontSize;
+          }
+          o.properties.equation = cfg;
+        });
+        // No states anywhere yet: the label itself is the LaTeX, unless
+        // state lines follow (finalize decides once the script ends).
+        if (!hasStates && !equationJson) {
+          (obj.properties.equation as EquationConfig).states = [];
+          obj.properties.text = text;
+        }
+        lastEquation = { object: obj, line: p.line };
+        allEquations.push(lastEquation);
+        break;
+      }
+      case 'state': {
+        const latex = p.block
+          ?? (p.args.length > 0 ? p.args.map((a) => a.value).join(' ') : undefined);
+        if (!lastEquation) {
+          err(p.line, 'state line without an equation above it.', 'Put an equation line first, then its state lines.');
+          break;
+        }
+        if (!latex) {
+          err(p.line, 'state needs quoted LaTeX: state "x^2 + 1 = 0".');
+          break;
+        }
+        const cfg = lastEquation.object.properties.equation as EquationConfig;
+        cfg.states = [...cfg.states, latex];
         break;
       }
 
@@ -1999,6 +2275,26 @@ function parseDommandInner(
 
   /* ---- deferred reference resolution ---- */
   for (const run of deferred) run();
+  // Equation finalize: no states from props/state lines means the label
+  // was the LaTeX. Then strict-validate; invalid configs are errors and
+  // fall back to the repaired normalize (dangerous commands stripped).
+  for (const { object, line } of allEquations) {
+    const cfg = object.properties.equation as EquationConfig | undefined;
+    if (!cfg) continue;
+    if (!Array.isArray(cfg.states) || cfg.states.length === 0) {
+      const label = typeof object.properties.text === 'string' && object.properties.text
+        ? object.properties.text
+        : 'E = mc^2';
+      cfg.states = [label];
+    }
+    const error = equationConfigError(cfg);
+    if (error) {
+      err(line, `Invalid equation: ${error}`);
+      object.properties.equation = normalizeEquation(cfg) ?? defaultEquation();
+    } else {
+      object.properties.equation = normalizeEquation(cfg)!;
+    }
+  }
   for (const [obj, connections] of connectionOverrides) {
     (obj as unknown as Record<string, unknown>).connections = connections;
   }
@@ -2283,7 +2579,7 @@ const KNOWN_PROPERTY_KEYS = new Set([
   'text', 'points', 'stroke', 'strokeWidth', 'fill', 'color', 'fontSize',
   'shape', 'src', 'alt', 'animation', 'keyframes', 'rotation', 'code',
   'codeTrigger', 'triggers', 'linkedPageId', 'pluginId', 'pluginType',
-  'pluginTitle', 'pluginIcon', 'structure', 'explodedFrom', 'quiz',
+  'pluginTitle', 'pluginIcon', 'structure', 'explodedFrom', 'quiz', 'chart', 'slider', 'equation',
 ]);
 
 function blockSafe(content: string): boolean {
@@ -2507,6 +2803,21 @@ function serializeObject(
     && typeof config.title === 'string'
     && Array.isArray(config.items);
 
+  // Chart/slider serialize natively when their config is strictly
+  // valid; an invalid config rides in props-json verbatim (like quiz).
+  const chartConfig = obj.type === 'chart' && !asQuiz && chartConfigError(props.chart) === null
+    ? normalizeChart(props.chart)!
+    : null;
+  if (props.chart !== undefined && !chartConfig) stash('chart');
+  const sliderConfig = obj.type === 'slider' && !asQuiz && sliderConfigError(props.slider) === null
+    ? normalizeSlider(props.slider)!
+    : null;
+  if (props.slider !== undefined && !sliderConfig) stash('slider');
+  const equationConfig = obj.type === 'equation' && !asQuiz && equationConfigError(props.equation) === null
+    ? normalizeEquation(props.equation)!
+    : null;
+  if (props.equation !== undefined && !equationConfig) stash('equation');
+
   switch (obj.type) {
     case 'text': command = 'text'; label = textIsString ? props.text : undefined; break;
     case 'shape':
@@ -2523,6 +2834,18 @@ function serializeObject(
     case 'structure':
       command = structureUsable ? `structure ${config!.kind}` : 'structure cycle';
       label = structureUsable ? config!.title : (textIsString ? props.text : 'Structure');
+      break;
+    case 'chart':
+      command = 'chart';
+      label = chartConfig ? chartConfig.title : (textIsString ? props.text : 'Chart');
+      break;
+    case 'slider':
+      command = 'slider';
+      label = sliderConfig ? sliderConfig.label : (textIsString ? props.text : 'Value');
+      break;
+    case 'equation':
+      command = 'equation';
+      label = textIsString && props.text ? props.text : 'Equation';
       break;
     default:
       command = 'rect';
@@ -2541,7 +2864,8 @@ function serializeObject(
     && label.includes('\n')
     && blockSafe(label);
   if (label !== undefined && !useBlockLabel) parts.push(quote(label));
-  if (obj.type === 'structure' && !asQuiz && textIsString && props.text !== label) {
+  if ((obj.type === 'structure' || obj.type === 'chart' || obj.type === 'slider' || obj.type === 'equation')
+    && !asQuiz && textIsString && props.text !== label) {
     parts.push(`text:${quote(props.text as string)}`);
   }
   if (asQuiz) {
@@ -2598,13 +2922,64 @@ function serializeObject(
     stringProp('pluginTitle', 'plugin-title');
     stringProp('pluginIcon', 'plugin-icon');
   }
+  if (!asQuiz && chartConfig) {
+    parts.push(prop('kind', chartConfig.kind));
+    const encoded = encodeChartData(chartConfig.rows);
+    if (encoded !== null) parts.push(`data:${quote(encoded)}`);
+    else parts.push(`data-json:${quote(JSON.stringify(chartConfig.rows))}`);
+    if (chartConfig.xLabel !== undefined) parts.push(`x-label:${quote(chartConfig.xLabel)}`);
+    if (chartConfig.yLabel !== undefined) parts.push(`y-label:${quote(chartConfig.yLabel)}`);
+    if (chartConfig.showValues === false) parts.push('values:false');
+  }
+  if (!asQuiz && sliderConfig) {
+    parts.push(prop('name', sliderConfig.name));
+    parts.push(prop('value', fmtNum(sliderConfig.value)));
+    parts.push(prop('min', fmtNum(sliderConfig.min)));
+    parts.push(prop('max', fmtNum(sliderConfig.max)));
+    parts.push(prop('step', fmtNum(sliderConfig.step)));
+    if (sliderConfig.unit !== undefined) parts.push(`unit:${quote(sliderConfig.unit)}`);
+  }
+  let equationStateLines: string[] = [];
+  let suppressColor = false;
+  let suppressSize = false;
+  if (!asQuiz && equationConfig) {
+    if (equationConfig.display === false) parts.push('display:false');
+    if (equationConfig.align !== undefined && equationConfig.align !== 'center') {
+      parts.push(prop('align', equationConfig.align));
+    }
+    if (equationConfig.stateIndex !== undefined && equationConfig.stateIndex !== 0) {
+      parts.push(prop('state-index', fmtNum(equationConfig.stateIndex)));
+    }
+    // color/size ride the common props below; when the config value
+    // differs from the common prop, equation-json keeps it exact.
+    // color:/size: double as config color/fontSize on parse, so state
+    // lines only round-trip exactly when config and common props agree
+    // (or the common prop is the type default and can be suppressed).
+    const colorDiffers = equationConfig.color !== undefined
+      ? equationConfig.color !== props.color
+      : typeof props.color === 'string' && props.color !== '#f4f4f8';
+    const fontDiffers = equationConfig.fontSize !== undefined
+      ? equationConfig.fontSize !== props.fontSize
+      : typeof props.fontSize === 'number' && props.fontSize !== 28;
+    suppressColor = equationConfig.color === undefined && props.color === '#f4f4f8';
+    suppressSize = equationConfig.fontSize === undefined && props.fontSize === 28;
+    if (colorDiffers || fontDiffers) {
+      parts.push(`equation-json:${quote(JSON.stringify(equationConfig))}`);
+      suppressColor = false;
+      suppressSize = false;
+    } else {
+      equationStateLines = equationConfig.states.map(
+        (state) => `state ${quote(state)}`,
+      );
+    }
+  }
   if (asQuiz && obj.type === 'shape'
     && (props.shape === 'rect' || props.shape === 'circle')) {
     parts.push(prop('shape', props.shape));
   }
   stringProp('fill', 'fill');
-  stringProp('color', 'color');
-  numberProp('fontSize', 'size');
+  if (!suppressColor) stringProp('color', 'color');
+  if (!suppressSize) numberProp('fontSize', 'size');
   numberProp('rotation', 'rotation');
   // Known keys that do not belong to this object type still round-trip.
   for (const key of ['src', 'alt', 'points', 'stroke', 'strokeWidth', 'pluginId', 'pluginType', 'pluginTitle', 'pluginIcon', 'shape']) {
@@ -2618,6 +2993,9 @@ function serializeObject(
     }
   }
   if ((obj.type !== 'structure' || asQuiz) && props.structure !== undefined) stash('structure');
+  if ((obj.type !== 'equation' || asQuiz) && props.equation !== undefined && !('equation' in propsJson)) stash('equation');
+  if ((obj.type !== 'chart' || asQuiz) && props.chart !== undefined && !('chart' in propsJson)) stash('chart');
+  if ((obj.type !== 'slider' || asQuiz) && props.slider !== undefined && !('slider' in propsJson)) stash('slider');
 
   if (obj.visible === false) parts.push('visible:false');
   if (obj.locked === true) parts.push('locked:true');
@@ -2728,6 +3106,7 @@ function serializeObject(
   if (useBlockLabel) emitBlock(lines, parts.join(' '), label!);
   else lines.push(parts.join(' '));
   lines.push(...itemLines.flatMap((l) => l.split('\n')));
+  lines.push(...equationStateLines);
 
   /* follow-ups: portal, animation, keyframes, triggers, code */
   if (typeof props.linkedPageId === 'string') {
@@ -2922,6 +3301,38 @@ code project """
 // Project script — runs from the Code Studio with the studio API.
 return 'pages: ' + studio.project.pages.length;
 """
+`,
+  },
+  {
+    id: 'live-data',
+    title: 'Live data: slider, chart, bindings',
+    description: 'A slider variable drives bound text and a bar chart whose rows are expressions — drag it while presenting.',
+    script: `project "Live Data Demo"
+page "Audience" layout:flow
+text "Live data 📊" id:title size:34 animate:fade-in
+slider "Users" name:users value:120 min:0 max:500 step:10 unit:" users" id:users-slider
+text "With {{users}} users, about {{round(users * 0.4)}} are active daily and {{round(users * 0.1)}} pay." id:summary size:22
+chart "Audience by segment" kind:bar id:audience x-label:"Segment" y-label:"People" data:"Visitors:users|Active:round(users * 0.4)|Paying:round(users * 0.1)"
+step "One variable" objects:title,users-slider note:"The slider defines {{users}}. Drag it — even while presenting."
+step "Everything follows" objects:summary,audience note:"Text bindings and chart row expressions read the same variable."
+`,
+  },
+  {
+    id: 'math-derivation',
+    title: 'Math: equation derivation + slider binding',
+    description: 'A 4-state quadratic-formula derivation (click/advance while presenting) and an equation whose coefficient follows a slider.',
+    script: `project "Math Demo"
+page "Derivation" layout:flow
+text "Math ∑" id:title size:34 animate:fade-in
+equation "Quadratic formula derivation" id:quad size:32
+state "ax^2 + bx + c = 0 \\quad (a \\ne 0)"
+state "x^2 + \\\\frac{b}{a}x = -\\\\frac{c}{a}"
+state "\\\\left(x + \\\\frac{b}{2a}\\\\right)^2 = \\\\highlight{\\\\frac{b^2 - 4ac}{4a^2}}"
+state "x = \\\\frac{-b \\\\pm \\\\sqrt{\\\\highlight{b^2 - 4ac}}}{2a}"
+slider "a" name:a value:2 min:1 max:5 step:1 id:a-slider
+equation "Slider-bound equation" id:bound size:30 states:"f(x) = {{a}}x^2 + {{a * 3}}x + 1"
+step "Derive it" objects:title,quad note:"Click the equation or press → to transform it state by state."
+step "Bind it" objects:a-slider,bound note:"Drag a — the coefficients follow {{a}} live."
 `,
   },
   {

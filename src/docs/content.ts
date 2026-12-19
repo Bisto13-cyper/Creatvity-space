@@ -31,6 +31,7 @@ export type TryItActionId =
   | 'open-marketplace'
   | 'open-library'
   | 'export-json'
+  | 'export-scrolly'
   | 'backup'
   | 'import'
   | 'zoom-fit'
@@ -42,16 +43,21 @@ export type TryItActionId =
   | 'theme-light'
   | 'present-logo'
   | 'open-quiz'
-  | 'load-quiz-sample';
+  | 'load-quiz-sample'
+  | 'add-chart'
+  | 'insert-live-data'
+  | 'add-equation'
+  | 'insert-equation-example';
 
 export const TRY_IT_ACTIONS: TryItActionId[] = [
   'load-sample', 'present', 'add-text', 'draw', 'add-note-page', 'add-canvas-page',
   'open-customization', 'insert-cycle', 'insert-toggles', 'open-timeline',
   'open-assets', 'search', 'commands', 'open-code', 'open-plugins',
-  'open-marketplace', 'open-library', 'export-json', 'backup', 'import',
+  'open-marketplace', 'open-library', 'export-json', 'export-scrolly', 'backup', 'import',
   'zoom-fit', 'open-dommand', 'download-agents', 'reset-layout',
   'theme-leklaro', 'theme-dark', 'theme-light', 'present-logo',
-  'open-quiz', 'load-quiz-sample',
+  'open-quiz', 'load-quiz-sample', 'add-chart', 'insert-live-data',
+  'add-equation', 'insert-equation-example',
 ];
 
 export interface DocsCategory {
@@ -87,6 +93,8 @@ export const DOCS_CATEGORIES: DocsCategory[] = [
   { id: 'structures', icon: '🎨', title: 'Structures & Customization', blurb: '13 diagram-in-one-object structures and toggles.' },
   { id: 'animation', icon: '🎬', title: 'Animation & presentation', blurb: 'Presets, keyframes, triggers, story steps, presenting.' },
   { id: 'quiz', icon: '🎓', title: 'Quiz & learning', blurb: 'Flashcards, choice & fill-blank cards, spaced repetition.' },
+  { id: 'live-data', icon: '📊', title: 'Live data — charts & sliders', blurb: 'Charts, slider variables, and {{bindings}} that update live.' },
+  { id: 'math', icon: '∑', title: 'Math — equations & derivations', blurb: 'LaTeX equations with step-by-step state transforms.' },
   { id: 'assets', icon: '🖼', title: 'Images & assets', blurb: 'Upload, drop, paste and manage images.' },
   { id: 'search-commands', icon: '⌘', title: 'Search & command palette', blurb: 'Find anything; run any action by typing.' },
   { id: 'code', icon: '💻', title: 'Code Studio', blurb: 'Sandboxed JavaScript and the studio API.' },
@@ -114,10 +122,12 @@ export const FEATURE_CHECKLIST: string[] = [
   'animation-presets', 'story-steps-present', 'keyframe-timeline', 'curve-editor',
   'animation-copy-library', 'event-triggers',
   'quiz-mode', 'quiz-authoring', 'quiz-srs',
+  'charts', 'sliders-bindings',
+  'equations', 'equation-derivations',
   'images-assets', 'search', 'command-palette',
   'code-studio', 'studio-api', 'code-triggers-security',
   'plugins-basics', 'marketplace', 'publish-plugin', 'plugin-examples',
-  'sync-library', 'import-export', 'backup-snapshots', 'pdf-html-import',
+  'sync-library', 'import-export', 'scrollytelling-export', 'backup-snapshots', 'pdf-html-import',
   'dommand-commands', 'dommand-export', 'agents-md-download',
   'panels', 'tablet-touch', 'zoom-gestures',
   'mcp-connect', 'mcp-tools-scopes', 'keyboard-shortcuts', 'faq',
@@ -166,7 +176,7 @@ export const DOCS_ARTICLES: DocsArticle[] = [
     tryIt: { action: 'present-logo', label: '◆ Present with the floating 3D logo' }, related: ['themes-brand', 'story-steps-present'] }),
   a({ id: 'sample-project', category: 'getting-started', icon: '🌐', title: 'The sample project tour',
     keywords: 'how the internet works demo example dns packets',
-    summary: '“How the Internet Works” ships as a living demo: three pages in a Story folder, a connected diagram, grouped pyramid, markdown note, hand-drawn underline, animations, a 4-step story, a portal to a nested Inside DNS page with Explore DNS toggles, and a click-script on 📦 Packets.',
+    summary: '“How the Internet Works” ships as a living demo: five pages in a Story folder (including a 📊 Live data page where a Users slider drives bound text and a chart, and a ∑ Math page with a quadratic-formula derivation), a connected diagram, grouped pyramid, markdown note, hand-drawn underline, animations, a 4-step story, a portal to a nested Inside DNS page with Explore DNS toggles, and a click-script on 📦 Packets.',
     steps: ['▶ Present and step through page 1.', 'Click 📦 Packets while presenting — its script runs instead of advancing.', 'Double-click ⤵ Dive inside DNS in the editor to enter the nested page.', 'Open 🎬 Timeline with Packets selected to see its keyframed hop.'],
     example: 'Hover 🧭 Your Browser while presenting (pulse trigger), then click it once DNS is revealed — DNS pops. That is an event-triggered animation.',
     tryIt: { action: 'load-sample', label: '↺ Reload the sample project' }, related: ['story-steps-present', 'nested-portals', 'toggles'] }),
@@ -174,7 +184,7 @@ export const DOCS_ARTICLES: DocsArticle[] = [
   /* ---------------- Canvas & objects ---------------- */
   a({ id: 'add-objects', category: 'canvas-objects', icon: '➕', title: 'Add objects',
     keywords: 'text block circle shape note container image insert create palette',
-    summary: 'The left palette adds Text, Block, Circle, Note, Image, and Container objects. 🎨 Customization adds whole structures; 🖼 Assets adds images; plugins can add their own types.',
+    summary: 'The left palette adds Text, Block, Circle, Note, Image, Container, 📊 Chart, 🎚️ Slider, and ∑ Equation objects. 🎨 Customization adds whole structures; 🖼 Assets adds images; plugins can add their own types.',
     steps: ['Click a palette item — the object lands near the viewport center in a free spot, already selected.', 'Type to edit its text in the inspector (or double-click notes).', 'Drag to position; corner handle resizes.'],
     example: 'Add a Circle, rename it “Idea”, then add a Block and connect them — a two-node diagram in seconds.',
     tips: ['New objects never stack exactly on each other (spawn placement).', 'Ctrl/Cmd+K → “add …” inserts without the palette.'],
@@ -331,7 +341,7 @@ export const DOCS_ARTICLES: DocsArticle[] = [
   a({ id: 'story-steps-present', category: 'animation', icon: '▶', title: 'Story steps & presenting',
     keywords: 'present presentation story steps speaker notes fullscreen advance reveal',
     summary: 'Story steps reveal objects in beats with speaker notes and camera framing. ▶ Present plays the whole project page by page, depth-first through nesting.',
-    steps: ['Select objects → Story steps panel → ＋ Step from selection; rename, add notes, reorder.', '▶ Present: →/Space/click advances, ← back, Home/End jump, Esc exits.', 'Code objects, portals, triggers, and toggles intercept clicks before advancing.', 'Note pages present as readable slides; text clicks never advance.', 'The floating 3D Leklaro badge can be dragged anywhere mid-talk — L hides/shows it (see the 3D logo article).'],
+    steps: ['Select objects → Story steps panel → ＋ Step from selection; rename, add notes, reorder.', '▶ Present: →/Space/click advances, ← back, Home/End jump, Esc exits.', 'Slider tracks, code objects, portals, triggers, and toggles intercept clicks before advancing — dragging a slider never advances.', 'Note pages present as readable slides; text clicks never advance.', 'The floating 3D Leklaro badge can be dragged anywhere mid-talk — L hides/shows it (see the 3D logo article).'],
     example: 'Present the sample: four steps on page 1, then it flows into Inside DNS.',
     tryIt: { action: 'present', label: '▶ Start presenting' }, related: ['logo-3d', 'structure-reveal', 'event-triggers'] }),
   a({ id: 'keyframe-timeline', category: 'animation', icon: '🎬', title: 'Keyframe timeline (multi-object)',
@@ -356,10 +366,45 @@ export const DOCS_ARTICLES: DocsArticle[] = [
   a({ id: 'event-triggers', category: 'animation', icon: '⚡', title: 'Event-triggered animations',
     keywords: 'trigger click hover step-enter after-delay animate target precedence',
     summary: 'Up to 8 triggers per object: click, hover, step-enter, or after-delay plays a preset/keyframes on itself or another object — in presentation.',
-    steps: ['Inspector ⚡ Triggers → add: event, delay, target, motion.', '▶ Test fires it in the editor; ⚡ badge shows the count.', 'Click precedence: code script > portal > ⚡ trigger > advance.'],
+    steps: ['Inspector ⚡ Triggers → add: event, delay, target, motion.', '▶ Test fires it in the editor; ⚡ badge shows the count.', 'Click precedence: 🎚️ slider track > code script > portal > ∑ equation state > ⚡ trigger > advance.'],
     example: 'Sample: hover 🧭 Your Browser to pulse it; click it once DNS is revealed to pop DNS.',
     tips: ['Hover never fires while editing. Unplayable triggers fall through so the story never sticks.'],
     related: ['story-steps-present', 'code-triggers-security'] }),
+
+  /* ---------------- Live data ---------------- */
+  a({ id: 'charts', category: 'live-data', icon: '📊', title: 'Charts — bar, line & pie from your data',
+    keywords: 'chart graph bar line pie data csv tsv import paste rows values axis plot statistics',
+    summary: 'A 📊 Chart is one object holding data rows (label + value). Add it from the palette, then edit rows in the inspector table, paste CSV/TSV, or import a .csv file. Row values can be expressions over slider variables, so the chart redraws live as sliders move — including mid-presentation.',
+    steps: ['Palette → 📊 Chart (or Ctrl/Cmd+K → Add chart). It lands selected with sample rows.', 'Inspector: pick bar/line/pie, set the title and axis labels, toggle value labels.', 'Edit the row table (label · value-or-expression · color), ＋ Add row (max 50), ✕ removes.', 'Or paste CSV/TSV — "Jan, 10" per line, optional third color column, header row skipped — then Apply pasted data. ⬆ Import CSV file does the same from disk.', 'A value starting with = or any expression (users * 0.4) binds the row to slider variables; the stored number is the fallback if it cannot evaluate.'],
+    example: 'Paste "Visitors, =users" / "Active, =round(users * 0.4)" / "Paying, 12" into a bar chart next to a Users slider — two bars follow the slider, one stays fixed.',
+    tips: ['CSV delimiters (comma/tab/semicolon) are auto-detected; quoted labels, currency symbols, and thousands commas are handled.', 'Pie slices show percentages and a legend; negative values count as 0 in a pie.', 'SVG/PNG and scrollytelling exports snapshot the chart at current slider values.', 'Dommand: chart "Audience" kind:bar data:"Visitors:users|Active:round(users * 0.4)". Agents/MCP and Code Studio pass a chart config on create/update.'],
+    tryIt: { action: 'add-chart', label: '📊 Add a chart now' }, related: ['sliders-bindings', 'add-objects'] }),
+  a({ id: 'sliders-bindings', category: 'live-data', icon: '🎚️', title: 'Sliders & {{bindings}} — live variables',
+    keywords: 'slider variable binding live data parameter expression formula users drag presentation interactive',
+    summary: 'A 🎚️ Slider defines a project-wide variable (name, label, value, min, max, step, unit). Text, shapes, notes, structure labels, chart titles/rows, connection labels, and ∑ equation LaTeX reference it with {{name}} or {{expression}} — drag the slider and everything bound updates instantly, in the editor and while presenting.',
+    steps: ['Palette → 🎚️ Slider. Inspector: set the variable name (e.g. users), label, value/min/max/step/unit.', 'In any text object write {{users}} or {{round(users * 0.4)}}. The inspector lists available variables and warns about unknown ones (they render as {{?name}} placeholders, never crash).', 'Chart rows accept the same expressions as values, so one slider can drive a sentence and a chart together.', 'Present: drag the slider track (mouse or touch) or focus it and use ←/→, PageUp/PageDown, Home/End. It never advances the story.', 'Try the sample project’s Live data page, or insert the ready-made trio below.'],
+    example: 'Slider users = 120. Text: "With {{users}} users, {{round(users * 0.4)}} are active daily." Drag to 300 while presenting — the sentence and the Audience chart follow; the story stays put.',
+    tips: ['Expressions are safe arithmetic only: + - * / %, parentheses, unary minus, min/max/round/floor/ceil/abs. No code ever runs; anything else is a friendly error.', 'Duplicate variable names: the first slider in page order wins and later ones are flagged ⚠ — rename to make them live.', 'Click precedence while presenting: slider track > code script > portal > ∑ equation state > ⚡ trigger > advance. Clicking the slider card outside its track follows the normal rules.', 'The dragged value is saved in the project (one undo step per drag). Exports snapshot current values. Dommand: slider "Users" name:users value:120 min:0 max:500 step:10.'],
+    code: 'slider "Users" name:users value:120 min:0 max:500 step:10 unit:" users"\ntext "With {{users}} users, {{round(users * 0.4)}} are active daily."\nchart "Audience" kind:bar data:"Visitors:users|Active:round(users * 0.4)|Paying:round(users * 0.1)"',
+    tryIt: { action: 'insert-live-data', label: '📊 Insert slider + chart + bound text' }, related: ['charts', 'story-steps-present'] }),
+
+
+  /* ---------------- Math ---------------- */
+  a({ id: 'equations', category: 'math', icon: '∑', title: 'Equations — LaTeX math as an object',
+    keywords: 'equation math latex katex formula fraction sqrt greek symbol palette algebra calculus physics render typeset',
+    summary: 'A ∑ Equation is one object holding LaTeX, rendered beautifully with KaTeX (lazy-loaded only when an equation appears, so other projects never pay for it). Edit states in the inspector with a live preview and a symbol palette; bad LaTeX shows in red instead of crashing, and links/HTML/macros can never execute (KaTeX trust:false).',
+    steps: ['Palette → ∑ Equation (or Ctrl/Cmd+K → Add equation). It lands selected with E = mc².', 'Inspector: type LaTeX per state — \\frac{a}{b}, \\sqrt{x}, x^{2}, \\alpha, \\sum_{i=1}^{n} — and watch the live preview.', 'Use the symbol palette to insert fractions, roots, Greek letters, operators, and \\highlight{...} at the cursor.', 'Set label, align (left/center/right), display vs inline style, color and font size (Properties).', 'Slider bindings work inside LaTeX: f(x) = {{a}}x^2 follows the a slider live, even while presenting.'],
+    example: 'Insert the quadratic derivation below, or try the sample project’s Math page: a 4-state derivation plus an equation whose coefficient follows a slider.',
+    tips: ['Caps: 1–12 states, each ≤1000 chars. Blocked commands (\\href, \\includegraphics, \\htmlClass, \\newcommand…) are rejected for agents/code and stripped on import — plain math plus \\highlight only.', 'Search finds equations by label, LaTeX source, and readable plain text (try searching “sqrt” or “b²”).', 'SVG/PNG/scrolly exports show a styled plain-text snapshot of the current state with bindings substituted — KaTeX fonts would break single-file export; the app always renders full KaTeX.', 'Dommand: equation "E = mc^2" for one state, or equation + state lines for a derivation (escape backslashes: \\\\frac). Code Studio/MCP pass an equation config on create/update.'],
+    code: 'equation "Quadratic formula derivation" id:quad size:32\nstate "ax^2 + bx + c = 0"\nstate "x = \\\\frac{-b \\\\pm \\\\sqrt{\\\\highlight{b^2 - 4ac}}}{2a}"',
+    tryIt: { action: 'add-equation', label: '∑ Add an equation now' }, related: ['equation-derivations', 'sliders-bindings'] }),
+  a({ id: 'equation-derivations', category: 'math', icon: '➡️', title: 'Derivations — equations that transform step by step',
+    keywords: 'derivation states step transform advance presentation highlight changed term quadratic proof algebra walkthrough',
+    summary: 'Give an equation several LaTeX states and it becomes a derivation: while presenting, clicking the equation (or pressing → / Next) transforms it to the next state — with a fade/rise transition and the changed terms highlighted — before the story moves on. Prev un-advances one state at a time.',
+    steps: ['Inspector: ＋ Add state (duplicates the last state to edit), reorder with ↑/↓, duplicate ⧉, remove ✕. Click a state number to preview it on the canvas.', 'Wrap the term to accent in \\highlight{...}; terms that changed vs the previous state are accented automatically.', '▶ Present: the equation lands on its first state. Click it or advance — each press is one state (the bar shows ∑ state 2/4 and “Next state →”); only after the last state does the story move.', '← Prev steps back through states before leaving the step. Landing backward or jumping (Home/End/portal) shows the last state, like click-step structures.', 'Multi-state equations also become 🎓 Quiz flashcards automatically: “state 2/4: … — what is the next state?”'],
+    example: 'The quadratic derivation: ax²+bx+c=0 → divide by a → complete the square (the discriminant b²−4ac appears, highlighted) → the formula. Four clicks, one story beat.',
+    tips: ['Click precedence while presenting: 🎚️ slider track > code script > portal > ∑ equation state > ⚡ trigger > advance. A click script on the equation still wins; at the last state, clicks fall through to triggers/story.', 'Equations and click-step structures share one sub-step queue in reading order, so a derivation and a diagram can interleave in the same step.', 'The editor/export state is the one you preview in the inspector (stateIndex); presentation always starts derivations from state 1 going forward.'],
+    tryIt: { action: 'insert-equation-example', label: '∑ Insert quadratic derivation (4 states)' }, related: ['equations', 'story-steps-present', 'quiz-authoring'] }),
 
   /* ---------------- Quiz & learning ---------------- */
   a({ id: 'quiz-mode', category: 'quiz', icon: '🎓', title: 'Quiz Mode — learn from your own pages',
@@ -483,12 +528,19 @@ export const DOCS_ARTICLES: DocsArticle[] = [
     example: 'Stop the backend, keep editing, restart it — pending changes flush automatically.',
     tryIt: { action: 'open-library', label: '📚 Open Library' }, related: ['backup-snapshots', 'faq'] }),
   a({ id: 'import-export', category: 'library', icon: '⬇', title: 'Import & export',
-    keywords: 'import export json svg png markdown pdf html dommand command txt drag drop validation report copy replace',
-    summary: 'Export project JSON (dated filename), page SVG/PNG (images embedded), note Markdown, or a full library backup. Import validates first and reports every repair; collisions default to Import as copy.',
+    keywords: 'import export json svg png markdown scrollytelling scroll html pdf dommand command txt drag drop validation report copy replace',
+    summary: 'Export project JSON (dated filename), a 📜 scrollytelling HTML scroll story, page SVG/PNG (images embedded), note Markdown, or a full library backup. Import validates first and reports every repair; collisions default to Import as copy.',
     steps: ['⬇ Export menu picks the format.', 'Import via toolbar or drag a .json anywhere onto the app.', 'Read the validation report; hard errors change nothing.'],
     example: 'Re-import your own export: the collision flow offers a copy instead of overwriting.',
     tips: ['SVG/PNG text wrapping is approximate; markdown notes export as plain text in images.'],
-    tryIt: { action: 'export-json', label: '⬇ Export this project as JSON' }, related: ['backup-snapshots'] }),
+    tryIt: { action: 'export-json', label: '⬇ Export this project as JSON' }, related: ['scrollytelling-export', 'backup-snapshots'] }),
+  a({ id: 'scrollytelling-export', category: 'library', icon: '📜', title: 'Scrollytelling export — a scroll-driven story page',
+    keywords: 'scrollytelling scroll story html export share publish webpage article blog offline self contained sticky stage reveal camera progress print reduced motion',
+    summary: '⬇ Export → 📜 Scrollytelling HTML turns the whole project into ONE self-contained .html file: a sticky stage showing your pages while story cards scroll beside it. Scrolling reveals each step’s objects, frames the camera on them, and walks pages in presentation order (nested pages included). Open it in any browser — it works offline, with no external requests.',
+    steps: ['Build the story first: story steps with titles and speaker notes become the scroll cards; pages without steps appear as one whole-page card, and note pages become full Markdown cards beside an outline sheet.', '⬇ Export → 📜 Scrollytelling HTML (or Ctrl/Cmd+K → “Export scrollytelling HTML”). Images embed into the file when fetchable — uploaded assets via the backend, external URLs attempted; anything unfetchable becomes a labeled placeholder and the app tells you how many.', 'Send the single .html file anywhere (email, chat, static hosting) and open it: scroll, use ←/→/PageUp/PageDown/Home/End, or the Prev/Next bar; the top bar tracks progress and the counter tracks steps. Deep-link a beat with #step-3.', 'Print it (or save as PDF) for a stacked all-steps version; readers who prefer reduced motion get everything visible with no animation.'],
+    example: 'Export the sample “How the Internet Works”: eleven scroll beats — four on The Journey of a Click, two inside the nested Inside DNS page (its Explore DNS toggles ease in as one structure), the Pyramid of Blocks page, two Live data beats, and two Math beats (the equation shows as a plain-text snapshot) — each card carrying the step’s speaker note while the diagram builds up beside it.',
+    tips: ['Honest limits: this is a reading edition, not the studio. Entrances are simplified fades/staggers (structures ease in as a whole, scaled by item count); keyframe timelines, triggers, Code Studio scripts, quiz cards, and portal clicks do not run — portals and toggles show their labels/expanded text. A step’s stored camera is approximated; otherwise the camera auto-frames revealed objects like Present does.', 'Safety: the file carries a strict Content-Security-Policy, makes zero external requests (Markdown links become plain text), and all titles/notes/Markdown are escaped or rendered through the safe renderer — project code never executes.', 'Tip: write speaker notes as reader-facing card text before exporting; steps without notes fall back to listing the objects they reveal.'],
+    tryIt: { action: 'export-scrolly', label: '📜 Download this project as scrollytelling HTML' }, related: ['import-export', 'story-steps-present', 'images-assets'] }),
   a({ id: 'backup-snapshots', category: 'library', icon: '🕐', title: 'Backup bundles & snapshots',
     keywords: 'backup restore bundle snapshots rollback history assets included',
     summary: 'One JSON bundle backs up every library project plus asset bytes; restore never overwrites (collisions become copies, asset ids remap). Local snapshots keep your last 5 states for rollback.',

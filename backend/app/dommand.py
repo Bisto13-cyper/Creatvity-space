@@ -134,6 +134,11 @@ note "## Remember\\n\\nAnswers are **cached**." id:cache below:resolver
 container "Deep dive" id:deep portal:"Resolvers"
 structure cycle "The lookup loop" id:loop items:"Ask|Resolve|Cache|Answer" accent:#7c5cff center:"DNS" reveal:stagger:250:fade
 quiz "What does DNS return?" answer:"An IP address" kind:choice choices:"An IP address|A web page|A password" id:dns-quiz
+slider "Lookups" name:lookups value:120 min:0 max:500 step:10 unit:"/day" id:lookups-slider
+chart "Cache hits" kind:bar data:"Cached:round(lookups * 0.8)|Fresh:round(lookups * 0.2)" id:cache-chart
+equation "Cache formula" id:cache-equation size:28
+state "hits = \\\\frac{cached}{cached + fresh}"
+state "hits = \\\\frac{\\\\highlight{cached}}{lookups}"
 connect ask -> resolver "query"
 connect resolver -> root "who knows?"
 group "Query path" members:ask,resolver,root
@@ -165,7 +170,7 @@ markdown """
 _COMMANDS = (
     "project", "page", "page-group", "note-page", "background",
     "circle", "rect", "shape", "text", "note", "image", "container",
-    "drawing", "plugin", "structure", "item", "toggle-item", "quiz",
+    "drawing", "plugin", "structure", "chart", "slider", "equation", "state", "item", "toggle-item", "quiz",
     "connect", "group", "step", "animate", "keyframes", "trigger",
     "trigger-json", "code", "portal", "markdown", "content",
 )
@@ -173,7 +178,8 @@ _COMMAND_ALIASES = {"pagegroup": "page-group", "folder": "page-group",
                     "conn": "connect", "anim": "animate",
                     "toggle-item": "item"}
 _OBJECT_COMMANDS = ("circle", "rect", "shape", "text", "note", "image",
-                    "container", "drawing", "plugin", "structure", "quiz")
+                    "container", "drawing", "plugin", "structure", "chart",
+                    "slider", "equation", "quiz")
 _LAYOUTS = ("flow", "grid", "radial")
 _PAGE_KINDS = {"canvas": "canvas", "note": "document",
                "document": "document", "doc": "document"}
@@ -568,6 +574,7 @@ class _Parser:
         self.current: dict[str, Any] | None = None
         self.last_structure: dict[str, Any] | None = None
         self.last_item: dict[str, Any] | None = None
+        self.last_equation: dict[str, Any] | None = None
 
     # -- diagnostics ---------------------------------------------------------
     def error(self, line: int, message: str, suggestion: str | None = None) -> None:
@@ -641,6 +648,7 @@ class _Parser:
         self.current = page
         self.last_structure = None
         self.last_item = None
+        self.last_equation = None
         return page
 
     def require_page(self, line: int, what: str) -> dict[str, Any]:
@@ -666,6 +674,10 @@ class _Parser:
                 continue
             command = statement.tokens[0].text.lower()
             command = _COMMAND_ALIASES.get(command, command)
+            if command not in ("state", "equation", "connect", "group",
+                               "step", "animate", "keyframes", "trigger",
+                               "portal", "code", "trigger-json"):
+                self.last_equation = None
             rest = statement.tokens[1:]
             line = statement.line
             if command == "project":
@@ -680,6 +692,8 @@ class _Parser:
                 self._declare_object(command, rest, statement)
             elif command == "item":
                 self._declare_item(rest, statement)
+            elif command == "state":
+                self._declare_state(rest, statement)
             elif command in ("connect", "group", "step", "animate",
                              "keyframes", "trigger", "portal"):
                 self._declare_pending(command, rest, statement)
@@ -940,6 +954,12 @@ class _Parser:
                       "reveal-effect", "reveal-order", "structure-json"},
         "quiz": {"answer", "kind", "choices", "hint", "explanation",
                  "shape"},
+        "chart": {"kind", "data", "data-json", "x-label", "y-label",
+                  "values", "chart-json"},
+        "slider": {"name", "value", "min", "max", "step", "unit",
+                   "slider-json"},
+        "equation": {"states", "latex", "display", "align", "state-index",
+                     "equation-json"},
     }
     _OBJECT_CLEARABLE = {"fill", "color", "size", "text", "shape", "src",
                          "alt", "stroke", "stroke-width", "points",
@@ -1001,7 +1021,7 @@ class _Parser:
             "command": command, "type": obj_type, "shape": shape_kind,
             "structure_kind": structure_kind, "label": label,
             "line": st.line, "options": options, "alias": None,
-            "items": [], "block_text": st.block, "dict": None,
+            "items": [], "states": [], "block_text": st.block, "dict": None,
             "placed": False, "position": None,
         }
         if options.has("id"):
@@ -1012,6 +1032,8 @@ class _Parser:
         if command == "structure":
             self.last_structure = decl
             self.last_item = None
+        if command == "equation":
+            self.last_equation = decl
 
     def _declare_item(self, rest: list[_Token], st: _Statement) -> None:
         if self.last_structure is None:
@@ -1034,6 +1056,21 @@ class _Parser:
                 "block_content": st.block}
         self.last_structure["items"].append(item)
         self.last_item = item
+
+    def _declare_state(self, rest: list[_Token], st: _Statement) -> None:
+        if self.last_equation is None:
+            self.error(st.line, "A state line with no equation before it.",
+                       'Put state lines right after an equation line: '
+                       'equation "Derivation" then state "x^2 = 1".')
+            return
+        positional, _options = _split_options(
+            rest, set(), st.line, "state", self.errors)
+        latex = st.block if st.block is not None else self._label(positional)
+        if not latex:
+            self.error(st.line, "A state needs quoted LaTeX.",
+                       'Example: state "x^2 + 1 = 0"')
+            return
+        self.last_equation["states"].append(latex)
 
     def _declare_pending(self, command: str, rest: list[_Token],
                          st: _Statement) -> None:
@@ -1642,6 +1679,156 @@ class _Parser:
             points.append({"x": x, "y": y})
         return points
 
+
+    def _chart_config(self, decl: dict[str, Any]) -> dict[str, Any] | None:
+        options: _Options = decl["options"]
+        line = decl["line"]
+        fallback = {"kind": "bar",
+                    "title": decl["label"] or "Chart",
+                    "rows": [{"label": "A", "value": 10},
+                             {"label": "B", "value": 25},
+                             {"label": "C", "value": 15}]}
+        if options.has("chart-json"):
+            raw = self.json_object(options.get("chart-json"), line, "chart-json")
+            if raw is None:
+                return fallback
+            try:
+                return domain.validate_chart(raw)
+            except ValidationError as err:
+                self.fail(line, err)
+                return fallback
+        title = decl["label"] or options.get("text") or options.get("label") or "Chart"
+        kind = str(options.get("kind", "bar"))
+        rows: Any = [{"label": "A", "value": 10}, {"label": "B", "value": 25},
+                     {"label": "C", "value": 15}]
+        if options.has("data-json"):
+            try:
+                rows = json.loads(str(options.get("data-json")))
+            except ValueError:
+                self.error(line, 'Prop "data-json:" does not hold valid JSON.')
+                return fallback
+        elif options.has("data"):
+            try:
+                rows = domain.decode_chart_data(str(options.get("data")))
+            except ValidationError as err:
+                self.fail(line, err)
+                return fallback
+        config: dict[str, Any] = {"kind": kind, "title": title, "rows": rows}
+        if options.has("x-label"):
+            config["xLabel"] = options.get("x-label")
+        if options.has("y-label"):
+            config["yLabel"] = options.get("y-label")
+        if options.has("values"):
+            values = self.boolean(options.get("values"), line, "values")
+            if values is False:
+                config["showValues"] = False
+        try:
+            return domain.validate_chart(config)
+        except ValidationError as err:
+            self.fail(line, err,
+                      'Example: chart "Audience" kind:bar '
+                      'data:"Visitors:users|Active:round(users * 0.4)"')
+            return fallback
+
+    def _slider_config(self, decl: dict[str, Any]) -> dict[str, Any] | None:
+        options: _Options = decl["options"]
+        line = decl["line"]
+        fallback = {"name": "value", "label": decl["label"] or "Value",
+                    "value": 50, "min": 0, "max": 100, "step": 1}
+        if options.has("slider-json"):
+            raw = self.json_object(options.get("slider-json"), line, "slider-json")
+            if raw is None:
+                return fallback
+            try:
+                return domain.validate_slider(raw)
+            except ValidationError as err:
+                self.fail(line, err)
+                return fallback
+        name = options.get("name")
+        if not name:
+            self.error(line, "slider needs a variable name.",
+                       'Example: slider "Users" name:users value:120 '
+                       "min:0 max:500 step:10")
+            return fallback
+        label = decl["label"] or options.get("text") or options.get("label") or name
+        config: dict[str, Any] = {"name": name, "label": label}
+        for key, default in (("value", 50), ("min", 0), ("max", 100), ("step", 1)):
+            value = self.number(options.get(key), line, key) \
+                if options.has(key) else default
+            config[key] = value if value is not None else default
+        if options.has("unit"):
+            config["unit"] = options.get("unit")
+        try:
+            return domain.validate_slider(config)
+        except ValidationError as err:
+            self.fail(line, err,
+                      'Example: slider "Users" name:users value:120 '
+                      "min:0 max:500 step:10")
+            return fallback
+
+
+    def _equation_config(self, decl: dict[str, Any]) -> dict[str, Any] | None:
+        options: _Options = decl["options"]
+        line = decl["line"]
+        fallback = {"states": ["E = mc^2"]}
+        if options.has("equation-json"):
+            raw = self.json_object(options.get("equation-json"), line,
+                                   "equation-json")
+            if raw is None:
+                return fallback
+            try:
+                config = domain.validate_equation(raw)
+            except ValidationError as err:
+                self.fail(line, err)
+                return fallback
+            if decl["states"]:
+                config = {**config,
+                          "states": [*config["states"], *decl["states"]]}
+                try:
+                    config = domain.validate_equation(config)
+                except ValidationError as err:
+                    self.fail(line, err)
+                    return fallback
+            return config
+        states: list[str] = []
+        if options.has("states"):
+            states = [part.strip() for part in
+                      str(options.get("states")).split(";;") if part.strip()]
+        elif options.has("latex"):
+            states = [str(options.get("latex"))]
+        elif decl["block_text"] is not None:
+            states = [decl["block_text"]]
+        states = [*states, *decl["states"]]
+        if not states:
+            # No states anywhere: the label itself is the LaTeX.
+            states = [decl["label"] or "E = mc^2"]
+        config: dict[str, Any] = {"states": states}
+        if options.has("display"):
+            display = self.boolean(options.get("display"), line, "display")
+            if display is not None:
+                config["display"] = display
+        if options.has("align"):
+            config["align"] = str(options.get("align"))
+        if options.has("state-index"):
+            index = self.number(options.get("state-index"), line,
+                                "state-index")
+            if index is not None:
+                config["stateIndex"] = int(index)
+        if options.has("color"):
+            config["color"] = options.get("color")
+        if options.has("size"):
+            size = self.number(options.get("size"), line, "size")
+            if size is not None:
+                config["fontSize"] = size
+        try:
+            return domain.validate_equation(config)
+        except ValidationError as err:
+            self.fail(line, err,
+                      'Example: equation "Derivation" then '
+                      'state "ax^2 + bx + c = 0" lines (escape '
+                      'backslashes: \\\\frac).')
+            return fallback
+
     def _build_object(self, skeleton: dict[str, Any], page: dict[str, Any],
                       decl: dict[str, Any]) -> None:
         options: _Options = decl["options"]
@@ -1658,7 +1845,7 @@ class _Parser:
         # text / label
         if options.is_clear("text"):
             clears.add("text")
-        elif decl["block_text"] is not None:
+        elif decl["block_text"] is not None and decl["type"] != "equation":
             spec["text"] = decl["block_text"]
         elif options.has("text"):
             spec["text"] = options.get("text")
@@ -1762,6 +1949,18 @@ class _Parser:
             config = self._structure_config(decl)
             if config is not None:
                 spec["structure"] = config
+        elif decl["type"] == "chart":
+            config = self._chart_config(decl)
+            if config is not None:
+                spec["chart"] = config
+        elif decl["type"] == "slider":
+            config = self._slider_config(decl)
+            if config is not None:
+                spec["slider"] = config
+        elif decl["type"] == "equation":
+            config = self._equation_config(decl)
+            if config is not None:
+                spec["equation"] = config
         if decl["command"] == "quiz":
             question = decl["block_text"] or decl["label"]
             if not question:
@@ -1948,6 +2147,23 @@ class _Parser:
                     try:
                         obj["properties"]["structure"] = \
                             domain.validate_structure(value)
+                    except ValidationError as err:
+                        self.fail(line, err)
+            elif key in ("chart", "slider", "equation"):
+                if decl["type"] != key:
+                    meta = self.json_object(options.get("meta-json"), line,
+                                            "meta-json") \
+                        if options.has("meta-json") else None
+                    if not meta or meta.get("type") != key:
+                        self.warn(line, f'props-json "{key}" on a '
+                                        f'{decl["type"]} object; preserved as-is.')
+                    obj["properties"][key] = value
+                else:
+                    try:
+                        validate = {"chart": domain.validate_chart,
+                                    "slider": domain.validate_slider,
+                                    "equation": domain.validate_equation}[key]
+                        obj["properties"][key] = validate(value)
                     except ValidationError as err:
                         self.fail(line, err)
             elif key == "quiz":
@@ -3002,6 +3218,24 @@ class _Exporter:
             except ValidationError:
                 quiz_native = None
         structure = props.get("structure") if obj_type == "structure" else None
+        chart_native = None
+        if obj_type == "chart" and isinstance(props.get("chart"), dict):
+            try:
+                chart_native = domain.validate_chart(props["chart"])
+            except ValidationError:
+                chart_native = None
+        slider_native = None
+        if obj_type == "slider" and isinstance(props.get("slider"), dict):
+            try:
+                slider_native = domain.validate_slider(props["slider"])
+            except ValidationError:
+                slider_native = None
+        equation_native = None
+        if obj_type == "equation" and isinstance(props.get("equation"), dict):
+            try:
+                equation_native = domain.validate_equation(props["equation"])
+            except ValidationError:
+                equation_native = None
         if quiz_native is not None:
             command = "quiz"
             label = quiz_native["question"]
@@ -3011,6 +3245,19 @@ class _Exporter:
             title = str(structure.get("title", ""))
             label: str | None = title
             handled.add("structure")
+        elif chart_native is not None:
+            command = "chart"
+            label = chart_native["title"]
+            handled.add("chart")
+        elif slider_native is not None:
+            command = "slider"
+            label = slider_native["label"]
+            handled.add("slider")
+        elif equation_native is not None:
+            command = "equation"
+            label = props.get("text") if isinstance(props.get("text"), str) \
+                and props.get("text") else "Equation"
+            handled.add("equation")
         elif obj_type == "shape":
             shape = props.get("shape", "rect")
             command = shape if shape in ("rect", "circle") else "rect"
@@ -3024,7 +3271,9 @@ class _Exporter:
         text_block: str | None = None
         if quiz_native is not None:
             pass  # question rides quoted on the quiz line, however long
-        elif obj_type == "structure" and isinstance(structure, dict):
+        elif (obj_type == "structure" and isinstance(structure, dict)) \
+                or chart_native is not None or slider_native is not None \
+                or equation_native is not None:
             text_value = props.get("text")
             if isinstance(text_value, str) and text_value != label:
                 if ("\n" in text_value or len(text_value) > 140) \
@@ -3144,6 +3393,59 @@ class _Exporter:
             if items_option is not None:
                 parts.append(items_option)
             attachments.extend(item_lines)
+        if chart_native is not None and quiz_native is None:
+            parts.append(f"kind:{chart_native['kind']}")
+            encoded = domain.encode_chart_data(chart_native["rows"])
+            if encoded is not None:
+                parts.append(f"data:{_quote(encoded)}")
+            else:
+                parts.append(_json_option("data-json", chart_native["rows"]))
+            if chart_native.get("xLabel") is not None:
+                parts.append(f"x-label:{_quote(chart_native['xLabel'])}")
+            if chart_native.get("yLabel") is not None:
+                parts.append(f"y-label:{_quote(chart_native['yLabel'])}")
+            if chart_native.get("showValues") is False:
+                parts.append("values:false")
+        if slider_native is not None and quiz_native is None:
+            parts.append(f"name:{slider_native['name']}")
+            for key in ("value", "min", "max", "step"):
+                parts.append(f"{key}:{_fmt_num(slider_native[key])}")
+            if slider_native.get("unit") is not None:
+                parts.append(f"unit:{_quote(slider_native['unit'])}")
+        if equation_native is not None and quiz_native is None:
+            if equation_native.get("display") is False:
+                parts.append("display:false")
+            if equation_native.get("align") not in (None, "center"):
+                parts.append(f"align:{equation_native['align']}")
+            if equation_native.get("stateIndex"):
+                parts.append(
+                    f"state-index:{_fmt_num(equation_native['stateIndex'])}")
+            # color:/size: double as config color/fontSize on parse;
+            # state lines round-trip exactly only when they agree (or
+            # the common prop is the elided type default).
+            color_differs = (
+                equation_native["color"] != props.get("color")
+                if "color" in equation_native
+                else props.get("color") not in (None, defaults.get("color")))
+            font_differs = (
+                equation_native["fontSize"] != props.get("fontSize")
+                if "fontSize" in equation_native
+                else props.get("fontSize") not in (None, defaults.get("fontSize")))
+            if color_differs or font_differs:
+                parts.append(_json_option("equation-json", equation_native))
+            else:
+                # color:/size: double as equation color/fontSize; when
+                # they equal the type defaults they were elided above,
+                # so re-emit them to keep the config exact.
+                if "color" in equation_native and \
+                        props.get("color") == defaults.get("color"):
+                    parts.append(f"color:{_bare_or_quote(props['color'])}")
+                if "fontSize" in equation_native and \
+                        props.get("fontSize") == defaults.get("fontSize"):
+                    parts.append(f"size:{_fmt_num(props['fontSize'])}")
+                attachments.extend(
+                    f"state {_quote(state)}"
+                    for state in equation_native["states"])
         children = [aliases[cid] for cid in obj.get("children", []) or []
                     if cid in aliases]
         if children:

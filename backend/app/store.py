@@ -398,6 +398,29 @@ def _project_search_matches(project: dict[str, Any], terms: list[str]) -> list[d
                         values = item.get(key)
                         if isinstance(values, list):
                             parts += [v for v in values if isinstance(v, str)]
+            # Live data: chart title/rows/expressions, slider name/label
+            # (mirrors liveDataSearchText in src/core/liveData.ts).
+            chart = props.get("chart")
+            if isinstance(chart, dict):
+                parts += [chart.get("title"), chart.get("kind"),
+                          chart.get("xLabel"), chart.get("yLabel")]
+                for row in chart.get("rows") or []:
+                    if isinstance(row, dict):
+                        parts += [row.get("label"), row.get("valueExpr")]
+            slider = props.get("slider")
+            if isinstance(slider, dict):
+                parts += [slider.get("name"), slider.get("label"),
+                          slider.get("unit"),
+                          "{{" + str(slider.get("name")) + "}}"
+                          if slider.get("name") else None]
+            # Math: equation LaTeX states (mirrors equationSearchText in
+            # src/core/equation.ts; raw LaTeX is the searchable form here).
+            equation = props.get("equation")
+            if isinstance(equation, dict):
+                states = equation.get("states")
+                if isinstance(states, list):
+                    parts += [st for st in states if isinstance(st, str)]
+                parts.append("equation latex math derivation")
             # Authored quiz cards: question/answer/choices/hint/explanation
             # (mirrors objectBody in src/core/search.ts).
             quiz = props.get("quiz")

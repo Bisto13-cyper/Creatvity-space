@@ -17,7 +17,86 @@ export type ObjectType =
   | 'container'
   | 'drawing'
   | 'plugin'
-  | 'structure';
+  | 'structure'
+  | 'chart'
+  | 'slider'
+  | 'equation';
+
+/** Chart kinds drawn by a `chart` object (core/liveData.ts). */
+export type ChartKind = 'bar' | 'line' | 'pie';
+
+/**
+ * One chart data row. `value` is the stored number; when `valueExpr` is
+ * present it wins at render time (evaluated against project slider
+ * variables, e.g. "users * 0.5") and `value` is the fallback shown when
+ * the expression cannot be evaluated. See core/liveData.ts.
+ */
+export interface ChartRow {
+  label: string;
+  value: number;
+  /** Safe arithmetic expression over slider variables (≤200 chars). */
+  valueExpr?: string;
+  /** CSS color for this bar/point/slice; absent = palette by index. */
+  color?: string;
+}
+
+/**
+ * A data chart as ONE object (type 'chart', properties.chart).
+ * `properties.text` mirrors `title`. Rows are capped at 50.
+ */
+export interface ChartConfig {
+  kind: ChartKind;
+  title: string;
+  rows: ChartRow[];
+  /** Axis captions (bar/line). */
+  xLabel?: string;
+  yLabel?: string;
+  /** Value labels on bars/points/slices. Default true (stored only when false). */
+  showValues?: boolean;
+}
+
+export type EquationAlign = 'left' | 'center' | 'right';
+
+/**
+ * A math equation as ONE object (type 'equation', properties.equation).
+ * `states` are LaTeX source strings (1-12, each <=1000 chars) forming a
+ * step transform: presenting, clicking the equation (or advancing)
+ * moves to the next state before the story moves on; Prev un-advances.
+ * `\highlight{...}` marks the term to accent; terms that changed vs the
+ * previous state are accented automatically. `{{name}}` slider bindings
+ * substitute before rendering (core/liveData.ts expressions).
+ * `properties.text` is the plain label (layers/search); color/fontSize
+ * mirror properties.color/fontSize when set. See core/equation.ts.
+ */
+export interface EquationConfig {
+  states: string[];
+  /** State shown in the editor / export snapshot. Default 0. */
+  stateIndex?: number;
+  /** Display (block, larger operators) vs inline style. Default true. */
+  display?: boolean;
+  color?: string;
+  fontSize?: number;
+  align?: EquationAlign;
+}
+
+/**
+ * A variable slider as ONE object (type 'slider', properties.slider).
+ * Sliders define project-wide variables by `name`
+ * (/^[A-Za-z_][A-Za-z0-9_]{0,31}$/, not a reserved function name);
+ * text/chart bindings reference them as {{name}} / {{expr}}.
+ * `properties.text` mirrors `label`. Duplicate names: the first slider
+ * in page order wins and the rest are flagged (see core/liveData.ts).
+ */
+export interface SliderConfig {
+  name: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  /** Suffix shown after the value, e.g. " users" or "%". */
+  unit?: string;
+}
 
 /** Structure kinds built in the 🎨 Customization builder (core/structures.ts). */
 export type StructureKind =
@@ -240,7 +319,7 @@ export type CodeTrigger = 'manual' | 'click' | 'present-step';
  * Event-triggered animation (Phase 5 continuation). A trigger lives on a
  * source object and plays a one-off animation on itself or another object
  * on the SAME page when the event fires in presentation mode:
- * - click: source clicked (precedence: click code > portal > trigger >
+ * - click: source clicked (precedence: slider track > click code > portal > equation state > trigger >
  *   advance — see core/triggers.ts)
  * - hover: pointer enters the source (presentation only, never the editor)
  * - step-enter: source is revealed by a story step
@@ -376,6 +455,22 @@ export interface ObjectProperties {
    * see core/quiz.ts normalizeQuiz.
    */
   quiz?: QuizConfig;
+  /**
+   * For type === 'chart': the chart config. `text` mirrors chart.title.
+   * Row values may be expressions over slider variables (live data).
+   */
+  chart?: ChartConfig;
+  /**
+   * For type === 'slider': the variable definition. `text` mirrors
+   * slider.label. Bindings in text/structure labels/chart rows
+   * reference it by slider.name — see core/liveData.ts.
+   */
+  slider?: SliderConfig;
+  /**
+   * For type === 'equation': the LaTeX states config. `text` is the
+   * plain label. See EquationConfig / core/equation.ts.
+   */
+  equation?: EquationConfig;
   [key: string]: unknown;
 }
 

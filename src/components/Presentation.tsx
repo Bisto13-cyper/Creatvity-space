@@ -30,6 +30,7 @@ import {
 import { isDocumentPage, pageBackgroundCss } from '../core/pageFeatures';
 import { renderMarkdown } from '../core/markdown';
 import { normalizeStructure } from '../core/structures';
+import { normalizeEquation } from '../core/equation';
 import {
   advanceSubStep,
   fullReveal,
@@ -74,6 +75,14 @@ interface Props {
   /** Floating 3D logo badge settings (persisted by App). */
   logoSettings?: Logo3dSettings;
   onLogoSettingsChange?: (settings: Logo3dSettings) => void;
+  /** 📊 Project slider variables for {{bindings}} (core/liveData.ts). */
+  variables?: Record<string, number>;
+  /** Slider ids shadowed by an earlier slider with the same name. */
+  duplicateSliderIds?: ReadonlySet<string>;
+  /** Slider dragged/keyboarded while presenting. The track captures its
+   *  own events, so this never advances the story; the new value is
+   *  written back to the project (one coalesced undo step per drag). */
+  onSliderValue?: (pageId: string, object: StudioObject, value: number) => void;
 }
 
 const CAMERA_MS = 750;
@@ -96,6 +105,9 @@ export function Presentation({
   imageEpoch = 0,
   logoSettings: logoSettingsProp,
   onLogoSettingsChange,
+  variables,
+  duplicateSliderIds,
+  onSliderValue,
 }: Props) {
   const [localLogoSettings, setLocalLogoSettings] = useState<Logo3dSettings>(
     DEFAULT_LOGO3D_SETTINGS,
@@ -267,26 +279,44 @@ export function Presentation({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Click-step structures entering this frame, reading order (y, then x). */
+  /**
+   * Sub-step queue entering this frame, reading order (y, then x):
+   * click-step structures (reveal one item per advance) and multi-state
+   * equations (transform to the next state per advance) share the one
+   * queue, so a derivation and a diagram interleave naturally.
+   */
   const clickQueueForFrame = useCallback((): ClickStepEntry[] => {
     return frame.enteringIds
       .map((id) => page.objects.find((o) => o.id === id))
-      .filter((o): o is StudioObject => !!o && o.type === 'structure' && isVisible(o))
-      .map((o) => ({ object: o, config: normalizeStructure(o.properties.structure) }))
-      .filter(
-        (e): e is { object: StudioObject; config: NonNullable<typeof e.config> } =>
-          !!e.config && revealOf(e.config).mode === 'click-steps',
-      )
-      .map((e) => ({
-        objectId: e.object.id,
-        title: e.config.title,
-        total: revealUnitCount(e.config),
-        x: e.object.position.x,
-        y: e.object.position.y,
-      }))
-      .filter((e) => e.total > 1)
+      .filter((o): o is StudioObject => !!o && isVisible(o))
+      .flatMap((o): Array<{
+        objectId: string; title: string; total: number;
+        kind: 'structure' | 'equation'; x: number; y: number;
+      }> => {
+        if (o.type === 'structure') {
+          const config = normalizeStructure(o.properties.structure);
+          if (!config || revealOf(config).mode !== 'click-steps') return [];
+          const total = revealUnitCount(config);
+          if (total <= 1) return [];
+          return [{
+            objectId: o.id, title: config.title, total,
+            kind: 'structure' as const, x: o.position.x, y: o.position.y,
+          }];
+        }
+        if (o.type === 'equation') {
+          const config = normalizeEquation(o.properties.equation);
+          if (!config || config.states.length <= 1) return [];
+          return [{
+            objectId: o.id,
+            title: o.properties.text || 'Equation',
+            total: config.states.length,
+            kind: 'equation' as const, x: o.position.x, y: o.position.y,
+          }];
+        }
+        return [];
+      })
       .sort((a, b) => a.y - b.y || a.x - b.x)
-      .map(({ objectId, title, total }) => ({ objectId, title, total }));
+      .map(({ objectId, title, total, kind }) => ({ objectId, title, total, kind }));
   }, [frame, page.objects, isVisible]);
   const clickQueueRef = useRef(clickQueueForFrame);
   clickQueueRef.current = clickQueueForFrame;
@@ -390,6 +420,24 @@ export function Presentation({
     landingRef.current = 'forward';
     setFrameIndex(Math.min(frames.length - 1, frameIndex + 1));
   }, [subSteps, frameIndex, frames.length]);
+  /** Click on a multi-state equation: advance THAT equation's state
+   *  (not necessarily the queue head), before any story advance. */
+  const advanceEquation = useCallback(
+    (objectId: string) => {
+      const entry = subSteps.queue.find(
+        (e) => e.objectId === objectId && e.kind === 'equation',
+      );
+      if (!entry) return;
+      const count = subSteps.counts[objectId] ?? 1;
+      if (count >= entry.total) return;
+      setSubSteps({
+        queue: subSteps.queue,
+        counts: { ...subSteps.counts, [objectId]: count + 1 },
+      });
+      setSubRevealAt((cur) => ({ ...cur, [objectId]: performance.now() }));
+    },
+    [subSteps],
+  );
   const prev = useCallback(() => {
     const { state, hiddenId } = retreatSubStep(subSteps);
     if (hiddenId) {
@@ -484,7 +532,7 @@ export function Presentation({
         title={
           documentPage
             ? 'Note page: scroll to read, select text freely. Click the margins or press → for the next page.'
-            : 'Click or press → for the next step. Click precedence: </> code script > ⤵ portal > ⚡ animation trigger > advance. 🎛️ Toggle titles expand in place. Structures with click-steps reveal one item per advance. Hover ⚡ objects to fire hover triggers.'
+            : 'Click or press → for the next step. Click precedence: 🎚️ slider track (drag/keyboard, never advances) > </> code script > ⤵ portal > ∑ equation next state > ⚡ animation trigger > advance. 🎛️ Toggle titles expand in place. Structures with click-steps reveal one item per advance; multi-state equations transform one state per advance. Hover ⚡ objects to fire hover triggers.'
         }
       >
         {documentPage ? (
@@ -605,9 +653,29 @@ export function Presentation({
                 obj.type === 'container' && obj.properties.linkedPageId
                   ? project.pages.find((pg) => pg.id === obj.properties.linkedPageId)
                   : undefined;
-              // Click precedence: code script > portal > ⚡ animation
-              // trigger > advance (core/triggers.ts).
-              const clickAction = resolvePresentationClick(obj, page, !!portalTarget);
+              // Equation step transform: queued equations show
+              // counts[id]-1; equations not entering this frame rest on
+              // their last state (like fully-revealed structures).
+              const equationConfig =
+                obj.type === 'equation'
+                  ? normalizeEquation(obj.properties.equation)
+                  : null;
+              const equationCount = subSteps.counts[obj.id];
+              const equationStateIndex = equationConfig
+                ? equationCount !== undefined
+                  ? equationCount - 1
+                  : equationConfig.states.length - 1
+                : undefined;
+              const equationCanAdvance =
+                !!equationConfig &&
+                equationCount !== undefined &&
+                equationCount < equationConfig.states.length;
+              // Click precedence: slider track > code script > portal >
+              // ∑ equation state > ⚡ animation trigger > advance
+              // (core/triggers.ts).
+              const clickAction = resolvePresentationClick(
+                obj, page, !!portalTarget, equationCanAdvance,
+              );
               const hasHoverTrigger = triggersForEvent(obj, 'hover').length > 0;
               return (
                 <ObjectView
@@ -636,7 +704,13 @@ export function Presentation({
                             const idx = frames.findIndex((f) => f.pageId === portalTarget.id);
                             if (idx >= 0) go(idx);
                           }
-                        : clickAction === 'trigger'
+                        : clickAction === 'equation'
+                          ? (e) => {
+                              // ∑ Next derivation state instead of advancing.
+                              e.stopPropagation();
+                              advanceEquation(obj.id);
+                            }
+                          : clickAction === 'trigger'
                           ? (e) => {
                               // ⚡ click trigger plays instead of advancing;
                               // clicking again replays it.
@@ -667,6 +741,14 @@ export function Presentation({
                   pageNameById={pageNameById}
                   interactiveToggles
                   structureReveal={structureReveal}
+                  equationStateIndex={equationStateIndex}
+                  variables={variables}
+                  duplicateSlider={duplicateSliderIds?.has(obj.id)}
+                  onSliderValue={
+                    onSliderValue
+                      ? (o, value) => onSliderValue(frame.pageId, o, value)
+                      : undefined
+                  }
                   onOpenPage={(pageId) => {
                     const idx = frames.findIndex((f) => f.pageId === pageId);
                     if (idx >= 0) go(idx);
@@ -804,7 +886,7 @@ export function Presentation({
             className="btn"
             disabled={frameIndex === 0 && !hasSubStepRetreat(subSteps)}
             onClick={prev}
-            title="Previous step (←). Unreveals structure items first."
+            title="Previous step (←). Unreveals structure items / un-advances equation states first."
           >
             ← Prev
           </button>
@@ -819,10 +901,11 @@ export function Presentation({
                 <span
                   className="presentation-substeps"
                   data-testid="substep-progress"
-                  title="Structure items revealed in this step"
+                  title="Sub-step progress in this step (structure items / equation states)"
                 >
-                  🎛️ {active?.title} items {active ? (subSteps.counts[active.objectId] ?? 0) : 0}/
-                  {active?.total}
+                  {active?.kind === 'equation' ? '∑' : '🎛️'} {active?.title}{' '}
+                  {active?.kind === 'equation' ? 'state' : 'items'}{' '}
+                  {active ? (subSteps.counts[active.objectId] ?? 0) : 0}/{active?.total}
                   {subSteps.queue.length > 1
                     ? ` · all ${progress.shown}/${progress.total}`
                     : ''}
@@ -833,9 +916,15 @@ export function Presentation({
             className="btn"
             disabled={frameIndex >= frames.length - 1 && !hasSubStepAdvance(subSteps)}
             onClick={next}
-            title="Next step (→ or Space). Reveals the next structure item first when one is pending."
+            title="Next step (→ or Space). Reveals the next structure item / equation state first when one is pending."
           >
-            {hasSubStepAdvance(subSteps) ? 'Reveal →' : 'Next →'}
+            {hasSubStepAdvance(subSteps)
+              ? subSteps.queue.find(
+                  (e) => (subSteps.counts[e.objectId] ?? 0) < e.total,
+                )?.kind === 'equation'
+                ? 'Next state →'
+                : 'Reveal →'
+              : 'Next →'}
           </button>
           <span className="presentation-logo-controls" aria-label="3D logo controls">
             <button

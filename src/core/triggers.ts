@@ -274,12 +274,14 @@ export function resolveEventTriggers(
     .filter((r): r is ResolvedTriggerMotion => r !== null);
 }
 
-export type PresentationClickAction = 'code' | 'portal' | 'trigger' | 'advance';
+export type PresentationClickAction = 'code' | 'portal' | 'equation' | 'trigger' | 'advance';
 
 /**
  * What clicking this object does in presentation mode. Precedence:
- * click-trigger script > portal navigation > click animation trigger >
- * advance. A click trigger only claims the click when it can actually
+ * slider track (captures its own events, never reaches here) >
+ * click-trigger script > portal navigation > equation state advance
+ * (a multi-state equation not yet on its last state) > click animation
+ * trigger > advance. A click trigger only claims the click when it can actually
  * play (target exists and has/resolves motion) — otherwise the click
  * falls through so the story never feels stuck.
  */
@@ -287,6 +289,7 @@ export function resolvePresentationClick(
   object: StudioObject,
   page: Page,
   portalTargetExists: boolean,
+  equationCanAdvance = false,
 ): PresentationClickAction {
   const clickCode =
     object.properties.codeTrigger === 'click' &&
@@ -296,6 +299,7 @@ export function resolvePresentationClick(
   if (object.type === 'container' && object.properties.linkedPageId && portalTargetExists) {
     return 'portal';
   }
+  if (object.type === 'equation' && equationCanAdvance) return 'equation';
   if (resolveEventTriggers(object, page, 'click').length > 0) return 'trigger';
   return 'advance';
 }

@@ -3,6 +3,8 @@ import { markdownPreview } from './markdown';
 import { depthFirstPages, pagePathLabel } from './pages';
 import { normalizeStructure, structureSearchText, STRUCTURE_META } from './structures';
 import { normalizeQuiz } from './quiz';
+import { liveDataSearchText, normalizeChart, normalizeSlider } from './liveData';
+import { equationPlainText, equationSearchText, normalizeEquation } from './equation';
 
 /**
  * In-project search: pure index building, querying, ranking, and snippet
@@ -60,6 +62,9 @@ const TYPE_ICON: Record<StudioObject['type'], string> = {
   drawing: '✏️',
   plugin: '🧩',
   structure: '🎨',
+  chart: '📊',
+  slider: '🎚️',
+  equation: '∑',
 };
 
 export function objectSearchTitle(o: StudioObject): string {
@@ -67,6 +72,19 @@ export function objectSearchTitle(o: StudioObject): string {
   if (o.type === 'structure') {
     const config = normalizeStructure(o.properties.structure);
     return config?.title || o.properties.text || 'Structure';
+  }
+  if (o.type === 'chart') {
+    return normalizeChart(o.properties.chart)?.title || o.properties.text || 'Chart';
+  }
+  if (o.type === 'slider') {
+    const config = normalizeSlider(o.properties.slider);
+    return config ? `${config.label} {{${config.name}}}` : o.properties.text || 'Slider';
+  }
+  if (o.type === 'equation') {
+    const config = normalizeEquation(o.properties.equation);
+    const label = (o.properties.text ?? '').split('\n')[0].trim();
+    if (label) return label.slice(0, 80);
+    return config ? `∑ ${equationPlainText(config.states[0])}`.slice(0, 80) : 'Equation';
   }
   if (o.type === 'plugin') {
     const raw = (o.properties.text ?? '').split('\n')[0].trim().slice(0, 80);
@@ -91,6 +109,8 @@ function objectBody(o: StudioObject): string {
     const config = normalizeStructure(o.properties.structure);
     if (config) parts.push(structureSearchText(config));
   }
+  if (o.type === 'chart' || o.type === 'slider') parts.push(liveDataSearchText(o));
+  if (o.type === 'equation') parts.push(equationSearchText(o));
   const quiz = normalizeQuiz(o.properties.quiz);
   if (quiz) {
     parts.push(

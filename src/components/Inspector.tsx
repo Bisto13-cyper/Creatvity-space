@@ -39,6 +39,31 @@ import { CollapsibleSection } from './CollapsibleSection';
 import { PageSettings } from './PageSettings';
 import { STRUCTURE_META, normalizeStructure } from '../core/structures';
 import { MAX_STAGGER_MS, revealOf } from '../core/structureReveal';
+import {
+  CHART_KINDS,
+  MAX_CHART_ROWS,
+  chartRowsToCsv,
+  collectVariables,
+  evaluateExpression,
+  formatNumber,
+  normalizeChart,
+  normalizeSlider,
+  parseChartCsv,
+  sliderConfigError,
+  substituteBindings,
+} from '../core/liveData';
+import type { ChartConfig, ChartRow, EquationConfig, SliderConfig } from '../core/types';
+import {
+  EQUATION_ALIGNS,
+  EQUATION_SYMBOLS,
+  MAX_EQUATION_LATEX,
+  MAX_EQUATION_STATES,
+  dangerousLatexCommands,
+  equationConfigError,
+  normalizeEquation,
+  quadraticEquation,
+} from '../core/equation';
+import { EquationView } from './EquationView';
 import type { StructureReveal } from '../core/types';
 
 interface Props {
@@ -125,6 +150,9 @@ function labelFor(page: Page, id: string): string {
 
 export function Inspector(p: Props) {
   const [pasteStagger, setPasteStagger] = useState(150);
+  /** CSV paste draft for the chart editor, keyed by object id. */
+  const [csvDraft, setCsvDraft] = useState<{ id: string; text: string } | null>(null);
+  const [csvNote, setCsvNote] = useState<string | null>(null);
   const o = p.objects.length === 1 ? p.objects[0] : null;
   if (p.objects.length > 1) {
     const ids = p.objects.map((x) => x.id);
@@ -257,9 +285,9 @@ export function Inspector(p: Props) {
       </div>
       <CollapsibleSection id="inspector.properties" title="Properties">
       <fieldset className="inspector-fields" disabled={o.locked === true}>
-      {o.type !== 'image' && o.type !== 'drawing' && (
+      {o.type !== 'image' && o.type !== 'drawing' && o.type !== 'chart' && o.type !== 'slider' && (
         <>
-          <label className="field-label">{o.type === 'note' ? 'Markdown' : o.type === 'structure' ? 'Structure title' : 'Text'}</label>
+          <label className="field-label">{o.type === 'note' ? 'Markdown' : o.type === 'structure' ? 'Structure title' : o.type === 'equation' ? 'Label' : 'Text'}</label>
           {o.type === 'note' ? (
             <CodeEditor
               id={`inspector-text-${o.id}`}
@@ -292,6 +320,27 @@ export function Inspector(p: Props) {
               }}
             />
           )}
+          {(o.type === 'text' || o.type === 'shape' || o.type === 'container' || o.type === 'note') && (() => {
+            const scope = collectVariables(p.project);
+            const names = Object.keys(scope.values);
+            const result = substituteBindings(o.properties.text ?? '', scope.values);
+            if (result.warnings.length > 0) {
+              return (
+                <p className="muted small binding-warning">
+                  ⚠ {result.warnings.join(' ')} The placeholder shows until a slider defines it.
+                </p>
+              );
+            }
+            return (
+              <p className="muted small">
+                📊 Live bindings: write {'{{name}}'} or {'{{round(name * 0.4)}}'} and a
+                slider variable fills it in
+                {names.length > 0
+                  ? <> — variables now: {names.map((n) => `{{${n}}}`).join(', ')}.</>
+                  : ' — add a 🎚️ Slider from the palette to define one.'}
+              </p>
+            );
+          })()}
           {o.type === 'note' && (
             <p className="muted small">
               Supports # headings, **bold**, *italic*, `code`, lists, - [ ] tasks,
@@ -434,6 +483,570 @@ export function Inspector(p: Props) {
           </div>
         );
       })()}
+
+      {o.type === 'chart' && (() => {
+        const config = normalizeChart(o.properties.chart) ?? {
+          kind: 'bar' as const, title: 'Chart', rows: [{ label: 'A', value: 1 }],
+        };
+        const scope = collectVariables(p.project);
+        const setChart = (next: ChartConfig, key?: string) =>
+          setProp({ chart: next, text: next.title }, key ?? `chart-${o.id}`);
+        const setRow = (index: number, row: ChartRow, key?: string) =>
+          setChart(
+            { ...config, rows: config.rows.map((r, i) => (i === index ? row : r)) },
+            key,
+          );
+        const applyCsv = (text: string) => {
+          const parsed = parseChartCsv(text);
+          if (parsed.rows.length > 0) {
+            setChart({ ...config, rows: parsed.rows });
+            setCsvNote(
+              `✓ Imported ${parsed.rows.length} row${parsed.rows.length === 1 ? '' : 's'}.` +
+                (parsed.errors.length > 0 ? ` ${parsed.errors.join(' ')}` : ''),
+            );
+          } else {
+            setCsvNote(`⚠ ${parsed.errors.join(' ')}`);
+          }
+        };
+        return (
+          <div>
+            <p className="muted small">
+              📊 Chart data — values may be numbers or expressions over slider
+              variables (e.g. <code>users * 0.4</code>), so the chart follows
+              sliders live, including while presenting.
+            </p>
+            <div className="grid-2">
+              <div>
+                <label className="field-label">Kind</label>
+                <select
+                  className="text-input"
+                  value={config.kind}
+                  onChange={(e) => setChart({ ...config, kind: e.target.value as ChartConfig['kind'] })}
+                >
+                  {CHART_KINDS.map((k) => (
+                    <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="field-label">Title</label>
+                <input
+                  className="text-input"
+                  value={config.title}
+                  onChange={(e) => setChart({ ...config, title: e.target.value }, `chart-title-${o.id}`)}
+                />
+              </div>
+              <div>
+                <label className="field-label">X axis label</label>
+                <input
+                  className="text-input"
+                  value={config.xLabel ?? ''}
+                  placeholder="Segment"
+                  onChange={(e) =>
+                    setChart(
+                      { ...config, xLabel: e.target.value || undefined },
+                      `chart-x-${o.id}`,
+                    )
+                  }
+                />
+              </div>
+              <div>
+                <label className="field-label">Y axis label</label>
+                <input
+                  className="text-input"
+                  value={config.yLabel ?? ''}
+                  placeholder="People"
+                  onChange={(e) =>
+                    setChart(
+                      { ...config, yLabel: e.target.value || undefined },
+                      `chart-y-${o.id}`,
+                    )
+                  }
+                />
+              </div>
+            </div>
+            <label className="field-label">
+              <input
+                type="checkbox"
+                checked={config.showValues !== false}
+                onChange={(e) =>
+                  setChart({ ...config, showValues: e.target.checked ? undefined : false })
+                }
+              />{' '}
+              Show value labels
+            </label>
+            <label className="field-label">Rows (label · value or expression · color)</label>
+            <div className="chart-rows">
+              {config.rows.map((row, i) => {
+                const exprResult = row.valueExpr
+                  ? evaluateExpression(row.valueExpr, scope.values)
+                  : null;
+                return (
+                  <div key={i}>
+                    <div className="chart-row">
+                      <input
+                        className="text-input"
+                        aria-label={`Row ${i + 1} label`}
+                        value={row.label}
+                        onChange={(e) => setRow(i, { ...row, label: e.target.value }, `chart-row-label-${o.id}-${i}`)}
+                      />
+                      <input
+                        className="text-input"
+                        aria-label={`Row ${i + 1} value or expression`}
+                        value={row.valueExpr ?? String(row.value)}
+                        title="A number, or an expression over slider variables like users * 0.4"
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          const numeric = Number(raw);
+                          if (raw !== '' && Number.isFinite(numeric)) {
+                            const { valueExpr: _drop, ...rest } = row;
+                            setRow(i, { ...rest, value: numeric }, `chart-row-value-${o.id}-${i}`);
+                          } else {
+                            setRow(i, { ...row, valueExpr: raw || undefined }, `chart-row-value-${o.id}-${i}`);
+                          }
+                        }}
+                      />
+                      <input
+                        type="color"
+                        aria-label={`Row ${i + 1} color`}
+                        value={/^#[0-9a-f]{6}$/i.test(row.color ?? '') ? row.color : '#4f6df5'}
+                        onChange={(e) => setRow(i, { ...row, color: e.target.value }, `chart-row-color-${o.id}-${i}`)}
+                      />
+                      <button
+                        className="btn"
+                        title="Remove row"
+                        disabled={config.rows.length <= 1}
+                        onClick={() =>
+                          setChart({ ...config, rows: config.rows.filter((_, j) => j !== i) })
+                        }
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    {exprResult && !exprResult.ok && (
+                      <p className="muted small binding-warning">
+                        ⚠ {exprResult.error} Showing fallback {formatNumber(row.value)}.
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="btn-row">
+              <button
+                className="btn"
+                disabled={config.rows.length >= MAX_CHART_ROWS}
+                onClick={() =>
+                  setChart({
+                    ...config,
+                    rows: [...config.rows, { label: `Row ${config.rows.length + 1}`, value: 10 }],
+                  })
+                }
+              >
+                ＋ Add row
+              </button>
+              <label className="btn" title="Import a .csv/.tsv file (label,value[,color] per line)">
+                ⬆ Import CSV file
+                <input
+                  type="file"
+                  accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values"
+                  hidden
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void file.text().then(applyCsv);
+                  }}
+                />
+              </label>
+            </div>
+            <label className="field-label">Paste CSV / TSV</label>
+            <textarea
+              className="text-input"
+              rows={4}
+              placeholder={'Jan, 10\nFeb, =users * 0.5\nMar, 30, #0ea47a'}
+              value={csvDraft?.id === o.id ? csvDraft.text : chartRowsToCsv(config.rows)}
+              onChange={(e) => setCsvDraft({ id: o.id, text: e.target.value })}
+            />
+            <div className="btn-row">
+              <button
+                className="btn"
+                onClick={() => applyCsv(csvDraft?.id === o.id ? csvDraft.text : chartRowsToCsv(config.rows))}
+              >
+                Apply pasted data
+              </button>
+            </div>
+            {csvNote && <p className="muted small">{csvNote}</p>}
+          </div>
+        );
+      })()}
+      {o.type === 'slider' && (() => {
+        const config: SliderConfig = normalizeSlider(o.properties.slider) ?? {
+          name: 'value', label: 'Value', value: 50, min: 0, max: 100, step: 1,
+        };
+        const scope = collectVariables(p.project);
+        const duplicate = scope.sliders.some(
+          (r) => r.objectId !== o.id && r.config.name === config.name &&
+            scope.sliders.find((x) => x.config.name === config.name)?.objectId !== o.id,
+        );
+        const setSlider = (next: SliderConfig, key?: string) =>
+          setProp({ slider: next, text: next.label }, key ?? `slider-${o.id}`);
+        const numField = (
+          label: string,
+          field: 'value' | 'min' | 'max' | 'step',
+        ) => (
+          <div>
+            <label className="field-label">{label}</label>
+            <input
+              type="number"
+              className="text-input"
+              value={config[field]}
+              step={field === 'step' ? 'any' : config.step}
+              onChange={(e) => {
+                const value = Number(e.target.value);
+                if (Number.isFinite(value)) {
+                  setSlider({ ...config, [field]: value }, `slider-${field}-${o.id}`);
+                }
+              }}
+              onBlur={() => {
+                const repaired = normalizeSlider(config);
+                if (repaired && JSON.stringify(repaired) !== JSON.stringify(config)) {
+                  setSlider(repaired);
+                }
+              }}
+            />
+          </div>
+        );
+        const error = sliderConfigError(config);
+        return (
+          <div>
+            <p className="muted small">
+              🎚️ Slider variable — text and chart rows reference it as{' '}
+              <code>{`{{${config.name}}}`}</code>. Drag it on the canvas or while
+              presenting; dragging never advances the story.
+            </p>
+            <div className="grid-2">
+              <div>
+                <label className="field-label">Variable name</label>
+                <input
+                  className="text-input"
+                  value={config.name}
+                  onChange={(e) => setSlider({ ...config, name: e.target.value }, `slider-name-${o.id}`)}
+                  onBlur={() => {
+                    const repaired = normalizeSlider(config);
+                    if (repaired && repaired.name !== config.name) setSlider(repaired);
+                  }}
+                />
+              </div>
+              <div>
+                <label className="field-label">Label</label>
+                <input
+                  className="text-input"
+                  value={config.label}
+                  onChange={(e) => setSlider({ ...config, label: e.target.value }, `slider-label-${o.id}`)}
+                />
+              </div>
+              {numField('Value', 'value')}
+              <div>
+                <label className="field-label">Unit</label>
+                <input
+                  className="text-input"
+                  value={config.unit ?? ''}
+                  placeholder=" users, %, €…"
+                  onChange={(e) =>
+                    setSlider({ ...config, unit: e.target.value || undefined }, `slider-unit-${o.id}`)
+                  }
+                />
+              </div>
+              {numField('Min', 'min')}
+              {numField('Max', 'max')}
+              {numField('Step', 'step')}
+            </div>
+            <input
+              type="range"
+              className="anim-range"
+              min={config.min}
+              max={config.max}
+              step={config.step}
+              value={config.value}
+              aria-label={`${config.label} value`}
+              onChange={(e) => setSlider({ ...config, value: Number(e.target.value) }, `slider-drag-${o.id}`)}
+            />
+            {duplicate && (
+              <p className="muted small binding-warning">
+                ⚠ Another slider earlier in page order already defines{' '}
+                <code>{`{{${config.name}}}`}</code> — bindings use that one. Rename
+                this variable to make it live.
+              </p>
+            )}
+            {error && !duplicate && (
+              <p className="muted small binding-warning">⚠ {error}</p>
+            )}
+            {scope.duplicateNames.length > 0 && (
+              <p className="muted small">
+                Duplicate variable names in this project: {scope.duplicateNames.join(', ')}.
+              </p>
+            )}
+          </div>
+        );
+      })()}
+
+      {o.type === 'equation' && (() => {
+        const config: EquationConfig = normalizeEquation(o.properties.equation) ?? {
+          states: ['E = mc^2'],
+        };
+        const scope = collectVariables(p.project);
+        const current = Math.min(
+          config.states.length - 1,
+          Math.max(0, config.stateIndex ?? 0),
+        );
+        const setEquation = (next: EquationConfig, key?: string) =>
+          setProp(
+            {
+              equation: next,
+              ...(next.color ? { color: next.color } : {}),
+              ...(next.fontSize ? { fontSize: next.fontSize } : {}),
+            },
+            key ?? `equation-${o.id}`,
+          );
+        const setState = (index: number, latex: string) =>
+          setEquation(
+            {
+              ...config,
+              states: config.states.map((st, i) => (i === index ? latex : st)),
+              stateIndex: index,
+            },
+            `equation-state-${o.id}-${index}`,
+          );
+        const moveState = (index: number, dir: 1 | -1) => {
+          const target = index + dir;
+          if (target < 0 || target >= config.states.length) return;
+          const states = [...config.states];
+          [states[index], states[target]] = [states[target], states[index]];
+          setEquation({ ...config, states, stateIndex: target });
+        };
+        const insertSymbol = (insert: string) => {
+          const el = document.getElementById(
+            `equation-state-${o.id}-${current}`,
+          ) as HTMLTextAreaElement | null;
+          const latex = config.states[current];
+          const at = el?.selectionStart ?? latex.length;
+          const next = latex.slice(0, at) + insert + latex.slice(el?.selectionEnd ?? at);
+          setState(current, next.slice(0, MAX_EQUATION_LATEX));
+          requestAnimationFrame(() => {
+            const again = document.getElementById(
+              `equation-state-${o.id}-${current}`,
+            ) as HTMLTextAreaElement | null;
+            again?.focus();
+            again?.setSelectionRange(at + insert.length, at + insert.length);
+          });
+        };
+        const error = equationConfigError(config);
+        return (
+          <div>
+            <p className="muted small">
+              ∑ Equation — LaTeX states form a derivation: while presenting,
+              clicking the equation (or advancing) transforms it to the next
+              state before the story moves on; Prev steps back. Wrap a term in{' '}
+              <code>{'\\highlight{...}'}</code> to accent it — terms that change
+              between states are accented automatically. Slider bindings like{' '}
+              <code>{'{{a}}'}</code> substitute before rendering.
+            </p>
+            <div className="equation-preview" aria-label="Equation preview">
+              <EquationView
+                config={config}
+                stateIndex={current}
+                variables={scope.values}
+                color={o.properties.color}
+              />
+            </div>
+            <label className="field-label">
+              States ({config.states.length}/{MAX_EQUATION_STATES}) — click a state
+              number to preview it
+            </label>
+            <div className="equation-states">
+              {config.states.map((latex, i) => {
+                const dangerous = dangerousLatexCommands(latex);
+                return (
+                  <div
+                    key={i}
+                    className={`equation-state-row ${i === current ? 'is-current' : ''}`}
+                  >
+                    <div className="equation-state-head">
+                      <button
+                        className="btn"
+                        aria-pressed={i === current}
+                        title={`Preview state ${i + 1} on the canvas`}
+                        onClick={() => setEquation({ ...config, stateIndex: i })}
+                      >
+                        {i + 1}
+                      </button>
+                      <span className="muted">
+                        {latex.length}/{MAX_EQUATION_LATEX}
+                      </span>
+                      <span className="spacer" />
+                      <button
+                        className="btn"
+                        title="Move state up"
+                        disabled={i === 0}
+                        onClick={() => moveState(i, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        className="btn"
+                        title="Move state down"
+                        disabled={i === config.states.length - 1}
+                        onClick={() => moveState(i, 1)}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        className="btn"
+                        title="Duplicate state"
+                        disabled={config.states.length >= MAX_EQUATION_STATES}
+                        onClick={() =>
+                          setEquation({
+                            ...config,
+                            states: [
+                              ...config.states.slice(0, i + 1),
+                              latex,
+                              ...config.states.slice(i + 1),
+                            ],
+                            stateIndex: i + 1,
+                          })
+                        }
+                      >
+                        ⧉
+                      </button>
+                      <button
+                        className="btn danger"
+                        title="Remove state"
+                        disabled={config.states.length <= 1}
+                        onClick={() =>
+                          setEquation({
+                            ...config,
+                            states: config.states.filter((_, j) => j !== i),
+                            stateIndex: Math.max(0, Math.min(current, config.states.length - 2)),
+                          })
+                        }
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <textarea
+                      id={`equation-state-${o.id}-${i}`}
+                      className="text-input equation-latex-input"
+                      rows={2}
+                      aria-label={`Equation state ${i + 1} LaTeX`}
+                      value={latex}
+                      maxLength={MAX_EQUATION_LATEX}
+                      spellCheck={false}
+                      onFocus={() => {
+                        if (i !== current) setEquation({ ...config, stateIndex: i });
+                      }}
+                      onChange={(e) => setState(i, e.target.value)}
+                    />
+                    {dangerous.length > 0 && (
+                      <p className="muted small binding-warning">
+                        ⚠ Blocked command(s) {dangerous.join(', ')} — equations
+                        cannot link, embed, or define macros; they are stripped
+                        on import and never render.
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="btn-row">
+              <button
+                className="btn"
+                disabled={config.states.length >= MAX_EQUATION_STATES}
+                onClick={() =>
+                  setEquation({
+                    ...config,
+                    states: [...config.states, config.states[config.states.length - 1]],
+                    stateIndex: config.states.length,
+                  })
+                }
+              >
+                ＋ Add state
+              </button>
+              <button
+                className="btn"
+                title="Replace states with the 4-state quadratic-formula derivation"
+                onClick={() =>
+                  setProp(
+                    {
+                      equation: { ...quadraticEquation(), fontSize: config.fontSize ?? 30 },
+                      text: 'Quadratic formula derivation',
+                    },
+                    `equation-example-${o.id}`,
+                  )
+                }
+              >
+                ∑ Quadratic derivation
+              </button>
+            </div>
+            <label className="field-label">
+              Symbols (insert into state {current + 1} at the cursor)
+            </label>
+            <div className="equation-symbols">
+              {EQUATION_SYMBOLS.map((symbol) => (
+                <button
+                  key={symbol.title}
+                  className="btn"
+                  title={`${symbol.title}: ${symbol.insert}`}
+                  onClick={() => insertSymbol(symbol.insert)}
+                >
+                  {symbol.label}
+                </button>
+              ))}
+            </div>
+            <div className="grid-2">
+              <div>
+                <label className="field-label">Align</label>
+                <select
+                  className="text-input"
+                  value={config.align ?? 'center'}
+                  onChange={(e) =>
+                    setEquation({ ...config, align: e.target.value as EquationConfig['align'] })
+                  }
+                >
+                  {EQUATION_ALIGNS.map((align) => (
+                    <option key={align} value={align}>
+                      {align[0].toUpperCase() + align.slice(1)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="field-label">Style</label>
+                <select
+                  className="text-input"
+                  value={config.display === false ? 'inline' : 'display'}
+                  onChange={(e) =>
+                    setEquation({ ...config, display: e.target.value === 'display' })
+                  }
+                >
+                  <option value="display">Display (block)</option>
+                  <option value="inline">Inline</option>
+                </select>
+              </div>
+            </div>
+            {scope.sliders.length > 0 && (
+              <p className="muted small">
+                Available variables:{' '}
+                {[...new Set(scope.sliders.map((r) => r.config.name))]
+                  .map((name) => `{{${name}}}`)
+                  .join(' ')}
+              </p>
+            )}
+            {error && (
+              <p className="muted small binding-warning">⚠ {error}</p>
+            )}
+          </div>
+        );
+      })()}
       {o.type === 'drawing' && (
         <p className="muted small">
           Freehand stroke · {Array.isArray(o.properties.points) ? o.properties.points.length : 0} points.
@@ -533,7 +1146,16 @@ export function Inspector(p: Props) {
                 type="color"
                 className="color-input"
                 value={toHex(o.properties.color, '#ffffff')}
-                onChange={(e) => setProp({ color: e.target.value }, `color-${o.id}`)}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  if (o.type === 'equation') {
+                    const config = normalizeEquation(o.properties.equation);
+                    setProp(
+                      { color: value, ...(config ? { equation: { ...config, color: value } } : {}) },
+                      `color-${o.id}`,
+                    );
+                  } else setProp({ color: value }, `color-${o.id}`);
+                }}
               />
             </div>
             <div>
@@ -544,7 +1166,16 @@ export function Inspector(p: Props) {
                 min={8}
                 max={96}
                 value={o.properties.fontSize ?? 16}
-                onChange={(e) => setProp({ fontSize: Number(e.target.value) || 16 }, `fs-${o.id}`)}
+                onChange={(e) => {
+                  const value = Number(e.target.value) || 16;
+                  if (o.type === 'equation') {
+                    const config = normalizeEquation(o.properties.equation);
+                    setProp(
+                      { fontSize: value, ...(config ? { equation: { ...config, fontSize: value } } : {}) },
+                      `fs-${o.id}`,
+                    );
+                  } else setProp({ fontSize: value }, `fs-${o.id}`);
+                }}
               />
             </div>
           </>
@@ -619,7 +1250,7 @@ export function Inspector(p: Props) {
       </div>
 
       <div className="btn-row">
-        {o.type !== 'structure' && (
+        {o.type !== 'structure' && o.type !== 'chart' && o.type !== 'slider' && o.type !== 'equation' && (
           <button
             className="btn"
             onClick={() => p.onConvertToStructure([o.id])}

@@ -348,7 +348,7 @@ test('sample: designed background + Story folder, order unchanged', () => {
   assert.ok(project.pages.every((p) => p.groupId === project.pageGroups?.[0].id));
   assert.deepEqual(
     project.pages.map((p) => p.name),
-    ['The Journey of a Click', 'Inside DNS', 'Pyramid of Blocks'],
+    ['The Journey of a Click', 'Inside DNS', 'Pyramid of Blocks', 'Live data', 'Math'],
   );
   // Round-trips through import normalization without warnings about features.
   const { project: reloaded, warnings } = validateProjectDetailed(

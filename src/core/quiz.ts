@@ -8,7 +8,9 @@
  *   (sequential kinds ask "what comes after …?", the rest ask which item
  *   belongs to the diagram, with deterministic distractors);
  * - note:     Markdown headings (+ **term**: definition lines) on note
- *   pages / note objects become flashcards.
+ *   pages / note objects become flashcards;
+ * - equation: multi-state equations become derivation-recall flashcards
+ *   (state i → state i+1, as readable plain text).
  *
  * Card ids are a stable hash of page/object/source/question/answer, so
  * spaced-repetition state (SRS, below) survives reordering and edits
@@ -28,6 +30,7 @@ import type {
   StudioObject,
 } from './types';
 import { createObject, createPage, createProject } from './project';
+import { equationPlainText, normalizeEquation } from './equation';
 
 export type { QuizConfig, QuizKind } from './types';
 
@@ -165,7 +168,7 @@ export function normalizeQuiz(
 
 /* ---------------- deck building ---------------- */
 
-export type QuizCardSource = 'authored' | 'toggle' | 'structure' | 'note';
+export type QuizCardSource = 'authored' | 'toggle' | 'structure' | 'note' | 'equation';
 
 export interface QuizCard {
   /** Stable hash id (see cardId) — SRS state keys on this. */
@@ -250,6 +253,36 @@ function authoredCards(page: Page, obj: StudioObject): QuizCard[] {
       ...(quiz.hint ? { hint: quiz.hint } : {}),
     }),
   ];
+}
+
+function equationCards(page: Page, obj: StudioObject): QuizCard[] {
+  const config = normalizeEquation(obj.properties.equation);
+  if (!config || config.states.length < 2) return [];
+  const label =
+    typeof obj.properties.text === 'string' && obj.properties.text.trim()
+      ? obj.properties.text.trim()
+      : 'the derivation';
+  const cards: QuizCard[] = [];
+  for (let i = 0; i + 1 < config.states.length; i += 1) {
+    const from = equationPlainText(config.states[i]);
+    const to = equationPlainText(config.states[i + 1]);
+    if (!from || !to || from === to) continue;
+    cards.push(
+      makeCard({
+        source: 'equation',
+        pageId: page.id,
+        pageName: page.name,
+        objectId: obj.id,
+        question: capText(
+          `∑ ${label} (state ${i + 1}/${config.states.length}): ${from} — what is the next state?`,
+          QUIZ_CAPS.question,
+        ),
+        kind: 'flashcard',
+        answer: capText(to, QUIZ_CAPS.answer),
+      }),
+    );
+  }
+  return cards;
 }
 
 function toggleCards(project: Project, page: Page, obj: StudioObject, config: StructureConfig): QuizCard[] {
@@ -450,6 +483,9 @@ export function buildQuizDeck(
             .flatMap(([, labels]) => labels);
           cards.push(...structureCards(page, obj, config, [...new Set(pool)]));
         }
+      }
+      if (obj.type === 'equation') {
+        cards.push(...equationCards(page, obj));
       }
       if (obj.type === 'note' && typeof obj.properties.text === 'string') {
         cards.push(...markdownCards(page, obj.properties.text, obj.id));

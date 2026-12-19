@@ -13,6 +13,8 @@ import {
 import { normalizeAnimation, normalizeKeyframes, normalizeSteps } from './animation';
 import { normalizeTriggers } from './triggers';
 import { normalizeQuiz } from './quiz';
+import { defaultChart, defaultSlider, normalizeChart, normalizeSlider } from './liveData';
+import { defaultEquation, normalizeEquation, quadraticEquation } from './equation';
 import { defaultStructure, normalizeExplodedFrom, normalizeStructure } from './structures';
 import { normalizePageHierarchy } from './pages';
 import {
@@ -82,6 +84,36 @@ export function createObject(
         fontSize: 16,
         color: '#f4f4f8',
         structure: defaultStructure('cycle'),
+      },
+    },
+    chart: {
+      size: { width: 460, height: 320 },
+      properties: {
+        text: 'Chart',
+        fontSize: 16,
+        color: '#f4f4f8',
+        fill: 'rgba(255, 255, 255, 0.04)',
+        chart: defaultChart(),
+      },
+    },
+    slider: {
+      size: { width: 340, height: 110 },
+      properties: {
+        text: 'Value',
+        fontSize: 16,
+        color: '#f4f4f8',
+        fill: 'rgba(255, 255, 255, 0.04)',
+        slider: defaultSlider(),
+      },
+    },
+    equation: {
+      size: { width: 520, height: 160 },
+      properties: {
+        text: 'Equation',
+        fontSize: 28,
+        color: '#f4f4f8',
+        fill: 'rgba(255, 255, 255, 0.04)',
+        equation: defaultEquation(),
       },
     },
     plugin: {
@@ -210,6 +242,9 @@ const KNOWN_OBJECT_TYPES = new Set<ObjectType>([
   'drawing',
   'plugin',
   'structure',
+  'chart',
+  'slider',
+  'equation',
 ]);
 
 /**
@@ -378,6 +413,42 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
           properties.text = 'The Cycle';
           warnings.push(
             `Structure object “${id}” on “${pageName}” was reset to a default Cycle; double-click to rebuild it.`,
+          );
+        }
+      }
+      if (o.type === 'chart') {
+        const chart = normalizeChart(properties.chart, warnings, `chart object “${id}”`);
+        properties.chart = chart ?? defaultChart();
+        properties.text = properties.chart.title;
+        if (!chart) {
+          warnings.push(
+            `Chart object “${id}” on “${pageName}” was reset to a default chart; edit its data in the inspector.`,
+          );
+        }
+      }
+      if (o.type === 'slider') {
+        const slider = normalizeSlider(properties.slider, warnings, `slider object “${id}”`);
+        properties.slider = slider ?? defaultSlider();
+        properties.text = properties.slider.label;
+        if (!slider) {
+          warnings.push(
+            `Slider object “${id}” on “${pageName}” was reset to a default slider; rename its variable in the inspector.`,
+          );
+        }
+      }
+      if (o.type === 'equation') {
+        const equation = normalizeEquation(
+          properties.equation,
+          warnings,
+          `equation object “${id}”`,
+        );
+        properties.equation = equation ?? defaultEquation();
+        if (typeof properties.text !== 'string' || !properties.text) {
+          properties.text = 'Equation';
+        }
+        if (!equation) {
+          warnings.push(
+            `Equation object “${id}” on “${pageName}” was reset to a default equation; edit its LaTeX in the inspector.`,
           );
         }
       }
@@ -600,6 +671,26 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
   }
   // Note pages: kind/markdown types, length cap, canvas content dropped.
   for (const page of pages) normalizePageKind(page, warnings);
+  // Live data: duplicate slider variable names — first in page order
+  // wins at render; flag the rest instead of silently shadowing.
+  {
+    const seenNames = new Map<string, string>();
+    for (const page of pages) {
+      for (const obj of page.objects) {
+        if (obj.type !== 'slider' || !obj.properties.slider) continue;
+        const name = obj.properties.slider.name;
+        const first = seenNames.get(name);
+        if (first) {
+          warnings.push(
+            `Slider “${obj.id}” reuses variable name “${name}” (first defined by “${first}”); ` +
+              'bindings keep using the first slider. Rename one in the inspector.',
+          );
+        } else {
+          seenNames.set(name, obj.id);
+        }
+      }
+    }
+  }
   let activePageId = pages[0].id;
   if (typeof p.activePageId === 'string' && pages.some((pg) => pg.id === p.activePageId)) {
     activePageId = p.activePageId;
@@ -640,7 +731,7 @@ export function parseProjectJson(json: string): Project {
   return parseProject(JSON.parse(json));
 }
 
-/** A lively two-page sample so the first open shows what the studio is for. */
+/** A lively sample so the first open shows what the studio is for. */
 export function sampleProject(): Project {
   const project = createProject('How the Internet Works');
   const page1 = project.pages[0];
@@ -745,7 +836,7 @@ export function sampleProject(): Project {
   // Event-trigger showcase (presentation only): hover the browser to pulse
   // it; once DNS is revealed, click the browser to pop DNS instead of
   // advancing. Packets keeps its click script and the portal its dive —
-  // precedence is code > portal > animation trigger > advance.
+  // precedence is slider track > code > portal > equation state > trigger > advance.
   browser.properties.triggers = [
     {
       id: 'sample-hover-browser',
@@ -925,6 +1016,133 @@ export function sampleProject(): Project {
   ];
   project.pages.push(dnsPage);
   project.pages.push(page2);
+  // 📊 Live data showcase: a slider variable drives a chart + bound text.
+  // Drag the slider while presenting — the bars and the sentence follow,
+  // and the drag never advances the story.
+  const livePage = createPage('Live data');
+  const liveTitle = createObject('text', { x: 60, y: 30 }, {
+    properties: { text: 'Live data 📊 — drag the slider', fontSize: 34, color: '#f4f4f8', animation: { preset: 'fade-in', delayMs: 0, durationMs: 700, easing: 'ease-out', repeat: 1 } },
+    size: { width: 620, height: 56 },
+  });
+  const usersSlider = createObject('slider', { x: 60, y: 130 }, {
+    size: { width: 420, height: 110 },
+    properties: {
+      text: 'Users',
+      fontSize: 16,
+      color: '#f4f4f8',
+      fill: 'rgba(255, 255, 255, 0.04)',
+      slider: { name: 'users', label: 'Users', value: 120, min: 0, max: 500, step: 10, unit: ' users' },
+    },
+  });
+  const liveText = createObject('text', { x: 60, y: 280 }, {
+    properties: {
+      text: 'With {{users}} users, about {{round(users * 0.4)}} are active daily and {{round(users * 0.1)}} pay.',
+      fontSize: 22,
+      color: '#dfe3f5',
+    },
+    size: { width: 420, height: 90 },
+  });
+  const liveChart = createObject('chart', { x: 540, y: 130 }, {
+    size: { width: 520, height: 360 },
+    properties: {
+      text: 'Audience by segment',
+      fontSize: 16,
+      color: '#f4f4f8',
+      fill: 'rgba(255, 255, 255, 0.04)',
+      chart: {
+        kind: 'bar',
+        title: 'Audience by segment',
+        xLabel: 'Segment',
+        yLabel: 'People',
+        rows: [
+          { label: 'Visitors', value: 120, valueExpr: 'users' },
+          { label: 'Active', value: 48, valueExpr: 'round(users * 0.4)' },
+          { label: 'Paying', value: 12, valueExpr: 'round(users * 0.1)' },
+        ],
+      },
+    },
+  });
+  livePage.objects = [liveTitle, usersSlider, liveText, liveChart];
+  livePage.steps = [
+    {
+      id: uid('step'),
+      title: 'One variable, many views',
+      objectIds: [liveTitle.id, usersSlider.id],
+      note: 'The slider defines the variable {{users}}. Drag it — even while presenting — and everything bound to it updates live.',
+    },
+    {
+      id: uid('step'),
+      title: 'Text and chart follow',
+      objectIds: [liveText.id, liveChart.id],
+      note: 'The sentence uses {{users}} and {{round(users * 0.4)}}; each bar is an expression over the same variable. Dragging the slider never advances the story.',
+    },
+  ];
+  project.pages.push(livePage);
+  // ∑ Math showcase: a 4-state derivation (click/advance while
+  // presenting steps through it, changed terms highlighted) plus a
+  // slider-bound equation ({{a}} substitutes before KaTeX renders).
+  const mathPage = createPage('Math');
+  const mathTitle = createObject('text', { x: 60, y: 30 }, {
+    properties: { text: 'Math ∑ — equations that derive', fontSize: 34, color: '#f4f4f8', animation: { preset: 'fade-in', delayMs: 0, durationMs: 700, easing: 'ease-out', repeat: 1 } },
+    size: { width: 640, height: 56 },
+  });
+  const quadratic = createObject('equation', { x: 60, y: 120 }, {
+    size: { width: 720, height: 190 },
+    properties: {
+      text: 'Quadratic formula derivation',
+      fontSize: 32,
+      color: '#f4f4f8',
+      fill: 'rgba(255, 255, 255, 0.04)',
+      equation: { ...quadraticEquation(), fontSize: 32 },
+    },
+  });
+  const mathNote = createObject('text', { x: 60, y: 340 }, {
+    properties: {
+      text: 'Present and click the equation (or press →): each advance transforms it to the next state, highlighting what changed, before the story moves on. Prev steps back.',
+      fontSize: 20,
+      color: '#dfe3f5',
+    },
+    size: { width: 720, height: 80 },
+  });
+  const aSlider = createObject('slider', { x: 60, y: 460 }, {
+    size: { width: 340, height: 110 },
+    properties: {
+      text: 'a',
+      fontSize: 16,
+      color: '#f4f4f8',
+      fill: 'rgba(255, 255, 255, 0.04)',
+      slider: { name: 'a', label: 'a', value: 2, min: 1, max: 5, step: 1 },
+    },
+  });
+  const boundEquation = createObject('equation', { x: 440, y: 460 }, {
+    size: { width: 420, height: 130 },
+    properties: {
+      text: 'Slider-bound equation',
+      fontSize: 30,
+      color: '#f4f4f8',
+      fill: 'rgba(255, 255, 255, 0.04)',
+      equation: {
+        states: ['f(x) = {{a}}x^2 + {{a * 3}}x + 1'],
+        fontSize: 30,
+      },
+    },
+  });
+  mathPage.objects = [mathTitle, quadratic, mathNote, aSlider, boundEquation];
+  mathPage.steps = [
+    {
+      id: uid('step'),
+      title: 'Derive it, state by state',
+      objectIds: [mathTitle.id, quadratic.id, mathNote.id],
+      note: 'Click the equation or press → to transform it through its 4 states — the discriminant b²−4ac is highlighted when it appears. Only after the last state does the story advance.',
+    },
+    {
+      id: uid('step'),
+      title: 'A slider inside the math',
+      objectIds: [aSlider.id, boundEquation.id],
+      note: 'The equation contains {{a}} and {{a * 3}} bindings. Drag the a slider — the coefficients update live, even while presenting.',
+    },
+  ];
+  project.pages.push(mathPage);
   // Page-design showcase: page 1 gets a subtle designed background (dark
   // indigo gradient + faint dots — light text keeps full contrast), and
   // the story pages sit in a sidebar folder. Inside DNS is in the folder
@@ -941,6 +1159,8 @@ export function sampleProject(): Project {
   page1.groupId = storyGroupId;
   dnsPage.groupId = storyGroupId;
   page2.groupId = storyGroupId;
+  livePage.groupId = storyGroupId;
+  mathPage.groupId = storyGroupId;
   // Code Studio showcase: a project script that builds with the studio API.
   project.code = SAMPLE_PROJECT_CODE;
   return project;

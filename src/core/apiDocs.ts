@@ -84,7 +84,7 @@ export const STUDIO_API: ApiMember = ns(
       m(
         'create',
         '(spec) → Promise<ObjectSnapshot>',
-        'Create an object. spec.type is required (text/shape/note/image/container/drawing); x/y/width/height/text/fill/color/fontSize/shape/src/stroke/strokeWidth/points/visible/locked/animation/keyframes/rotation/triggers/quiz/pageId optional. Returns the new snapshot (use .id).',
+        'Create an object. spec.type is required (text/shape/note/image/container/drawing/structure/chart/slider/equation); x/y/width/height/text/fill/color/fontSize/shape/src/stroke/strokeWidth/points/visible/locked/animation/keyframes/rotation/triggers/structure/chart/slider/equation/quiz/pageId optional. Snapshots expose chart/slider/equation configs. Returns the new snapshot (use .id).',
         {
           example: "const box = await studio.objects.create({ type: 'shape', text: 'Hi', x: 120, y: 120 });",
           snippet: "create({\n  type: '${1:shape}',\n  text: '${2:Text}',\n  x: ${3:120}, y: ${4:120},\n})",
@@ -203,6 +203,9 @@ export const OBJECT_TYPE_VALUES: EnumValue[] = [
   { value: 'container', detail: 'Frame / portal doorway to a nested page' },
   { value: 'drawing', detail: 'Freehand stroke (points, stroke, strokeWidth)' },
   { value: 'structure', detail: '🎨 Whole diagram as one object (structure config: cycle/flow/pyramid/radial/nested/comparison/toggles/…)' },
+  { value: 'chart', detail: '📊 Data chart (chart config: bar/line/pie rows, expressions over slider variables)' },
+  { value: 'slider', detail: '🎚️ Slider variable (slider config: name/value/min/max/step; bindings use {{name}})' },
+  { value: 'equation', detail: '∑ Math equation (equation config: LaTeX states, step transform in presentation)' },
 ];
 export const PLUGIN_OBJECT_TYPE_VALUE: EnumValue = {
   value: 'plugin',
@@ -342,8 +345,29 @@ export const CREATE_PROPS: PropDoc[] = [
   p(
     'triggers',
     'AnimationTrigger[]',
-    "Event-triggered animations (max 8): [{id?, event: 'click'|'hover'|'step-enter'|'after-delay', delayMs?, action: {type: 'animate', targetId?, preset?, keyframes?}}]. targetId is a same-page object (absent = itself); omit preset+keyframes to replay the target's own motion. Fires in presentation; click precedence code > portal > trigger > advance.",
+    "Event-triggered animations (max 8): [{id?, event: 'click'|'hover'|'step-enter'|'after-delay', delayMs?, action: {type: 'animate', targetId?, preset?, keyframes?}}]. targetId is a same-page object (absent = itself); omit preset+keyframes to replay the target's own motion. Fires in presentation; click precedence slider track > code > portal > equation state > trigger > advance.",
     "triggers: [{\n  event: '${1:click}',\n  action: { type: 'animate', preset: '${2:pulse}' },\n}]",
+  ),
+  p(
+    'chart',
+    'ChartConfig',
+    "Chart config for type: 'chart' — {kind: 'bar'|'line'|'pie', title (≤120), rows: [{label (≤80), value, valueExpr?, color?}] (1-50 rows), xLabel?, yLabel?, showValues?}. valueExpr is a safe arithmetic expression over slider variables (e.g. 'users * 0.4'; + - * / %, parentheses, min/max/round/floor/ceil/abs); value is its fallback. Text objects bind the same variables with {{name}} / {{expr}}.",
+    "chart: {\n  kind: '${1:bar}', title: '${2:Chart}',\n  rows: [{ label: '${3:A}', value: ${4:10} }, { label: '${5:B}', value: 0, valueExpr: '${6:users * 0.4}' }],\n}",
+    ['chart'],
+  ),
+  p(
+    'slider',
+    'SliderConfig',
+    "Slider variable config for type: 'slider' — {name (/^[A-Za-z_][A-Za-z0-9_]{0,31}$/, not min/max/round/floor/ceil/abs), label (≤80), value, min, max, step (>0), unit?}. Sliders define project-wide variables; duplicate names: the first slider wins. Dragging in presentation updates bound text/charts live and never advances the story.",
+    "slider: {\n  name: '${1:users}', label: '${2:Users}', value: ${3:120}, min: 0, max: ${4:500}, step: ${5:10},\n}",
+    ['slider'],
+  ),
+  p(
+    'equation',
+    'EquationConfig',
+    "Equation config for type: 'equation' — {states: [latex, ...] (1-12 states, each ≤1000 chars), stateIndex?, display?, color?, fontSize? (8-96), align?: 'left'|'center'|'right'}. States form a derivation: presenting, clicking the equation advances one state before the story. \\highlight{...} accents a term; changed terms accent automatically; {{name}} slider bindings substitute before rendering. Blocked: \\href/\\includegraphics/\\html*/macro definitions.",
+    "equation: {\n  states: ['${1:ax^2 + bx + c = 0}', 'x = \\\\frac{-b \\\\pm \\\\sqrt{b^2 - 4ac}}{2a}'],\n}",
+    ['equation'],
   ),
   p(
     'quiz',

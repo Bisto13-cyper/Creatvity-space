@@ -108,7 +108,7 @@ def test_validate_dommand_stats() -> None:
     assert result["errors"] == [] and result["warnings"] == []
     assert result["stats"] == {
         "lines": len(EXAMPLE.splitlines()), "pages": 3, "pageGroups": 1,
-        "objects": 10, "connections": 3, "groups": 1, "steps": 2,
+        "objects": 13, "connections": 3, "groups": 1, "steps": 2,
         "structures": 1,
     }
 

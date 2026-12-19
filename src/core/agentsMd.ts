@@ -77,6 +77,21 @@ presentation, and extendable with sandboxed code and plugins.
   venn/staircase\` is one polished object instead of hand-placed boxes.
   Use \`toggles\` for "title that expands to explanation/Markdown/workflow/
   page link" content (great for lessons and FAQs).
+- **Live data for "what if" explanations.** Add a \`slider "Users"
+  name:users value:120 min:0 max:500 step:10\`, a \`chart "Audience"
+  kind:bar data:"Visitors:users|Active:round(users * 0.4)"\`, and text
+  with \`{{users}}\` / \`{{round(users * 0.4)}}\` bindings — dragging the
+  slider (even while presenting) updates everything bound. Expressions
+  are safe arithmetic only (see grammar). Prefer this over static
+  numbers when a quantity drives the explanation.
+- **Math derivations as equation objects.** For formulas, add an
+  \`equation "Derivation"\` line followed by one \`state "…"\` line per
+  LaTeX step (escape backslashes in quoted strings: \`\\\\frac{b}{a}\`).
+  Clicking the equation while presenting advances one state at a time;
+  \`\\highlight{…}\` accents the key term, changed terms auto-highlight,
+  and slider bindings (\`{{a}}\`, \`{{a * 3}}\`) substitute live values
+  into the LaTeX. Dangerous commands (\`\\href\`, \`\\includegraphics\`,
+  \`\\html…\`, \`\\newcommand\`, …) are rejected — math typesetting only.
 - **Quiz cards for learning projects.** Add \`quiz "Question" answer:"A"\`
   lines (kind:choice with choices:"a|b|c", kind:fill-blank, or plain
   flashcard) so 🎓 Quiz Mode can test the learner; toggles, structures,
@@ -129,7 +144,14 @@ children, connections, groupId?, visible?, locked?}], connections:
 [{id, fromId, toId, label?}], groups: [{id, name, visible?, locked?}],
 steps?: [{id, title, objectIds, camera?, note?}]}]}\`.
 Object types: \`text | shape (rect|circle) | note | image | container |
-drawing | plugin | structure\`. Any object may carry
+drawing | plugin | structure | chart | slider | equation\`. Chart objects carry
+\`properties.chart = {kind, title, rows: [{label, value, valueExpr?,
+color?}], xLabel?, yLabel?, showValues?}\`; sliders carry
+\`properties.slider = {name, label, value, min, max, step, unit?}\` and
+define {{name}} binding variables. Equation objects carry
+\`properties.equation = {states: [LaTeX…] (1-12, ≤1000 chars each),
+stateIndex?, display?, color?, fontSize?, align?}\` — multiple states are
+a click-advanced derivation. Any object may carry
 \`properties.quiz = {question, kind, choices?, answer, hint?, explanation?}\`
 (an authored 🎓 Quiz Mode card; prefer the Dommand \`quiz\` line). Exporting any project as
 \`.dommand.txt\` and re-importing it round-trips this model.

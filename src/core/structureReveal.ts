@@ -239,6 +239,13 @@ export interface ClickStepEntry {
   objectId: string;
   title: string;
   total: number;
+  /**
+   * 'structure' (default): count = revealed units. 'equation': count =
+   * current state + 1, so the same queue machine drives the equation
+   * step transform (forward landing = first state, backward/jump =
+   * last state, Prev un-advances one state).
+   */
+  kind?: 'structure' | 'equation';
 }
 
 export interface SubStepState {

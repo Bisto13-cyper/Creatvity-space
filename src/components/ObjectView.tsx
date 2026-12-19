@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type MouseEvent, type PointerEvent } from 'react';
+import { memo, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { StudioObject } from '../core/types';
 import { API_BASE_URL } from '../core/api';
 import { parseAssetRef, resolveImageSrc } from '../core/assets';
@@ -7,8 +7,19 @@ import { strokePath } from '../core/drawing';
 import { triggersOf } from '../core/triggers';
 import { normalizeQuiz } from '../core/quiz';
 import { StructureView } from './StructureView';
+import { EquationView } from './EquationView';
+import { normalizeEquation } from '../core/equation';
 import { normalizeStructure } from '../core/structures';
 import type { RevealProgress } from '../core/structureReveal';
+import {
+  chartSvgInner,
+  formatNumber,
+  normalizeChart,
+  normalizeSlider,
+  sliderFraction,
+  snapSliderValue,
+  substituteBindings,
+} from '../core/liveData';
 
 interface Props {
   object: StudioObject;
@@ -52,6 +63,17 @@ interface Props {
   onOpenPage?: (pageId: string) => void;
   /** Structure item step-reveal progress (presentation / editor preview). */
   structureReveal?: RevealProgress;
+  /** Project slider variables for {{bindings}} (core/liveData.ts). */
+  variables?: Record<string, number>;
+  /** Slider drag/keyboard changed its value (editor + presentation).
+   *  The slider track captures its own pointer/keyboard events, so
+   *  dragging never moves the object or advances the story. */
+  onSliderValue?: (object: StudioObject, value: number) => void;
+  /** Another slider earlier in page order already defines this name. */
+  duplicateSlider?: boolean;
+  /** Equation state override (presentation step transform). Absent =
+   *  the authored equation.stateIndex (editor). */
+  equationStateIndex?: number;
 }
 
 /**
@@ -61,7 +83,7 @@ interface Props {
  * objects re-rendering each one per frame is the DOM renderer's main cost
  * (see docs/KONVA-EVALUATION.md). Callers must pass stable callbacks.
  */
-export const ObjectView = memo(function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, onPointerEnter, onPointerLeave, portalLabel, pluginActive, imageEpoch = 0, pageNameById, interactiveToggles, onOpenPage, structureReveal }: Props) {
+export const ObjectView = memo(function ObjectView({ object, selected, connectSource, showResize, locked, onPointerDown, onResizePointerDown, onDoubleClick, onToggleTask, animationStyle, drawProgress, dimmed, highlighted, onClick, onPointerEnter, onPointerLeave, portalLabel, pluginActive, imageEpoch = 0, pageNameById, interactiveToggles, onOpenPage, structureReveal, variables, onSliderValue, duplicateSlider, equationStateIndex }: Props) {
   const p = object.properties;
   // Broken-image state, keyed by src so replacing the image retries.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -81,6 +103,46 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
     ...animationStyle,
     ...(dimmed ? { opacity: 0.16 } : {}),
   };
+
+  const vars = variables ?? {};
+  // {{bindings}} resolve at render; the stored text keeps the template.
+  const boundText = substituteBindings(p.text ?? '', vars).text;
+  const chartConfig = useMemo(
+    () => (object.type === 'chart' ? normalizeChart(p.chart) : null),
+    [object.type, p.chart],
+  );
+  const sliderConfig = useMemo(
+    () => (object.type === 'slider' ? normalizeSlider(p.slider) : null),
+    [object.type, p.slider],
+  );
+  const equationConfig = useMemo(
+    () => (object.type === 'equation' ? normalizeEquation(p.equation) : null),
+    [object.type, p.equation],
+  );
+  const structureConfig = useMemo(() => {
+    if (object.type !== 'structure') return null;
+    const config = normalizeStructure(p.structure);
+    if (!config) return null;
+    // Structure labels/descriptions may carry {{bindings}} too.
+    const sub = (t: string | undefined) =>
+      t === undefined ? undefined : substituteBindings(t, vars).text;
+    return {
+      ...config,
+      title: sub(config.title) ?? config.title,
+      items: config.items.map((item) => ({
+        ...item,
+        label: sub(item.label) ?? item.label,
+        description: sub(item.description),
+        children: item.children?.map((c) => sub(c) ?? c),
+      })),
+      options: config.options
+        ? { ...config.options, centerLabel: sub(config.options.centerLabel) }
+        : config.options,
+    };
+    // vars identity is memoized by callers (collectVariables useMemo).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [object.type, p.structure, variables]);
+  const sliderDrag = useRef<{ pointerId: number } | null>(null);
 
   let body: React.ReactNode = null;
   if (object.type === 'image') {
@@ -125,7 +187,7 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
         className={`obj-shape ${p.shape === 'circle' ? 'is-circle' : ''}`}
         style={{ background: p.fill ?? '#4f6df5' }}
       >
-        <span>{p.text}</span>
+        <span>{boundText}</span>
       </div>
     );
   } else if (object.type === 'note') {
@@ -135,7 +197,7 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
       <div
         className="obj-note md"
         style={{ background: p.fill ?? '#f7d774' }}
-        dangerouslySetInnerHTML={{ __html: renderMarkdown(p.text ?? '') }}
+        dangerouslySetInnerHTML={{ __html: renderMarkdown(boundText) }}
       />
     );
   } else if (object.type === 'drawing') {
@@ -186,15 +248,145 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
           <span className="obj-plugin-icon">{p.pluginIcon ?? '🧩'}</span>
           <span className="obj-plugin-title">{p.pluginTitle ?? p.pluginType ?? 'Plugin card'}</span>
         </div>
-        <div className="obj-plugin-text">{p.text}</div>
+        <div className="obj-plugin-text">{boundText}</div>
         <div className="obj-plugin-foot">
           🧩 {p.pluginId ?? 'unknown'}
           {pluginActive === false ? ' · plugin not enabled' : ''}
         </div>
       </div>
     );
+  } else if (object.type === 'chart') {
+    body = chartConfig ? (
+      <svg
+        className="obj-chart"
+        viewBox={`0 0 ${object.size.width} ${object.size.height}`}
+        preserveAspectRatio="none"
+        width="100%"
+        height="100%"
+        role="img"
+        aria-label={`Chart: ${chartConfig.title}`}
+        // chartSvgInner escapes every label; colors are validated.
+        dangerouslySetInnerHTML={{
+          __html: chartSvgInner(chartConfig, vars, object.size.width, object.size.height, {
+            color: p.color,
+            fill: p.fill,
+          }),
+        }}
+      />
+    ) : (
+      <div className="obj-image-empty">📊 Chart (invalid config — edit its data in the inspector)</div>
+    );
+  } else if (object.type === 'slider') {
+    const config = sliderConfig;
+    if (!config) {
+      body = <div className="obj-image-empty">🎚️ Slider (invalid config — edit it in the inspector)</div>;
+    } else {
+      const fraction = sliderFraction(config);
+      const interactive = !!onSliderValue && !locked;
+      const valueFromClientX = (track: HTMLElement, clientX: number) => {
+        const rect = track.getBoundingClientRect();
+        const ratio = rect.width > 0 ? (clientX - rect.left) / rect.width : 0;
+        return snapSliderValue(
+          config,
+          config.min + Math.min(1, Math.max(0, ratio)) * (config.max - config.min),
+        );
+      };
+      body = (
+        <div
+          className={`obj-slider ${duplicateSlider ? 'is-duplicate' : ''}`}
+          style={{ background: p.fill ?? 'rgba(255,255,255,0.04)' }}
+        >
+          <div className="obj-slider-head">
+            <span className="obj-slider-label">{config.label}</span>
+            <span className="obj-slider-value">
+              {formatNumber(config.value)}{config.unit ?? ''}
+            </span>
+          </div>
+          <div
+            className="obj-slider-track"
+            role="slider"
+            tabIndex={interactive ? 0 : -1}
+            aria-label={`${config.label} (variable ${config.name})`}
+            aria-valuemin={config.min}
+            aria-valuemax={config.max}
+            aria-valuenow={config.value}
+            aria-valuetext={`${formatNumber(config.value)}${config.unit ?? ''}`}
+            title={
+              duplicateSlider
+                ? `⚠ Another slider already defines {{${config.name}}} — bindings use the first one. Rename this variable in the inspector.`
+                : `Drag, or focus and use ←/→. Bindings reference {{${config.name}}}.`
+            }
+            onPointerDown={(e) => {
+              // The track owns its pointer: never drag the object
+              // (editor) and never advance the story (presentation).
+              e.stopPropagation();
+              if (!interactive) return;
+              e.preventDefault();
+              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+              sliderDrag.current = { pointerId: e.pointerId };
+              onSliderValue(object, valueFromClientX(e.currentTarget as HTMLElement, e.clientX));
+            }}
+            onPointerMove={(e) => {
+              if (!interactive || sliderDrag.current?.pointerId !== e.pointerId) return;
+              e.stopPropagation();
+              onSliderValue(object, valueFromClientX(e.currentTarget as HTMLElement, e.clientX));
+            }}
+            onPointerUp={(e) => {
+              if (sliderDrag.current?.pointerId === e.pointerId) sliderDrag.current = null;
+              e.stopPropagation();
+            }}
+            onPointerCancel={() => { sliderDrag.current = null; }}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onKeyDown={(e: KeyboardEvent) => {
+              if (!interactive) return;
+              const page = Math.max(config.step, (config.max - config.min) / 10);
+              let next: number | null = null;
+              if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = config.value + config.step;
+              else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = config.value - config.step;
+              else if (e.key === 'PageUp') next = config.value + page;
+              else if (e.key === 'PageDown') next = config.value - page;
+              else if (e.key === 'Home') next = config.min;
+              else if (e.key === 'End') next = config.max;
+              if (next !== null) {
+                // Focused slider owns arrows/Home/End: no story advance,
+                // no object nudge.
+                e.preventDefault();
+                e.stopPropagation();
+                onSliderValue(object, snapSliderValue(config, next));
+              }
+            }}
+          >
+            <div className="obj-slider-fill" style={{ width: `${fraction * 100}%` }} />
+            <div className="obj-slider-thumb" style={{ left: `${fraction * 100}%` }} />
+          </div>
+          <div className="obj-slider-foot">
+            <span>{formatNumber(config.min)}</span>
+            <span className="obj-slider-var">
+              {duplicateSlider ? '⚠ ' : ''}{`{{${config.name}}}`}
+            </span>
+            <span>{formatNumber(config.max)}</span>
+          </div>
+        </div>
+      );
+    }
+  } else if (object.type === 'equation') {
+    body = equationConfig ? (
+      <EquationView
+        config={equationConfig}
+        stateIndex={equationStateIndex}
+        variables={vars}
+        color={p.color}
+        fill={p.fill}
+        label={
+          p.text && p.text !== equationConfig.states[0] ? p.text : undefined
+        }
+      />
+    ) : (
+      <div className="obj-image-empty">∑ Equation (invalid config — edit its LaTeX in the inspector)</div>
+    );
   } else if (object.type === 'structure') {
-    const config = useMemo(() => normalizeStructure(p.structure), [p.structure]);
+    const config = structureConfig;
     body = config ? (
       <StructureView
         config={config}
@@ -209,7 +401,7 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
   } else if (object.type === 'container') {
     body = (
       <div className={`obj-container ${portalLabel ? 'is-portal' : ''}`} style={{ background: p.fill }}>
-        <div className="obj-container-title">{p.text}</div>
+        <div className="obj-container-title">{boundText}</div>
         {portalLabel && (
           <div className="obj-portal-label" title={`Portal into “${portalLabel}” — double-click to dive in`}>
             ⤵ {portalLabel}
@@ -218,7 +410,7 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
       </div>
     );
   } else {
-    body = <div className="obj-text">{p.text}</div>;
+    body = <div className="obj-text">{boundText}</div>;
   }
 
   const isTaskCheckbox = (target: EventTarget | null): HTMLInputElement | null =>

@@ -36,6 +36,21 @@ presentation, and extendable with sandboxed code and plugins.
   venn/staircase` is one polished object instead of hand-placed boxes.
   Use `toggles` for "title that expands to explanation/Markdown/workflow/
   page link" content (great for lessons and FAQs).
+- **Live data for "what if" explanations.** Add a `slider "Users"
+  name:users value:120 min:0 max:500 step:10`, a `chart "Audience"
+  kind:bar data:"Visitors:users|Active:round(users * 0.4)"`, and text
+  with `{{users}}` / `{{round(users * 0.4)}}` bindings — dragging the
+  slider (even while presenting) updates everything bound. Expressions
+  are safe arithmetic only (see grammar). Prefer this over static
+  numbers when a quantity drives the explanation.
+- **Math derivations as equation objects.** For formulas, add an
+  `equation "Derivation"` line followed by one `state "…"` line per
+  LaTeX step (escape backslashes in quoted strings: `\\frac{b}{a}`).
+  Clicking the equation while presenting advances one state at a time;
+  `\highlight{…}` accents the key term, changed terms auto-highlight,
+  and slider bindings (`{{a}}`, `{{a * 3}}`) substitute live values
+  into the LaTeX. Dangerous commands (`\href`, `\includegraphics`,
+  `\html…`, `\newcommand`, …) are rejected — math typesetting only.
 - **Quiz cards for learning projects.** Add `quiz "Question" answer:"A"`
   lines (kind:choice with choices:"a|b|c", kind:fill-blank, or plain
   flashcard) so 🎓 Quiz Mode can test the learner; toggles, structures,
@@ -133,6 +148,10 @@ forward to things defined later in the script.
   plugin    "Label" plugin-id:<id> [plugin-type:card]
             [plugin-title:"…"] [plugin-icon:"🧩"] [props]
   structure <kind> "Title" [structure props] [object props]
+  chart     "Title" [chart props] [object props]
+  slider    "Label" name:<variable> [slider props] [object props]
+  equation  "Label" [equation props] [object props]
+  state     "LaTeX…"                  # attaches to the equation above
   item      "Label" [item props]       # attaches to the structure above
   toggle-item "Label" [item props]     # alias of item, for toggles
   quiz      "Question" answer:"A" [quiz props] [object props]
@@ -195,6 +214,73 @@ Item props (item / toggle-item lines, after their structure line):
 Items without color: get the studio palette color for their position.
 Inline items: and item lines may be combined; item lines append.
 
+## Live data (📊 charts, 🎚️ sliders, {{bindings}})
+
+  slider "Users" name:users value:120 min:0 max:500 step:10 unit:" users"
+  chart "Audience" kind:bar data:"Visitors:users|Active:round(users * 0.4)|Paying:12"
+        x-label:"Segment" y-label:"People" values:true
+  text "With {{users}} users, {{round(users * 0.4)}} are active daily."
+
+A slider defines a project-wide variable (name: matches
+[A-Za-z_][A-Za-z0-9_]{0,31}, never min/max/round/floor/ceil/abs).
+Duplicate names: the first slider in page order wins. Text/shape/
+container/note labels, structure item labels, chart titles/labels, and
+connection labels may embed {{name}} or {{expression}} bindings;
+unknown variables render as a {{?name}} placeholder, never an error.
+Expressions are SAFE arithmetic only: numbers, variables, + - * / %,
+parentheses, unary minus, and min/max/round/floor/ceil/abs — no other
+code ever runs. Dragging a slider (editor or presentation) updates
+bound text and charts live and never advances the story.
+
+Chart props:
+  kind:bar|line|pie (default bar)
+  data:"Label:value|Label2:expr~fallback@#color|…"   (1-50 rows;
+        value is a number or an expression over slider variables;
+        ~fallback is the value shown if the expression fails;
+        @color sets the row color)
+  data-json:"<json rows>"   escape hatch when a label contains | or :
+  x-label:"Axis label"  y-label:"Axis label"  values:false (hide value labels)
+  chart-json:"<json>"       escape hatch: the whole config verbatim
+Without data:, a chart gets sample rows. In the app, chart data also
+imports from pasted CSV/TSV or a .csv file (inspector).
+
+Slider props: name:<variable> (required) value:n min:n max:n step:n
+unit:"…" — defaults value:50 min:0 max:100 step:1; min < max and
+step > 0 are required. slider-json:"<json>" is the verbatim escape
+hatch. SVG/scrolly exports snapshot charts/sliders/bindings at the
+sliders' current values.
+
+## Math (∑ equations, LaTeX states)
+
+  equation "Quadratic formula derivation" id:quad size:32
+  state "ax^2 + bx + c = 0"
+  state "x^2 + \\frac{b}{a}x = -\\frac{c}{a}"
+  state "x = \\frac{-b \\pm \\sqrt{\\highlight{b^2 - 4ac}}}{2a}"
+  equation "E = mc^2"                 # one state: the label IS the LaTeX
+  equation "Bound" states:"f(x) = {{a}}x^2 ;; f'(x) = 2{{a}}x"
+
+An equation holds 1-12 LaTeX states (each ≤1000 chars) forming a step
+transform: while presenting, clicking the equation (or advancing)
+moves to the next state before the story advances; Prev un-advances.
+Landing forward shows the first state, backward/jump the last.
+\highlight{...} accents a term; terms changed vs the previous state
+accent automatically. {{name}} slider bindings substitute before
+rendering. Remember JSON escaping in quoted strings: write \\frac for
+\frac. Blocked commands (\href, \includegraphics, \htmlClass,
+macro definitions like \newcommand) are errors — equations render
+with KaTeX trust:false, so no links/HTML ever execute. SVG/scrolly
+exports show a styled plain-text snapshot of the current state.
+
+Equation props:
+  states:"latex1 ;; latex2"   inline states, separated by " ;; "
+  latex:"…"                   single state (label stays the plain label)
+  display:true|false          block vs inline style (default true)
+  align:left|center|right     (default center)
+  state-index:n               state shown in editor/export (default 0)
+  equation-json:"<json>"      escape hatch: the whole config verbatim
+  color:/size: set the equation color/font size too. state lines after
+  an equation line append states (the serializer emits them that way).
+
 ## Quiz cards (🎓 Quiz Mode)
 
   quiz "Ich ___ müde." answer:"bin" kind:choice choices:"bin|bist|ist" hint:"…" explanation:"…" id:q1
@@ -209,7 +295,8 @@ may list alternatives: answer:"Danke|Vielen Dank". hint:/explanation:
 are optional. Common object props apply (id/x/y/w/h/fill/color/size/…);
 shape:rect|circle makes it a shape block instead of text, and text:"…"
 overrides the visible label when it differs from the question. Quiz Mode
-also builds cards automatically from toggles, structures, and note-page
+also builds cards automatically from toggles, structures, multi-state
+equations (derivation recall), and note-page
 headings — author quiz lines for the questions that matter most.
 
 ## Connections, groups, steps, portals
@@ -353,7 +440,14 @@ children, connections, groupId?, visible?, locked?}], connections:
 [{id, fromId, toId, label?}], groups: [{id, name, visible?, locked?}],
 steps?: [{id, title, objectIds, camera?, note?}]}]}`.
 Object types: `text | shape (rect|circle) | note | image | container |
-drawing | plugin | structure`. Any object may carry
+drawing | plugin | structure | chart | slider | equation`. Chart objects carry
+`properties.chart = {kind, title, rows: [{label, value, valueExpr?,
+color?}], xLabel?, yLabel?, showValues?}`; sliders carry
+`properties.slider = {name, label, value, min, max, step, unit?}` and
+define {{name}} binding variables. Equation objects carry
+`properties.equation = {states: [LaTeX…] (1-12, ≤1000 chars each),
+stateIndex?, display?, color?, fontSize?, align?}` — multiple states are
+a click-advanced derivation. Any object may carry
 `properties.quiz = {question, kind, choices?, answer, hint?, explanation?}`
 (an authored 🎓 Quiz Mode card; prefer the Dommand `quiz` line). Exporting any project as
 `.dommand.txt` and re-importing it round-trips this model.

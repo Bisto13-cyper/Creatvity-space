@@ -23,7 +23,7 @@ from .store import PROJECT_FORMAT, PROJECT_FORMAT_VERSION, StudioError, now, pag
 # Object types an agent may create. `plugin` is deliberately absent: plugin
 # identity is host-stamped by the app when a plugin creates its own card, so
 # agents preserve existing plugin objects but never mint new ones.
-CREATABLE_TYPES = ("text", "shape", "note", "image", "container", "drawing", "structure")
+CREATABLE_TYPES = ("text", "shape", "note", "image", "container", "drawing", "structure", "chart", "slider", "equation")
 ALL_TYPES = CREATABLE_TYPES + ("plugin",)
 
 MAX_PAGE_DEPTH = 8
@@ -106,6 +106,36 @@ MAX_QUIZ_CHOICES = 6
 MAX_QUIZ_EXPLANATION = 2_000
 MAX_QUIZ_HINT = 500
 _QUIZ_KEYS = {"question", "kind", "choices", "answer", "explanation", "hint"}
+# Live data (properties.chart / properties.slider); mirror core/liveData.ts.
+CHART_KINDS = ("bar", "line", "pie")
+MAX_CHART_ROWS = 50
+MAX_CHART_TITLE = 120
+MAX_CHART_LABEL = 80
+MAX_EXPRESSION_LENGTH = 200
+MAX_SLIDER_LABEL = 80
+MAX_SLIDER_UNIT = 24
+SLIDER_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,31}$")
+EXPRESSION_FUNCTIONS = ("min", "max", "round", "floor", "ceil", "abs")
+_CHART_KEYS = {"kind", "title", "rows", "xLabel", "yLabel", "showValues"}
+_CHART_ROW_KEYS = {"label", "value", "valueExpr", "color"}
+_SLIDER_KEYS = {"name", "label", "value", "min", "max", "step", "unit"}
+# Math (properties.equation); mirror core/equation.ts.
+MAX_EQUATION_STATES = 12
+MAX_EQUATION_LATEX = 1000
+EQUATION_ALIGNS = ("left", "center", "right")
+MIN_EQUATION_FONT = 8
+MAX_EQUATION_FONT = 96
+_EQUATION_KEYS = {"states", "stateIndex", "display", "color", "fontSize", "align"}
+DANGEROUS_LATEX_COMMANDS = (
+    "href", "url", "includegraphics", "htmlClass", "htmlId", "htmlStyle",
+    "htmlData", "class", "id", "style", "data", "include", "input",
+    "write", "openout", "def", "gdef", "edef", "xdef", "let",
+    "newcommand", "renewcommand", "providecommand", "expandafter",
+    "catcode", "csname", "special", "raisebox",
+)
+_DANGEROUS_LATEX_RE = re.compile(
+    r"\\(" + "|".join(DANGEROUS_LATEX_COMMANDS) + r")\b"
+)
 
 # Same defaults as the frontend (src/core/project.ts createObject).
 _TYPE_DEFAULTS: dict[str, dict[str, Any]] = {
@@ -150,6 +180,24 @@ _TYPE_DEFAULTS: dict[str, dict[str, Any]] = {
         "size": {"width": 520, "height": 400},
         "properties": {"text": ""},
     },
+    # properties.chart / properties.slider are required at create and
+    # text mirrors the chart title / slider label.
+    "chart": {
+        "size": {"width": 460, "height": 320},
+        "properties": {"text": "", "fontSize": 16, "color": "#f4f4f8",
+                       "fill": "rgba(255, 255, 255, 0.04)"},
+    },
+    "slider": {
+        "size": {"width": 340, "height": 110},
+        "properties": {"text": "", "fontSize": 16, "color": "#f4f4f8",
+                       "fill": "rgba(255, 255, 255, 0.04)"},
+    },
+    # properties.equation is required at create; text is the plain label.
+    "equation": {
+        "size": {"width": 520, "height": 160},
+        "properties": {"text": "Equation", "fontSize": 28, "color": "#f4f4f8",
+                       "fill": "rgba(255, 255, 255, 0.04)"},
+    },
 }
 
 # Spec keys accepted by build_object / apply_object_patch. Agents may use
@@ -166,7 +214,7 @@ _SPEC_KEYS = {
     "text", "alt", "x", "y", "width", "height", "position", "size", "fill", "color",
     "fontSize", "shape", "src", "stroke", "strokeWidth", "points", "visible",
     "locked", "animation", "keyframes", "rotation", "triggers", "code", "codeTrigger",
-    "linkedPageId", "structure", "quiz",
+    "linkedPageId", "structure", "quiz", "chart", "slider", "equation",
 }
 
 _COLOR_RE = re.compile(
@@ -424,7 +472,7 @@ def _validate_triggers(
     objects on the same page (absent targetId = the object itself);
     ``action.target_temp_id`` resolves through ``temp_ids`` in
     create_diagram. Omitting preset+keyframes replays the target's own
-    motion. Click precedence in presentation: code > portal > trigger >
+    motion. Click precedence in presentation: slider track > code > portal > equation state > trigger >
     advance; hover fires in presentation only.
     """
     if value is None:
@@ -923,6 +971,424 @@ def validate_quiz(value: Any) -> dict[str, Any] | None:
     return quiz
 
 
+# --- Live data: safe expressions, charts, sliders ---------------------------
+# Mirror src/core/liveData.ts. Expressions are parsed (never eval'd):
+# numbers, variables, + - * / %, parentheses, unary minus, and
+# min/max/round/floor/ceil/abs. Anything else is a validation error.
+
+_EXPR_TOKEN_RE = re.compile(
+    r"\s*(?:(?P<number>(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
+    r"|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)|(?P<op>[-+*/%(),]))"
+)
+
+
+def expression_error(source: Any) -> str | None:
+    """None when `source` is a valid live-data expression, else why not."""
+    if not isinstance(source, str) or not source.strip():
+        return "Expression is empty."
+    if len(source) > MAX_EXPRESSION_LENGTH:
+        return (f"Expression is too long ({len(source)} chars; "
+                f"max {MAX_EXPRESSION_LENGTH}).")
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    while pos < len(source):
+        if source[pos].isspace():
+            pos += 1
+            continue
+        match = _EXPR_TOKEN_RE.match(source, pos)
+        if not match or match.end() == pos:
+            return (f'Unexpected character "{source[pos]}" at position {pos + 1}. '
+                    "Expressions allow numbers, variables, + - * / %, "
+                    "parentheses, and min/max/round/floor/ceil/abs().")
+        kind = match.lastgroup or "op"
+        tokens.append((kind, match.group(kind)))
+        pos = match.end()
+    if len(tokens) > 100:
+        return "Expression has too many parts (max 100)."
+    state = {"pos": 0}
+
+    def peek() -> tuple[str, str] | None:
+        i = state["pos"]
+        return tokens[i] if i < len(tokens) else None
+
+    def parse_expr(depth: int) -> None:
+        parse_term(depth)
+        while peek() and peek()[1] in ("+", "-"):
+            state["pos"] += 1
+            parse_term(depth)
+
+    def parse_term(depth: int) -> None:
+        parse_factor(depth)
+        while peek() and peek()[1] in ("*", "/", "%"):
+            state["pos"] += 1
+            parse_factor(depth)
+
+    def parse_factor(depth: int) -> None:
+        tok = peek()
+        if tok and tok[1] in ("-", "+"):
+            state["pos"] += 1
+            parse_factor(depth + 1)
+            return
+        parse_primary(depth)
+
+    def parse_primary(depth: int) -> None:
+        if depth > 32:
+            raise ValidationError("Expression is nested too deeply.")
+        tok = peek()
+        if tok is None:
+            raise ValidationError("Expression ends unexpectedly.")
+        kind, text = tok
+        if kind == "number":
+            if not math.isfinite(float(text)):
+                raise ValidationError(f'Number "{text}" is not finite.')
+            state["pos"] += 1
+            return
+        if text == "(":
+            state["pos"] += 1
+            parse_expr(depth + 1)
+            if not peek() or peek()[1] != ")":
+                raise ValidationError('Missing ")" in expression.')
+            state["pos"] += 1
+            return
+        if kind == "ident":
+            state["pos"] += 1
+            if peek() and peek()[1] == "(":
+                fn = text.lower()
+                if fn not in EXPRESSION_FUNCTIONS:
+                    raise ValidationError(
+                        f'Unknown function "{text}()". Allowed: '
+                        + ", ".join(EXPRESSION_FUNCTIONS) + ".")
+                state["pos"] += 1
+                args = 0
+                if not peek() or peek()[1] != ")":
+                    parse_expr(depth + 1)
+                    args += 1
+                    while peek() and peek()[1] == ",":
+                        state["pos"] += 1
+                        parse_expr(depth + 1)
+                        args += 1
+                if not peek() or peek()[1] != ")":
+                    raise ValidationError(f'Missing ")" after {fn}(… .')
+                state["pos"] += 1
+                lo, hi = {"min": (1, 16), "max": (1, 16), "round": (1, 2),
+                          "floor": (1, 1), "ceil": (1, 1), "abs": (1, 1)}[fn]
+                if not lo <= args <= hi:
+                    raise ValidationError(
+                        f"{fn}() takes {lo}" + ("" if lo == hi else f"-{hi}")
+                        + f" argument(s); got {args}.")
+                return
+            if text.lower() in EXPRESSION_FUNCTIONS:
+                raise ValidationError(
+                    f'"{text}" is a function — write {text.lower()}(…).')
+            return
+        raise ValidationError(f'Unexpected "{text}" in expression.')
+
+    try:
+        parse_expr(0)
+    except ValidationError as err:
+        return str(err)
+    except RecursionError:
+        return "Expression is nested too deeply."
+    if state["pos"] < len(tokens):
+        return f'Unexpected "{tokens[state["pos"]][1]}" in expression.'
+    return None
+
+
+def validate_chart(value: Any) -> dict[str, Any]:
+    """Validate + normalize a chart config (strict, like validate_structure).
+
+    Shape: {kind: bar|line|pie, title (<=120), rows: 1-50 of
+    {label (<=80), value (finite), valueExpr? (safe expression),
+    color?}, xLabel?, yLabel?, showValues?}. showValues is stored only
+    when false, matching the app's normalizeChart.
+    """
+    if not isinstance(value, dict):
+        raise ValidationError(
+            '"chart" must be an object {kind, title, rows: [{label, value, '
+            f'valueExpr?, color?}}], xLabel?, yLabel?, showValues?}}, got {value!r}.')
+    unknown = sorted(set(value) - _CHART_KEYS)
+    if unknown:
+        raise ValidationError(
+            f'Unknown key(s) {", ".join(unknown)} in chart. Valid keys: '
+            + ", ".join(sorted(_CHART_KEYS)) + ".")
+    kind = value.get("kind")
+    if kind not in CHART_KINDS:
+        raise ValidationError(
+            f'"chart.kind" must be one of: {", ".join(CHART_KINDS)}; got {kind!r}.')
+    if "title" not in value:
+        raise ValidationError('"chart.title" is required.')
+    chart: dict[str, Any] = {
+        "kind": kind,
+        "title": _structure_text(value["title"], "chart.title",
+                                 MAX_CHART_TITLE, required=True),
+    }
+    raw_rows = value.get("rows")
+    if not isinstance(raw_rows, list) or not raw_rows or len(raw_rows) > MAX_CHART_ROWS:
+        raise ValidationError(
+            f'"chart.rows" must be an array of 1-{MAX_CHART_ROWS} rows.')
+    rows = []
+    for i, raw in enumerate(raw_rows):
+        at = f"chart.rows[{i}]"
+        if not isinstance(raw, dict):
+            raise ValidationError(f'"{at}" must be an object {{label, value, valueExpr?, color?}}.')
+        row_unknown = sorted(set(raw) - _CHART_ROW_KEYS)
+        if row_unknown:
+            raise ValidationError(
+                f'Unknown key(s) {", ".join(row_unknown)} in {at}. Valid keys: '
+                + ", ".join(sorted(_CHART_ROW_KEYS)) + ".")
+        if "label" not in raw:
+            raise ValidationError(f'"{at}.label" is required.')
+        row: dict[str, Any] = {
+            "label": _structure_text(raw["label"], f"{at}.label",
+                                     MAX_CHART_LABEL, required=True),
+            "value": _finite(raw.get("value"), f"{at}.value"),
+        }
+        if raw.get("valueExpr") is not None:
+            expr = raw["valueExpr"]
+            if not isinstance(expr, str) or not expr.strip():
+                raise ValidationError(f'"{at}.valueExpr" must be a non-empty expression string.')
+            error = expression_error(expr.strip())
+            if error:
+                raise ValidationError(f'"{at}.valueExpr" is invalid: {error}')
+            row["valueExpr"] = expr.strip()
+        if raw.get("color") is not None:
+            row["color"] = _validate_color(raw["color"], f"{at}.color")
+        # Keep integral values integral in stored JSON.
+        if float(row["value"]).is_integer():
+            row["value"] = int(row["value"])
+        rows.append(row)
+    chart["rows"] = rows
+    for field in ("xLabel", "yLabel"):
+        if value.get(field) is not None:
+            text = _structure_text(value[field], f"chart.{field}", MAX_CHART_LABEL)
+            if text:
+                chart[field] = text
+    if value.get("showValues") is not None:
+        if not isinstance(value["showValues"], bool):
+            raise ValidationError('"chart.showValues" must be true or false.')
+        if value["showValues"] is False:
+            chart["showValues"] = False
+    return chart
+
+
+def validate_slider(value: Any) -> dict[str, Any]:
+    """Validate + normalize a slider variable config (strict).
+
+    Shape: {name (variable identifier, not a reserved function name),
+    label (<=80), value, min, max, step (>0, <= range), unit? (<=24)}.
+    """
+    if not isinstance(value, dict):
+        raise ValidationError(
+            '"slider" must be an object {name, label, value, min, max, step, '
+            f'unit?}}, got {value!r}.')
+    unknown = sorted(set(value) - _SLIDER_KEYS)
+    if unknown:
+        raise ValidationError(
+            f'Unknown key(s) {", ".join(unknown)} in slider. Valid keys: '
+            + ", ".join(sorted(_SLIDER_KEYS)) + ".")
+    name = value.get("name")
+    if not isinstance(name, str) or not SLIDER_NAME_RE.match(name):
+        raise ValidationError(
+            '"slider.name" must match /^[A-Za-z_][A-Za-z0-9_]{0,31}$/ '
+            "(it is the variable name bindings use).")
+    if name.lower() in EXPRESSION_FUNCTIONS:
+        raise ValidationError(
+            f'"slider.name" "{name}" is a reserved expression function name '
+            f'({", ".join(EXPRESSION_FUNCTIONS)}).')
+    if "label" not in value:
+        raise ValidationError('"slider.label" is required.')
+    slider: dict[str, Any] = {
+        "name": name,
+        "label": _structure_text(value["label"], "slider.label",
+                                 MAX_SLIDER_LABEL, required=True),
+    }
+    for field in ("value", "min", "max", "step"):
+        number = _finite(value.get(field), f"slider.{field}")
+        slider[field] = int(number) if float(number).is_integer() else number
+    if slider["min"] >= slider["max"]:
+        raise ValidationError(
+            f'"slider.min" ({slider["min"]}) must be less than '
+            f'"slider.max" ({slider["max"]}).')
+    if slider["step"] <= 0:
+        raise ValidationError('"slider.step" must be greater than 0.')
+    if slider["step"] > slider["max"] - slider["min"]:
+        raise ValidationError(
+            f'"slider.step" ({slider["step"]}) must not exceed the range '
+            f'({slider["max"] - slider["min"]}).')
+    if not slider["min"] <= slider["value"] <= slider["max"]:
+        raise ValidationError(
+            f'"slider.value" ({slider["value"]}) must be within [min, max] = '
+            f'[{slider["min"]}, {slider["max"]}].')
+    if value.get("unit") is not None:
+        unit = value["unit"]
+        if not isinstance(unit, str) or len(unit) > MAX_SLIDER_UNIT:
+            raise ValidationError(
+                f'"slider.unit" must be a string of <={MAX_SLIDER_UNIT} chars.')
+        if unit:
+            slider["unit"] = unit
+    return slider
+
+
+def dangerous_latex_commands(latex: str) -> list[str]:
+    """Blocked LaTeX commands present, in first-use order (mirror TS)."""
+    found: list[str] = []
+    for match in _DANGEROUS_LATEX_RE.finditer(latex):
+        name = "\\" + match.group(1)
+        if name not in found:
+            found.append(name)
+    return found
+
+
+def validate_equation(value: Any) -> dict[str, Any]:
+    """Validate + normalize an equation config (strict, like validate_chart).
+
+    Shape: {states: [latex, ...] (1-12, each <=1000 chars), stateIndex?,
+    display?, color?, fontSize? (8-96), align?}. Dangerous commands
+    (links, images, HTML injection, macro definitions) are rejected:
+    KaTeX renders with trust:false, and stored projects stay clean.
+    """
+    if not isinstance(value, dict):
+        raise ValidationError(
+            '"equation" must be an object {states: [latex, ...], '
+            f'stateIndex?, display?, color?, fontSize?, align?}}, got {value!r}.')
+    unknown = sorted(set(value) - _EQUATION_KEYS)
+    if unknown:
+        raise ValidationError(
+            f'Unknown key(s) {", ".join(unknown)} in equation. Valid keys: '
+            + ", ".join(sorted(_EQUATION_KEYS)) + ".")
+    states = value.get("states")
+    if not isinstance(states, list) or not states or len(states) > MAX_EQUATION_STATES:
+        raise ValidationError(
+            f'"equation.states" must be an array of 1-{MAX_EQUATION_STATES} '
+            "LaTeX strings.")
+    clean_states: list[str] = []
+    for i, state in enumerate(states):
+        if not isinstance(state, str) or not state.strip():
+            raise ValidationError(
+                f"equation.states[{i}] must be a non-empty LaTeX string.")
+        if len(state) > MAX_EQUATION_LATEX:
+            raise ValidationError(
+                f"equation.states[{i}] is {len(state)} chars; "
+                f"the cap is {MAX_EQUATION_LATEX}.")
+        dangerous = dangerous_latex_commands(state)
+        if dangerous:
+            raise ValidationError(
+                f"equation.states[{i}] uses blocked command(s) "
+                f'{", ".join(dangerous)} - equations cannot link, embed '
+                "images/HTML, or define macros. Use plain math plus "
+                "\\highlight{...}.")
+        clean_states.append(state)
+    equation: dict[str, Any] = {"states": clean_states}
+    if value.get("stateIndex") is not None:
+        index = value["stateIndex"]
+        if isinstance(index, bool) or not isinstance(index, int) \
+                or not 0 <= index < len(clean_states):
+            raise ValidationError(
+                f'"equation.stateIndex" must be an integer in '
+                f"[0, {len(clean_states) - 1}].")
+        if index != 0:
+            equation["stateIndex"] = index
+    if value.get("display") is not None:
+        if not isinstance(value["display"], bool):
+            raise ValidationError('"equation.display" must be true or false.')
+        if value["display"] is False:  # canonical: omit the default
+            equation["display"] = False
+    if value.get("color") is not None:
+        equation["color"] = _validate_color(value["color"], "equation.color")
+    if value.get("fontSize") is not None:
+        font_size = _finite(value["fontSize"], "equation.fontSize")
+        if not MIN_EQUATION_FONT <= font_size <= MAX_EQUATION_FONT:
+            raise ValidationError(
+                f'"equation.fontSize" must be a number in '
+                f"[{MIN_EQUATION_FONT}, {MAX_EQUATION_FONT}].")
+        equation["fontSize"] = (
+            int(font_size) if float(font_size).is_integer() else font_size)
+    if value.get("align") is not None:
+        if value["align"] not in EQUATION_ALIGNS:
+            raise ValidationError(
+                '"equation.align" must be one of: '
+                + ", ".join(EQUATION_ALIGNS) + ".")
+        if value["align"] != "center":  # canonical: omit the default
+            equation["align"] = value["align"]
+    return equation
+
+
+def _fmt_data_num(value: float) -> str:
+    number = float(value)
+    return str(int(number)) if number.is_integer() else repr(number)
+
+
+def encode_chart_data(rows: list[dict[str, Any]]) -> str | None:
+    """Dommand data: encoding; None when a label needs data-json instead."""
+    parts = []
+    for row in rows:
+        label = str(row.get("label", ""))
+        if not label or label.strip() != label or "|" in label or ":" in label:
+            return None
+        if row.get("valueExpr"):
+            rendered = f"{row['valueExpr']}~{_fmt_data_num(row.get('value', 0))}"
+        else:
+            rendered = _fmt_data_num(row.get("value", 0))
+        if row.get("color"):
+            rendered += f"@{row['color']}"
+        parts.append(f"{label}:{rendered}")
+    return "|".join(parts)
+
+
+def decode_chart_data(data: str) -> list[dict[str, Any]]:
+    """Parse a Dommand data: prop into rows (ValidationError on failure)."""
+    rows: list[dict[str, Any]] = []
+    for part in data.split("|"):
+        trimmed = part.strip()
+        if not trimmed:
+            continue
+        colon = trimmed.find(":")
+        if colon <= 0:
+            raise ValidationError(
+                f'data entry "{trimmed}" needs the form Label:value '
+                '(e.g. data:"Jan:10|Feb:20").')
+        label = trimmed[:colon].strip()
+        rest = trimmed[colon + 1:].strip()
+        color = None
+        at = rest.rfind("@")
+        if at > 0:
+            candidate = rest[at + 1:].strip()
+            try:
+                color = _validate_color(candidate, "color")
+                rest = rest[:at].strip()
+            except ValidationError:
+                color = None
+        fallback = 0.0
+        tilde = rest.rfind("~")
+        if tilde > 0:
+            try:
+                fallback = float(rest[tilde + 1:])
+                rest = rest[:tilde].strip()
+            except ValueError:
+                pass
+        row: dict[str, Any] = {"label": label}
+        try:
+            numeric = float(rest)
+            if not math.isfinite(numeric):
+                raise ValueError
+            row["value"] = int(numeric) if numeric.is_integer() else numeric
+        except ValueError:
+            error = expression_error(rest)
+            if error:
+                raise ValidationError(f'data entry "{trimmed}": {error}')
+            row["value"] = int(fallback) if float(fallback).is_integer() else fallback
+            row["valueExpr"] = rest
+        if color:
+            row["color"] = color
+        rows.append(row)
+    if not rows:
+        raise ValidationError("data: needs at least one Label:value entry.")
+    if len(rows) > MAX_CHART_ROWS:
+        raise ValidationError(
+            f"data: has {len(rows)} rows; the chart cap is {MAX_CHART_ROWS}.")
+    return rows
+
+
 def normalize_spec(raw: Any, *, context: str = "object") -> dict[str, Any]:
     """Validate spec keys and canonicalize aliases. Values checked later."""
     if not isinstance(raw, dict):
@@ -1039,6 +1505,39 @@ def _spec_properties(
             props["text"] = props["structure"]["title"]
     if "quiz" in spec:
         props["quiz"] = validate_quiz(spec["quiz"])  # None = clear
+    if "chart" in spec:
+        if obj_type != "chart":
+            raise ValidationError(
+                '"chart" config is only allowed on objects of type "chart"; '
+                f'this object is type "{obj_type}". Create one with '
+                'type="chart" and a chart config instead.'
+            )
+        props["chart"] = validate_chart(spec["chart"])
+        if "text" not in spec:
+            props["text"] = props["chart"]["title"]
+    if "slider" in spec:
+        if obj_type != "slider":
+            raise ValidationError(
+                '"slider" config is only allowed on objects of type "slider"; '
+                f'this object is type "{obj_type}". Create one with '
+                'type="slider" and a slider config instead.'
+            )
+        props["slider"] = validate_slider(spec["slider"])
+        if "text" not in spec:
+            props["text"] = props["slider"]["label"]
+    if "equation" in spec:
+        if obj_type != "equation":
+            raise ValidationError(
+                '"equation" config is only allowed on objects of type "equation"; '
+                f'this object is type "{obj_type}". Create one with '
+                'type="equation" and an equation config instead.'
+            )
+        props["equation"] = validate_equation(spec["equation"])
+        # Mirror color/fontSize into the common props when set.
+        if "color" in props["equation"] and "color" not in spec:
+            props["color"] = props["equation"]["color"]
+        if "fontSize" in props["equation"] and "fontSize" not in spec:
+            props["fontSize"] = props["equation"]["fontSize"]
     return props
 
 
@@ -1147,7 +1646,7 @@ def build_object(
         raise ValidationError(
             'Agents cannot create "plugin" objects: plugin identity is host-stamped '
             "by the app. Preserve existing plugin objects; create text/shape/note/"
-            "image/container/drawing/structure instead."
+            "image/container/drawing/structure/chart/slider/equation instead."
         )
     if obj_type not in CREATABLE_TYPES:
         raise ValidationError(
@@ -1156,6 +1655,22 @@ def build_object(
     spec = normalize_spec(
         {k: v for k, v in raw_spec.items() if k != "type"}, context=context
     )
+    if obj_type == "chart" and "chart" not in spec:
+        raise ValidationError(
+            'Creating a "chart" object requires a "chart" config: '
+            "{kind: bar|line|pie, title, rows: [{label, value, valueExpr?}]}."
+        )
+    if obj_type == "slider" and "slider" not in spec:
+        raise ValidationError(
+            'Creating a "slider" object requires a "slider" config: '
+            "{name, label, value, min, max, step, unit?}."
+        )
+    if obj_type == "equation" and "equation" not in spec:
+        raise ValidationError(
+            'Creating an "equation" object requires an "equation" config: '
+            "{states: [latex, ...], stateIndex?, display?, color?, "
+            "fontSize?, align?}."
+        )
     if obj_type == "structure" and "structure" not in spec:
         raise ValidationError(
             'Creating a "structure" object requires a "structure" config: '
@@ -1224,6 +1739,12 @@ def apply_object_patch(
             'A structure config cannot be cleared; pass a replacement "structure" '
             "config, or delete the object."
         )
+    for field in ("chart", "slider", "equation"):
+        if field in clear:
+            raise ValidationError(
+                f'A {field} config cannot be cleared; pass a replacement '
+                f'"{field}" config, or delete the object.'
+            )
     spec = normalize_spec(raw_spec, context="update")
     flags = _spec_flags(spec)
     if _is_locked(page, obj) and flags.get("locked") is not False:

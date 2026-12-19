@@ -52,6 +52,9 @@ const PALETTE: Array<{ label: string; icon: string; type: ObjectType; shape?: 'r
   { label: 'Note', icon: '🗒', type: 'note' },
   { label: 'Image', icon: '🖼', type: 'image' },
   { label: 'Container', icon: '▦', type: 'container' },
+  { label: 'Chart', icon: '📊', type: 'chart' },
+  { label: 'Slider', icon: '🎚️', type: 'slider' },
+  { label: 'Equation', icon: '∑', type: 'equation' },
 ];
 
 export function Sidebar(p: Props) {
