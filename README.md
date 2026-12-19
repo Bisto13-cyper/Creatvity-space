@@ -16,12 +16,12 @@ projects through documented APIs.
 Full vision and phased roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Agent specification: [`AGENT.md`](AGENT.md) (internal). External AIs: send them [`AGENTS.md`](AGENTS.md) — generated, downloadable in-app — and they can build projects blind via Dommand commands.
 
-## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server (stdio + authenticated HTTP, story/group tools) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots) + image upload & asset management + page design (backgrounds, page folders, note pages) + usability (dock/float/hide/resize panels, tablet touch, wheel/pinch zoom, command palette) + 🎨 Customization Structure Builder (13 diagram-in-one-object structures incl. interactive toggles)
+## Status: Phase 0/1 MVP + Phase 2 workspace (incl. nested workspaces) + Phase 3 start (drawing, markdown) + Phase 5 start (animation, presentation) + Phase 6 Code Studio (sandboxed JS) + Phase 7 plugins (sandboxed, permission-gated) + Phase 8 agent MCP server (stdio + authenticated HTTP, story/group tools) + frontend↔backend sync + search + Phase 9 start (import/export, backup, snapshots) + image upload & asset management + page design (backgrounds, page folders, note pages) + usability (dock/float/hide/resize panels, tablet touch, wheel/pinch zoom, command palette) + 🎨 Customization Structure Builder (13 diagram-in-one-object structures incl. interactive toggles) + 🎓 Quiz Mode (flashcards / choice / fill-blank, auto-generated cards, spaced repetition)
 
 ### 📖 In-app Docs
 
 The toolbar **📖 Docs** tab (or `?`, or Ctrl/Cmd+K → *Docs: …*) opens a
-built-in manual covering **every feature**: 17 categories, 56 articles,
+built-in manual covering **every feature**: 18 categories, 60 articles,
 each with how-to steps, an example, tips/limits, live interactive demos
 (structures, toggles, animation presets, backgrounds, step-reveal), and
 **▶ Try it** buttons that close the docs and perform/open the real feature.
@@ -1023,6 +1023,43 @@ Structures (7 requested + 6 creative additions):
   as long as the representative survives. Core:
   `src/core/structureConvert.ts`.
 
+### 🎓 Quiz Mode — learn from your own pages
+
+**🎓 Quiz** (toolbar, with a due-count badge; Ctrl/Cmd+K → *Open quiz
+mode* / *Review due quiz cards* / *Load German A1 sample quiz*) turns a
+project into a study session. Any object can carry a card in
+`properties.quiz` — `{question, kind: 'flashcard' | 'choice' |
+'fill-blank', choices?, answer, explanation?, hint?}` — authored in the
+Inspector **🎓 Quiz** section, so the card travels with the object it
+tests. Cards also **auto-generate** with zero setup: toggles items become
+title→content flashcards, structures yield hide-one / which-belongs
+choice cards, and note-page / note headings become flashcards.
+
+- **Session overlay:** scope page or whole project, deck All / Review
+  due / New, optional shuffle; flip flashcards, choice cards with
+  instant feedback, fill-blank typed answers checked tolerantly (case
+  and diacritics ignored, ä=ae ö=oe ü=ue ß=ss, alternatives separated by
+  `|`), on-demand hint, explanation after answering, wrong answers
+  re-queue inside the session, score summary at the end. Keys: `1`–`4`
+  choose, `Space` flips, `Enter` checks, `Esc` exits.
+- **Spaced repetition:** grade each card Again / Hard / Good / Easy to
+  schedule its next review on a ladder — default **1 / 3 / 7 / 14 / 30
+  days**, adjustable on the quiz start screen — through states New →
+  Learning → Review → Mastered. **Honest limit:** SRS progress is
+  per-browser (`localStorage` `ves.quizSrs.v1`, keyed per project +
+  card), **not** in the project file — exporting/sharing a project
+  shares its cards, not your review history, and another browser/device
+  starts fresh.
+- **German A1 sample quiz:** a ready-made project (sein/haben,
+  Akkusativ, articles, modal verbs; German content, Arabic hints)
+  loadable from the quiz empty state, Ctrl/Cmd+K, or the Docs try-it.
+- **Everywhere else:** Dommand `quiz "Q" answer:"A" kind:choice
+  choices:"x|y" hint:".." explanation:".."` creates a text object
+  carrying the card and export round-trips it; MCP
+  `create_object`/`update_object` accept a `quiz` param (tool count
+  unchanged: 50); Code Studio snapshots expose `quiz` and create/update
+  accept it. See `AGENT.md` → Quiz Mode.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -1041,6 +1078,7 @@ Structures (7 requested + 6 creative additions):
 | P · Esc | Toggle draw mode · exit draw/connect/group/step-preview |
 | ▶ Present: ←/→/Space · Home/End · Esc | Prev/next step · first/last · exit (clicking a `</>` object runs its script instead of advancing) |
 | ▶ Present: L · + / − | Show/hide floating 3D logo · resize it (drag to move, double-click snaps to a corner) |
+| 🎓 Quiz: 1–4 · Space · Enter · Esc | Pick a choice · flip flashcard · check typed answer · exit quiz |
 | Code Studio: Ctrl/Cmd+Enter · Tab | Run script in sandbox · insert spaces |
 | Delete / Backspace | Delete selection (locked objects are kept) |
 | Space+drag / drag background · wheel | Pan · zoom to cursor (Shift+wheel pans, Ctrl+wheel = trackpad pinch) |

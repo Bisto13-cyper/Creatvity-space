@@ -32,6 +32,7 @@ import type {
   PageBackground,
   PageKind,
   Project,
+  QuizConfig,
   ShapeKind,
   StudioObject,
   StructureConfig,
@@ -40,6 +41,7 @@ import { defaultAnimation, normalizeAnimation, normalizeKeyframes } from './anim
 import { pageDepth, pagePathLabel } from './pages';
 import { normalizeTriggers, pruneDanglingTriggers } from './triggers';
 import { defaultStructure, normalizeStructure, structureConfigError } from './structures';
+import { normalizeQuiz } from './quiz';
 
 /* ---------------- limits ---------------- */
 
@@ -149,6 +151,8 @@ export interface ObjectSnapshot {
   triggers?: AnimationTrigger[];
   /** Structure diagram config (type 'structure' only). */
   structure?: StructureConfig;
+  /** Authored Quiz Mode card, when set (see core/quiz.ts). */
+  quiz?: QuizConfig;
 }
 
 export interface PageSnapshot {
@@ -216,6 +220,7 @@ export function snapshotObject(object: StudioObject, pageId: string): ObjectSnap
     ...(object.type === 'structure' && p.structure
       ? { structure: JSON.parse(JSON.stringify(p.structure)) as StructureConfig }
       : {}),
+    ...(p.quiz ? { quiz: JSON.parse(JSON.stringify(p.quiz)) as QuizConfig } : {}),
   };
 }
 
@@ -305,6 +310,8 @@ export interface ObjectPatch {
   triggers?: AnimationTrigger[] | null;
   /** Structure diagram config (type 'structure'; validated, capped). */
   structure?: StructureConfig;
+  /** Authored Quiz Mode card (any type; validated, capped). null removes. */
+  quiz?: QuizConfig | null;
 }
 
 export type CodeMutationRequest =
@@ -457,6 +464,21 @@ function validateTriggersPatch(value: unknown): AnimationTrigger[] | null {
   return triggers;
 }
 
+function validateQuizPatch(value: unknown): QuizConfig | null {
+  if (value === null) return null;
+  const warnings: string[] = [];
+  const quiz = normalizeQuiz(value, warnings, 'quiz');
+  if (!quiz || warnings.length > 0) {
+    throw new CodeApiError(
+      warnings[0] ??
+        'Invalid "quiz" — pass {question, kind: "flashcard"|"choice"|"fill-blank", ' +
+          'answer, choices? (choice kind: 2-6, answer among them), hint?, ' +
+          'explanation?}, or null to remove.',
+    );
+  }
+  return quiz;
+}
+
 function assertTriggerTargets(
   page: Page,
   patch: ObjectPatch,
@@ -479,7 +501,7 @@ function assertTriggerTargets(
 const PATCH_KEYS = new Set([
   'text', 'x', 'y', 'width', 'height', 'position', 'size', 'fill', 'color',
   'fontSize', 'shape', 'src', 'alt', 'stroke', 'strokeWidth', 'points', 'visible',
-  'locked', 'animation', 'keyframes', 'rotation', 'triggers', 'structure',
+  'locked', 'animation', 'keyframes', 'rotation', 'triggers', 'structure', 'quiz',
 ]);
 
 /** Validate + normalize an update patch (also used for create specs). */
@@ -545,6 +567,7 @@ export function validateObjectPatch(raw: unknown, current?: StudioObject): Objec
     patch.rotation = clamp(finiteNumber(raw.rotation, 'rotation'), -3600, 3600);
   }
   if (raw.triggers !== undefined) patch.triggers = validateTriggersPatch(raw.triggers);
+  if (raw.quiz !== undefined) patch.quiz = validateQuizPatch(raw.quiz);
   if (raw.structure !== undefined) {
     const error = structureConfigError(raw.structure);
     if (error) {
@@ -562,7 +585,7 @@ export function validateObjectPatch(raw: unknown, current?: StudioObject): Objec
 }
 
 function applyPatch(object: StudioObject, patch: ObjectPatch): StudioObject {
-  const { position, size, visible, locked, animation, keyframes, triggers, ...props } = patch;
+  const { position, size, visible, locked, animation, keyframes, triggers, quiz, ...props } = patch;
   const properties = { ...object.properties, ...props };
   if (animation === null) delete properties.animation;
   else if (animation !== undefined) properties.animation = animation;
@@ -570,6 +593,8 @@ function applyPatch(object: StudioObject, patch: ObjectPatch): StudioObject {
   else if (keyframes !== undefined) properties.keyframes = keyframes;
   if (triggers === null) delete properties.triggers;
   else if (triggers !== undefined) properties.triggers = triggers;
+  if (quiz === null) delete properties.quiz;
+  else if (quiz !== undefined) properties.quiz = quiz;
   if (properties.rotation === 0) delete properties.rotation;
   return {
     ...object,

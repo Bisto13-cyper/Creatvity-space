@@ -8,8 +8,11 @@ import type {
   EasingName,
   Page,
   PageBackground,
+  QuizConfig,
+  QuizKind,
   StudioObject,
 } from '../core/types';
+import { normalizeQuiz } from '../core/quiz';
 import { ANIMATION_PRESETS, EASING_NAMES, defaultAnimation, keyframeCount, presetToKeyframes } from '../core/animation';
 import {
   MAX_TRIGGERS_PER_OBJECT,
@@ -1062,6 +1065,219 @@ export function Inspector(p: Props) {
       </fieldset>
       </CollapsibleSection>
 
+
+      <CollapsibleSection
+        id="inspector.quiz"
+        title="🎓 Quiz"
+        badge={o.properties.quiz ? (normalizeQuiz(o.properties.quiz) ? o.properties.quiz.kind : 'incomplete') : undefined}
+        defaultOpen={Boolean(o.properties.quiz)}
+      >
+      <fieldset className="inspector-fields" disabled={o.locked === true}>
+      {(() => {
+        /* Draft fields come from the raw stored config (not the
+           normalized one) so a half-written question stays editable;
+           normalizeQuiz only decides the ✓ ready / ⚠ hints below. */
+        const raw = (o.properties.quiz ?? null) as Partial<QuizConfig> | null;
+        const enabled = raw !== null && typeof raw === 'object';
+        const kind: QuizKind =
+          raw?.kind === 'choice' || raw?.kind === 'fill-blank' ? raw.kind : 'flashcard';
+        const question = typeof raw?.question === 'string' ? raw.question : '';
+        const answer = typeof raw?.answer === 'string' ? raw.answer : '';
+        const choices = Array.isArray(raw?.choices)
+          ? raw.choices.filter((c): c is string => typeof c === 'string')
+          : [];
+        const cleanChoices = choices.map((c) => c.trim()).filter(Boolean);
+        const hint = typeof raw?.hint === 'string' ? raw.hint : '';
+        const explanation = typeof raw?.explanation === 'string' ? raw.explanation : '';
+        const setQuiz = (patch: Partial<QuizConfig>, key?: string) =>
+          setProp(
+            {
+              quiz: {
+                question,
+                kind,
+                ...(choices.length > 0 ? { choices } : {}),
+                answer,
+                ...(hint ? { hint } : {}),
+                ...(explanation ? { explanation } : {}),
+                ...patch,
+              } satisfies QuizConfig,
+            },
+            key,
+          );
+        const problems: string[] = [];
+        if (enabled) {
+          if (!question.trim()) problems.push('Write a question.');
+          if (!answer.trim()) problems.push('Write the answer.');
+          if (kind === 'choice') {
+            if (cleanChoices.length < 2) problems.push('Multiple choice needs at least 2 choices (one per line).');
+            if (cleanChoices.length > 6) problems.push('At most 6 choices.');
+            if (new Set(cleanChoices).size !== cleanChoices.length) problems.push('Choices should be distinct.');
+            if (answer.trim() && cleanChoices.length >= 2 && !cleanChoices.includes(answer.trim())) {
+              problems.push('The answer must be one of the choices.');
+            }
+          }
+        }
+        const ready = enabled && normalizeQuiz(o.properties.quiz) !== undefined;
+        return (
+          <>
+            <label className="quiz-inspector-toggle">
+              <input
+                type="checkbox"
+                checked={enabled}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    setProp({
+                      quiz: {
+                        question: '',
+                        kind: 'flashcard',
+                        answer: '',
+                      } satisfies QuizConfig,
+                    });
+                  } else {
+                    setProp({ quiz: undefined });
+                  }
+                }}
+              />
+              Quiz card on this object
+            </label>
+            {!enabled && (
+              <p className="muted small">
+                Attach a flashcard, multiple-choice, or fill-in-the-blank
+                question to this object; it joins the 🎓 Quiz deck (toolbar)
+                with spaced-repetition review.
+              </p>
+            )}
+            {enabled && (
+              <>
+                <label className="field-label">Kind</label>
+                <select
+                  className="text-input"
+                  value={kind}
+                  onChange={(e) => {
+                    const nextKind = e.target.value as QuizKind;
+                    setQuiz({
+                      kind: nextKind,
+                      ...(nextKind === 'choice' && choices.length === 0
+                        ? { choices: ['', ''] }
+                        : {}),
+                    });
+                  }}
+                >
+                  <option value="flashcard">🃏 Flashcard (flip to reveal)</option>
+                  <option value="choice">🔘 Multiple choice</option>
+                  <option value="fill-blank">✏️ Fill in the blank</option>
+                </select>
+                <label className="field-label">Question</label>
+                <textarea
+                  className="text-input"
+                  rows={2}
+                  dir="auto"
+                  placeholder={
+                    kind === 'fill-blank'
+                      ? 'Ich ___ müde. (sein)'
+                      : 'Was heißt „der Apfel“?'
+                  }
+                  value={question}
+                  onChange={(e) => setQuiz({ question: e.target.value }, `quiz-question-${o.id}`)}
+                />
+                {kind === 'choice' && (
+                  <>
+                    <label className="field-label">Choices · one per line (2–6)</label>
+                    <textarea
+                      className="text-input"
+                      rows={4}
+                      dir="auto"
+                      placeholder={'der Apfel\ndie Birne\ndas Brot'}
+                      value={choices.join('\n')}
+                      onChange={(e) =>
+                        setQuiz({ choices: e.target.value.split('\n') }, `quiz-choices-${o.id}`)
+                      }
+                      onBlur={() => setQuiz({ choices: cleanChoices })}
+                    />
+                  </>
+                )}
+                <label className="field-label">Answer</label>
+                {kind === 'choice' && cleanChoices.length > 0 ? (
+                  <select
+                    className="text-input"
+                    dir="auto"
+                    value={cleanChoices.includes(answer) ? answer : ''}
+                    onChange={(e) => setQuiz({ answer: e.target.value })}
+                  >
+                    <option value="" disabled>
+                      {answer && !cleanChoices.includes(answer)
+                        ? `“${answer}” is not among the choices — pick one`
+                        : 'Pick the correct choice…'}
+                    </option>
+                    {cleanChoices.map((choice, i) => (
+                      <option key={`${i}-${choice}`} value={choice}>{choice}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    className="text-input"
+                    dir="auto"
+                    placeholder={
+                      kind === 'fill-blank'
+                        ? 'bin (alternatives: bin|ist)'
+                        : 'the apple'
+                    }
+                    value={answer}
+                    onChange={(e) => setQuiz({ answer: e.target.value }, `quiz-answer-${o.id}`)}
+                  />
+                )}
+                {kind === 'fill-blank' && (
+                  <p className="muted small">
+                    Matching forgives case and umlauts; separate accepted
+                    alternatives with <code>|</code> or <code>/</code>.
+                  </p>
+                )}
+                <label className="field-label">Hint (optional, shown on demand)</label>
+                <input
+                  className="text-input"
+                  dir="auto"
+                  placeholder="تلميح… / a nudge, not the answer"
+                  value={hint}
+                  onChange={(e) =>
+                    setQuiz({ hint: e.target.value || undefined }, `quiz-hint-${o.id}`)
+                  }
+                />
+                <label className="field-label">Explanation (optional, after answering)</label>
+                <textarea
+                  className="text-input"
+                  rows={2}
+                  dir="auto"
+                  placeholder="Why this answer is right…"
+                  value={explanation}
+                  onChange={(e) =>
+                    setQuiz(
+                      { explanation: e.target.value || undefined },
+                      `quiz-explanation-${o.id}`,
+                    )
+                  }
+                />
+                {problems.length > 0 ? (
+                  <ul className="quiz-validation" role="status">
+                    {problems.map((problem) => (
+                      <li key={problem}>⚠ {problem}</li>
+                    ))}
+                  </ul>
+                ) : ready ? (
+                  <p className="quiz-ready" role="status">
+                    ✓ Ready — this card is in the 🎓 Quiz deck.
+                  </p>
+                ) : (
+                  <p className="quiz-validation" role="status">
+                    ⚠ Not in the deck yet — check the fields above.
+                  </p>
+                )}
+              </>
+            )}
+          </>
+        );
+      })()}
+      </fieldset>
+      </CollapsibleSection>
 
       <CollapsibleSection
         id="inspector.code"

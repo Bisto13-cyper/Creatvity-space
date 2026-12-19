@@ -398,6 +398,15 @@ def _project_search_matches(project: dict[str, Any], terms: list[str]) -> list[d
                         values = item.get(key)
                         if isinstance(values, list):
                             parts += [v for v in values if isinstance(v, str)]
+            # Authored quiz cards: question/answer/choices/hint/explanation
+            # (mirrors objectBody in src/core/search.ts).
+            quiz = props.get("quiz")
+            if isinstance(quiz, dict):
+                parts += [quiz.get("question"), quiz.get("answer"),
+                          quiz.get("hint"), quiz.get("explanation")]
+                choices = quiz.get("choices")
+                if isinstance(choices, list):
+                    parts += [c for c in choices if isinstance(c, str)]
             return "\n".join(str(part) for part in parts if part)
 
         group_name = ""

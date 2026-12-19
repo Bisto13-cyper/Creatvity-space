@@ -12,6 +12,7 @@ import {
 } from './types';
 import { normalizeAnimation, normalizeKeyframes, normalizeSteps } from './animation';
 import { normalizeTriggers } from './triggers';
+import { normalizeQuiz } from './quiz';
 import { defaultStructure, normalizeExplodedFrom, normalizeStructure } from './structures';
 import { normalizePageHierarchy } from './pages';
 import {
@@ -400,6 +401,13 @@ export function validateProjectDetailed(raw: unknown): ProjectValidation {
         const code = normalizeCode(properties.code, warnings, `code on object “${id}”`);
         if (code) properties.code = code;
         else delete properties.code;
+      }
+      // Quiz Mode card: any object type may carry one; repaired/dropped
+      // like a structure config, never fatal to the object itself.
+      if (properties.quiz !== undefined) {
+        const quiz = normalizeQuiz(properties.quiz, warnings, `quiz on object “${id}”`);
+        if (quiz) properties.quiz = quiz;
+        else delete properties.quiz;
       }
       if (properties.codeTrigger !== undefined) {
         const trigger = normalizeCodeTrigger(

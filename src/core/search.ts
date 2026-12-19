@@ -2,6 +2,7 @@ import type { Page, Project, StudioObject } from './types';
 import { markdownPreview } from './markdown';
 import { depthFirstPages, pagePathLabel } from './pages';
 import { normalizeStructure, structureSearchText, STRUCTURE_META } from './structures';
+import { normalizeQuiz } from './quiz';
 
 /**
  * In-project search: pure index building, querying, ranking, and snippet
@@ -89,6 +90,17 @@ function objectBody(o: StudioObject): string {
   if (o.type === 'structure') {
     const config = normalizeStructure(o.properties.structure);
     if (config) parts.push(structureSearchText(config));
+  }
+  const quiz = normalizeQuiz(o.properties.quiz);
+  if (quiz) {
+    parts.push(
+      'quiz',
+      quiz.question,
+      quiz.answer,
+      ...(quiz.choices ?? []),
+      quiz.hint ?? '',
+      quiz.explanation ?? '',
+    );
   }
   return parts.join('\n');
 }

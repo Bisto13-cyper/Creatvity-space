@@ -35,6 +35,7 @@
  */
 import { ANIMATION_PRESETS, EASING_NAMES, defaultAnimation } from './animation';
 import { STRUCTURE_KINDS, STRUCTURE_META, STRUCTURE_PALETTE } from './structures';
+import { QUIZ_KINDS, normalizeQuiz } from './quiz';
 import {
   PROJECT_FORMAT,
   PROJECT_FORMAT_VERSION,
@@ -55,6 +56,7 @@ import {
   type PageGroup,
   type PresentationStep,
   type Project,
+  type QuizConfig,
   type StructureConfig,
   type StructureItem,
   type StructureKind,
@@ -118,6 +120,7 @@ export const DOMMAND_COMMANDS = [
   'structure',
   'item',
   'toggle-item',
+  'quiz',
   'connect',
   'group',
   'step',
@@ -206,6 +209,7 @@ forward to things defined later in the script.
   structure <kind> "Title" [structure props] [object props]
   item      "Label" [item props]       # attaches to the structure above
   toggle-item "Label" [item props]     # alias of item, for toggles
+  quiz      "Question" answer:"A" [quiz props] [object props]
 
 Common object props:
   id:name  x:n  y:n  w:n  h:n  (aliases width:/height:)
@@ -264,6 +268,23 @@ Item props (item / toggle-item lines, after their structure line):
   item-json:"<json>"      escape hatch for extra item fields
 Items without color: get the studio palette color for their position.
 Inline items: and item lines may be combined; item lines append.
+
+## Quiz cards (🎓 Quiz Mode)
+
+  quiz "Ich ___ müde." answer:"bin" kind:choice choices:"bin|bist|ist" hint:"…" explanation:"…" id:q1
+  quiz "Du ___ Zeit." answer:"hast" kind:fill-blank
+  quiz "Wie sagt man „شكرًا“?" answer:"Danke"      # kind defaults to flashcard
+
+A quiz line creates a text object (its text is the question) carrying an
+authored Quiz Mode card. kind:flashcard|choice|fill-blank (default
+flashcard); choice needs choices:"a|b|c" (2-6 options, answer among
+them; a JSON array string when an option contains |). fill-blank answers
+may list alternatives: answer:"Danke|Vielen Dank". hint:/explanation:
+are optional. Common object props apply (id/x/y/w/h/fill/color/size/…);
+shape:rect|circle makes it a shape block instead of text, and text:"…"
+overrides the visible label when it differs from the question. Quiz Mode
+also builds cards automatically from toggles, structures, and note-page
+headings — author quiz lines for the questions that matter most.
 
 ## Connections, groups, steps, portals
 
@@ -649,6 +670,7 @@ const ALLOWED_PROPS: Record<string, string[]> = {
     'center', 'show-title', 'reveal', 'reveal-ms', 'reveal-effect',
     'reveal-order', 'structure-json',
   ],
+  quiz: [...COMMON_OBJECT_PROPS, 'answer', 'kind', 'choices', 'hint', 'explanation', 'shape'],
   item: ['id', 'color', 'icon', 'desc', 'description', 'children', 'content-type', 'content', 'page', 'page-id', 'steps', 'item-json'],
   'toggle-item': ['id', 'color', 'icon', 'desc', 'description', 'children', 'content-type', 'content', 'page', 'page-id', 'steps', 'item-json'],
   connect: ['id', 'label', 'extra-json'],
@@ -1585,6 +1607,66 @@ function parseDommandInner(
       case 'structure': structureFrom(p); break;
       case 'item':
       case 'toggle-item': itemFrom(p); break;
+      case 'quiz': {
+        const question = p.block
+          ?? (p.args.length > 0 ? p.args.map((a) => a.value).join(' ') : undefined);
+        if (!question) {
+          err(p.line, 'quiz needs a quoted question: quiz "Question?" answer:"Answer".');
+          break;
+        }
+        const kindRaw = str(p, 'kind');
+        const kind = choice(p, 'kind', QUIZ_KINDS, 'quiz kind') ?? 'flashcard';
+        const kindValid = kindRaw === undefined || (QUIZ_KINDS as string[]).includes(kindRaw);
+        const choicesRaw = str(p, 'choices');
+        let choices: string[] | undefined;
+        if (choicesRaw !== undefined) {
+          if (choicesRaw.trimStart().startsWith('[')) {
+            try {
+              const parsed: unknown = JSON.parse(choicesRaw);
+              if (Array.isArray(parsed)) {
+                choices = parsed.filter((c): c is string => typeof c === 'string');
+              } else err(p.line, 'choices: JSON form must be an array of strings.');
+            } catch {
+              err(p.line, 'choices: does not hold valid JSON.');
+            }
+          } else {
+            choices = choicesRaw.split('|').map((c) => c.trim()).filter(Boolean);
+          }
+        }
+        const answer = str(p, 'answer');
+        if (answer === undefined) {
+          err(p.line, 'quiz needs an answer: quiz "Question?" answer:"Answer".',
+            kind === 'choice' ? 'For kind:choice also give choices:"a|b|c" containing the answer.' : undefined);
+        }
+        const warnings: string[] = [];
+        const quiz: QuizConfig | undefined = answer === undefined || !kindValid
+          ? undefined
+          : normalizeQuiz(
+              {
+                question,
+                kind,
+                ...(choices ? { choices } : {}),
+                answer,
+                ...(str(p, 'hint') !== undefined ? { hint: str(p, 'hint') } : {}),
+                ...(str(p, 'explanation') !== undefined
+                  ? { explanation: str(p, 'explanation') }
+                  : {}),
+              },
+              warnings,
+              'quiz',
+            );
+        for (const message of warnings) {
+          if (quiz) warn(p.line, message);
+          else err(p.line, message);
+        }
+        const shapeKind = choice(p, 'shape', ['rect', 'circle'], 'shape kind');
+        const label = str(p, 'text') ?? str(p, 'label') ?? question;
+        addObject(p, shapeKind ? 'shape' : 'text', label, (o) => {
+          if (shapeKind) o.properties.shape = shapeKind as 'rect' | 'circle';
+          if (quiz) o.properties.quiz = quiz;
+        });
+        break;
+      }
 
       case 'connect': {
         const state = ensurePage(p.line);
@@ -2201,7 +2283,7 @@ const KNOWN_PROPERTY_KEYS = new Set([
   'text', 'points', 'stroke', 'strokeWidth', 'fill', 'color', 'fontSize',
   'shape', 'src', 'alt', 'animation', 'keyframes', 'rotation', 'code',
   'codeTrigger', 'triggers', 'linkedPageId', 'pluginId', 'pluginType',
-  'pluginTitle', 'pluginIcon', 'structure', 'explodedFrom',
+  'pluginTitle', 'pluginIcon', 'structure', 'explodedFrom', 'quiz',
 ]);
 
 function blockSafe(content: string): boolean {
@@ -2408,6 +2490,16 @@ function serializeObject(
   const textIsString = typeof props.text === 'string';
   if (!textIsString && props.text !== undefined) stash('text');
 
+  // A valid authored quiz serializes as a native quiz line (any object
+  // type; non-text/shape types ride in obj-json, type-specific props in
+  // props-json). An invalid quiz config rides in props-json verbatim.
+  const quizWarnings: string[] = [];
+  const quizConfig = props.quiz !== undefined
+    ? normalizeQuiz(props.quiz, quizWarnings)
+    : undefined;
+  const asQuiz = !!quizConfig && quizWarnings.length === 0;
+  if (props.quiz !== undefined && !asQuiz) stash('quiz');
+
   const config = obj.type === 'structure' ? props.structure : undefined;
   const structureUsable = !!config && isRecord(config)
     && typeof config.kind === 'string'
@@ -2437,20 +2529,38 @@ function serializeObject(
       label = textIsString ? props.text : undefined;
       break;
   }
+  if (asQuiz) {
+    command = 'quiz';
+    label = quizConfig!.question;
+  }
   parts.push(command);
   // Structure title is the label; a differing text prop rides along as text:.
   const useBlockLabel = label !== undefined
+    && !asQuiz
     && (obj.type === 'note' || obj.type === 'text')
     && label.includes('\n')
     && blockSafe(label);
   if (label !== undefined && !useBlockLabel) parts.push(quote(label));
-  if (obj.type === 'structure' && textIsString && props.text !== label) {
+  if (obj.type === 'structure' && !asQuiz && textIsString && props.text !== label) {
     parts.push(`text:${quote(props.text as string)}`);
   }
-  if (obj.type === 'image' && textIsString && props.text === '') {
+  if (asQuiz) {
+    const quiz = quizConfig!;
+    parts.push(`answer:${quote(quiz.answer)}`);
+    parts.push(prop('kind', quiz.kind));
+    if (quiz.choices) {
+      const simple = quiz.choices.every((c) => !c.includes('|'));
+      parts.push(`choices:${quote(simple ? quiz.choices.join('|') : JSON.stringify(quiz.choices))}`);
+    }
+    if (quiz.hint !== undefined) parts.push(`hint:${quote(quiz.hint)}`);
+    if (quiz.explanation !== undefined) parts.push(`explanation:${quote(quiz.explanation)}`);
+    if (textIsString && props.text !== label) parts.push(`text:${quote(props.text as string)}`);
+    if (!textIsString && props.text === undefined) parts.push(`text:${quote(label!)}`);
+  }
+  if (!asQuiz && obj.type === 'image' && textIsString && props.text === '') {
     parts.push(`text:${quote('')}`);
   }
-  if (obj.type === 'drawing' && textIsString && props.text === '') {
+  if (!asQuiz && obj.type === 'drawing' && textIsString && props.text === '') {
     parts.push(`text:${quote('')}`);
   }
 
@@ -2471,8 +2581,8 @@ function serializeObject(
     else if (value !== undefined) stash(key);
   };
 
-  if (obj.type === 'image') { stringProp('src', 'src'); stringProp('alt', 'alt'); }
-  if (obj.type === 'drawing') {
+  if (!asQuiz && obj.type === 'image') { stringProp('src', 'src'); stringProp('alt', 'alt'); }
+  if (!asQuiz && obj.type === 'drawing') {
     const points = props.points;
     if (Array.isArray(points)
       && points.every((pt) => isRecord(pt) && Number.isFinite(pt.x) && Number.isFinite(pt.y)
@@ -2482,11 +2592,15 @@ function serializeObject(
     stringProp('stroke', 'stroke');
     numberProp('strokeWidth', 'stroke-width');
   }
-  if (obj.type === 'plugin') {
+  if (!asQuiz && obj.type === 'plugin') {
     stringProp('pluginId', 'plugin-id');
     stringProp('pluginType', 'plugin-type');
     stringProp('pluginTitle', 'plugin-title');
     stringProp('pluginIcon', 'plugin-icon');
+  }
+  if (asQuiz && obj.type === 'shape'
+    && (props.shape === 'rect' || props.shape === 'circle')) {
+    parts.push(prop('shape', props.shape));
   }
   stringProp('fill', 'fill');
   stringProp('color', 'color');
@@ -2494,16 +2608,16 @@ function serializeObject(
   numberProp('rotation', 'rotation');
   // Known keys that do not belong to this object type still round-trip.
   for (const key of ['src', 'alt', 'points', 'stroke', 'strokeWidth', 'pluginId', 'pluginType', 'pluginTitle', 'pluginIcon', 'shape']) {
-    const handled = (obj.type === 'image' && (key === 'src' || key === 'alt'))
+    const handled = !asQuiz && ((obj.type === 'image' && (key === 'src' || key === 'alt'))
       || (obj.type === 'drawing' && ['points', 'stroke', 'strokeWidth'].includes(key))
       || (obj.type === 'plugin' && key.startsWith('plugin'))
-      || (obj.type === 'shape' && key === 'shape');
+      || (obj.type === 'shape' && key === 'shape'));
     if (!handled && props[key] !== undefined && !(key in propsJson)) {
       // shape on a rect/circle is implied by the command word
       if (!(obj.type === 'shape' && key === 'shape')) stash(key);
     }
   }
-  if (obj.type !== 'structure' && props.structure !== undefined) stash('structure');
+  if ((obj.type !== 'structure' || asQuiz) && props.structure !== undefined) stash('structure');
 
   if (obj.visible === false) parts.push('visible:false');
   if (obj.locked === true) parts.push('locked:true');
@@ -2520,7 +2634,7 @@ function serializeObject(
 
   /* structure config */
   let itemLines: string[] = [];
-  if (obj.type === 'structure') {
+  if (obj.type === 'structure' && !asQuiz) {
     if (!structureUsable) {
       if (props.structure !== undefined) stash('structure');
     } else {
@@ -2596,6 +2710,7 @@ function serializeObject(
     objExtra.groupId = obj.groupId;
   }
   if (!Array.isArray(obj.children)) objExtra.children = obj.children;
+  if (asQuiz && obj.type !== 'text' && obj.type !== 'shape') objExtra.type = obj.type;
   const canonicalConnections = page.connections
     .filter((c) => c.fromId === obj.id || c.toId === obj.id)
     .map((c) => c.id);
@@ -2727,6 +2842,7 @@ text "sein und haben — الفعلان الأساسيان" id:title size:34 ani
 structure flow "Satzbau: Verb auf Position 2" id:satzbau direction:horizontal variant:chevron reveal:stagger:250:fade items:"Subjekt|Verb|Rest"
 rect "Ich bin müde." id:beispiel1 fill:#4f6df5
 rect "Du hast Zeit." id:beispiel2 fill:#7c5cff right-of:beispiel1
+quiz "Ich ___ müde." answer:"bin" kind:choice choices:"bin|bist|ist" hint:"مع ich نستخدم bin." id:quiz1
 note id:regel fill:#f7d774 """
 ## القاعدة
 

@@ -125,6 +125,29 @@ export interface ExplodedFrom {
 }
 export type ShapeKind = 'rect' | 'circle';
 
+/**
+ * Quiz Mode (core/quiz.ts): an authored flashcard / multiple-choice /
+ * fill-blank question carried by ANY object type in
+ * `properties.quiz`. Additive optional field, format stays v1.
+ * - flashcard: recall, flip to reveal `answer`.
+ * - choice: pick from `choices` (2–6); `answer` is one of them.
+ * - fill-blank: type the missing word; matched leniently
+ *   (case/umlaut-insensitive, `a|b` / `a/b` alternatives in `answer`).
+ */
+export type QuizKind = 'flashcard' | 'choice' | 'fill-blank';
+
+export interface QuizConfig {
+  question: string;
+  kind: QuizKind;
+  /** Choice kind only: 2–6 options, one of which is `answer`. */
+  choices?: string[];
+  answer: string;
+  /** Shown after answering (why the answer is right). */
+  explanation?: string;
+  /** Shown on demand before answering. */
+  hint?: string;
+}
+
 /** Entrance/ambient animation presets (Phase 5). See core/animation.ts. */
 export type AnimationPreset =
   | 'fade-in'
@@ -347,6 +370,12 @@ export interface ObjectProperties {
    * object is converted back. See ExplodedFrom / core/structureConvert.ts.
    */
   explodedFrom?: ExplodedFrom;
+  /**
+   * Authored Quiz Mode card (any object type may carry one). Validated /
+   * capped on every entry path (import, code, Dommand, backend/MCP) —
+   * see core/quiz.ts normalizeQuiz.
+   */
+  quiz?: QuizConfig;
   [key: string]: unknown;
 }
 

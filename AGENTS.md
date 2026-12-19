@@ -36,6 +36,10 @@ presentation, and extendable with sandboxed code and plugins.
   venn/staircase` is one polished object instead of hand-placed boxes.
   Use `toggles` for "title that expands to explanation/Markdown/workflow/
   page link" content (great for lessons and FAQs).
+- **Quiz cards for learning projects.** Add `quiz "Question" answer:"A"`
+  lines (kind:choice with choices:"a|b|c", kind:fill-blank, or plain
+  flashcard) so 🎓 Quiz Mode can test the learner; toggles, structures,
+  and note-page headings also become cards automatically.
 - **Tell a story.** Add `step` lines so Present reveals the explanation
   beat by beat. Objects in no step are visible from the start (good for
   titles). Add `animate … preset:pop` sparingly for emphasis.
@@ -131,6 +135,7 @@ forward to things defined later in the script.
   structure <kind> "Title" [structure props] [object props]
   item      "Label" [item props]       # attaches to the structure above
   toggle-item "Label" [item props]     # alias of item, for toggles
+  quiz      "Question" answer:"A" [quiz props] [object props]
 
 Common object props:
   id:name  x:n  y:n  w:n  h:n  (aliases width:/height:)
@@ -189,6 +194,23 @@ Item props (item / toggle-item lines, after their structure line):
   item-json:"<json>"      escape hatch for extra item fields
 Items without color: get the studio palette color for their position.
 Inline items: and item lines may be combined; item lines append.
+
+## Quiz cards (🎓 Quiz Mode)
+
+  quiz "Ich ___ müde." answer:"bin" kind:choice choices:"bin|bist|ist" hint:"…" explanation:"…" id:q1
+  quiz "Du ___ Zeit." answer:"hast" kind:fill-blank
+  quiz "Wie sagt man „شكرًا“?" answer:"Danke"      # kind defaults to flashcard
+
+A quiz line creates a text object (its text is the question) carrying an
+authored Quiz Mode card. kind:flashcard|choice|fill-blank (default
+flashcard); choice needs choices:"a|b|c" (2-6 options, answer among
+them; a JSON array string when an option contains |). fill-blank answers
+may list alternatives: answer:"Danke|Vielen Dank". hint:/explanation:
+are optional. Common object props apply (id/x/y/w/h/fill/color/size/…);
+shape:rect|circle makes it a shape block instead of text, and text:"…"
+overrides the visible label when it differs from the question. Quiz Mode
+also builds cards automatically from toggles, structures, and note-page
+headings — author quiz lines for the questions that matter most.
 
 ## Connections, groups, steps, portals
 
@@ -279,6 +301,7 @@ text "sein und haben — الفعلان الأساسيان" id:title size:34 ani
 structure flow "Satzbau: Verb auf Position 2" id:satzbau direction:horizontal variant:chevron reveal:stagger:250:fade items:"Subjekt|Verb|Rest"
 rect "Ich bin müde." id:beispiel1 fill:#4f6df5
 rect "Du hast Zeit." id:beispiel2 fill:#7c5cff right-of:beispiel1
+quiz "Ich ___ müde." answer:"bin" kind:choice choices:"bin|bist|ist" hint:"مع ich نستخدم bin." id:quiz1
 note id:regel fill:#f7d774 """
 ## القاعدة
 
@@ -330,7 +353,9 @@ children, connections, groupId?, visible?, locked?}], connections:
 [{id, fromId, toId, label?}], groups: [{id, name, visible?, locked?}],
 steps?: [{id, title, objectIds, camera?, note?}]}]}`.
 Object types: `text | shape (rect|circle) | note | image | container |
-drawing | plugin | structure`. Exporting any project as
+drawing | plugin | structure`. Any object may carry
+`properties.quiz = {question, kind, choices?, answer, hint?, explanation?}`
+(an authored 🎓 Quiz Mode card; prefer the Dommand `quiz` line). Exporting any project as
 `.dommand.txt` and re-importing it round-trips this model.
 
 ## MCP server (if connected)

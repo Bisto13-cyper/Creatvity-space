@@ -42,6 +42,14 @@ import {
 } from './core/structureConvert';
 import { AssetsModal } from './components/AssetsModal';
 import { DocsView } from './components/DocsView';
+import { QuizMode, type QuizModeFilter } from './components/QuizMode';
+import {
+  buildQuizDeck,
+  germanSampleQuizProject,
+  isDue,
+  loadSrsStore,
+  srsKey,
+} from './core/quiz';
 import { DommandPanel, type DommandApplyMode } from './components/DommandPanel';
 import {
   FileImportModal,
@@ -310,6 +318,12 @@ export default function App() {
   /** 📖 Docs overlay: article id when open, null closed. Project state is
    *  untouched underneath, so closing returns exactly where you were. */
   const [docsArticleId, setDocsArticleId] = useState<string | null>(null);
+  /** 🎓 Quiz Mode overlay. quizNonce remounts it per open (fresh start
+      screen / initial filter); project.id in the key remounts it when
+      the German sample replaces the project underneath. */
+  const [quizOpen, setQuizOpen] = useState(false);
+  const [quizInitialMode, setQuizInitialMode] = useState<QuizModeFilter>('all');
+  const [quizNonce, setQuizNonce] = useState(0);
   /** ⌨️ Dommand panel + 📕/🌐 PDF/HTML import dialog. */
   const [dommandOpen, setDommandOpen] = useState(false);
   const [dommandInitial, setDommandInitial] = useState<string | null>(null);
@@ -3362,6 +3376,7 @@ export default function App() {
     };
     const down = (e: KeyboardEvent) => {
       if (docsArticleId) return; // Docs overlay owns keys (Esc, /)
+      if (quizOpen) return; // 🎓 Quiz overlay owns keys (Esc, Space, 1-4)
       if (e.key === '?' && !isTyping() && !e.metaKey && !e.ctrlKey && !e.altKey && !presenting && !searchOpen) {
         e.preventDefault();
         setDocsArticleId('welcome-tour');
@@ -3456,7 +3471,7 @@ export default function App() {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode, previewStepIndex, playback, exitStepPreview, searchOpen, presenting, goBackPage, animLib, pasteAnimation, showCodeToast, docsArticleId]);
+  }, [store, selectedIds, deleteObjects, duplicateObjects, groupSelection, ungroupSelection, enteredGroupId, page, isVisible, clearSelection, drawMode, toggleDrawMode, previewStepIndex, playback, exitStepPreview, searchOpen, presenting, goBackPage, animLib, pasteAnimation, showCodeToast, docsArticleId, quizOpen]);
 
   const center = (o: StudioObject) => ({
     x: o.position.x + o.size.width / 2,
@@ -3528,6 +3543,36 @@ export default function App() {
   const canUngroup = selectedObjects.some((o) => o.groupId);
   const canvasRect = canvasRef.current?.getBoundingClientRect();
 
+  /* 🎓 Quiz: due-count badge (whole-project deck vs the SRS store).
+     Recomputed when the project changes and when the quiz closes
+     (grading inside it writes the store, not the project). */
+  const quizDueCount = useMemo(() => {
+    try {
+      const storeSrs = loadSrsStore() ?? {};
+      const now = Date.now();
+      // isDue counts new cards as due (core semantics).
+      return buildQuizDeck(project, 'project').filter((card) =>
+        isDue(storeSrs[srsKey(project.id, card.id)], now),
+      ).length;
+    } catch {
+      return 0;
+    }
+    // quizOpen is a deliberate dependency: closing the quiz re-reads SRS.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, quizOpen]);
+  const openQuiz = (mode: QuizModeFilter = 'all') => {
+    setQuizInitialMode(mode);
+    setQuizNonce((n) => n + 1);
+    setQuizOpen(true);
+  };
+  /* Mirror load-sample exactly (snapshot first), then open the quiz. */
+  const loadGermanSampleQuiz = () => {
+    snapshots.takeSnapshot('before-sample');
+    store.loadProject(germanSampleQuizProject());
+    clearSelection();
+    openQuiz('all');
+  };
+
   /* 📖 Docs try-it actions: close docs, then perform/open the real feature.
      Insertions are normal undoable edits; nothing overwrites user content
      (load-sample snapshots first, like the More menu). */
@@ -3590,6 +3635,8 @@ export default function App() {
         setLogoSettings((cur) => ({ ...cur, visible: true }));
         startPresenting();
         break;
+      case 'open-quiz': openQuiz(); break;
+      case 'load-quiz-sample': loadGermanSampleQuiz(); break;
     }
   };
 
@@ -3611,6 +3658,9 @@ export default function App() {
     { id: 'present', title: 'Present', icon: '▶', keywords: 'slideshow story play fullscreen', run: startPresenting },
     { id: 'toggle-logo3d', title: `${logoSettings.visible ? 'Hide' : 'Show'} 3D logo in presentation`, icon: '◆', keywords: 'logo 3d spin floating badge presentation brand movable drag', shortcut: 'L (presenting)', run: () => setLogoSettings((cur) => ({ ...cur, visible: !cur.visible })) },
     { id: 'present-logo3d', title: 'Present with floating 3D logo', icon: '◆', keywords: 'logo 3d spin present badge drag corner', run: () => { setLogoSettings((cur) => ({ ...cur, visible: true })); startPresenting(); } },
+    { id: 'open-quiz', title: 'Open quiz mode', icon: '🎓', keywords: 'quiz flashcards study learn review srs spaced repetition german vocabulary test', run: () => openQuiz() },
+    { id: 'review-due-quiz', title: `Review due quiz cards${quizDueCount > 0 ? ` (${quizDueCount} due)` : ''}`, icon: '🎓', keywords: 'quiz review due srs spaced repetition flashcards study', disabledReason: quizDueCount > 0 ? null : 'No quiz cards are due right now', run: () => openQuiz('due') },
+    { id: 'load-german-quiz-sample', title: 'Load German A1 sample quiz', icon: '🇩🇪', keywords: 'german deutsch a1 sample quiz flashcards sein haben vocabulary learn', run: loadGermanSampleQuiz },
     { id: 'export-json', title: 'Export project JSON', icon: '⬇', keywords: 'download save ves file', run: exportJson },
     { id: 'export-svg', title: 'Export page as SVG', icon: '⬇', keywords: 'download vector image', run: () => void exportPageSvg() },
     { id: 'export-png', title: 'Export page as PNG', icon: '⬇', keywords: 'download raster image picture', run: () => void exportPagePng() },
@@ -4100,6 +4150,18 @@ export default function App() {
               title={onDocumentPage ? 'Note pages hold Markdown, not images' : 'Image assets — upload, insert, and manage library images (or drop/paste onto the canvas)'}
             >
               🖼 Assets
+            </button>
+            <button
+              className={`btn quiz-toolbar-btn ${quizOpen ? 'is-active' : ''}`}
+              onClick={() => openQuiz()}
+              title={quizDueCount > 0 ? `🎓 Quiz Mode — ${quizDueCount} card${quizDueCount === 1 ? '' : 's'} due for review` : '🎓 Quiz Mode — flashcards, choice & fill-blank with spaced repetition'}
+            >
+              🎓 Quiz
+              {quizDueCount > 0 && (
+                <span className="quiz-due-badge" aria-label={`${quizDueCount} due`}>
+                  {quizDueCount}
+                </span>
+              )}
             </button>
             <button
               className="btn present-btn"
@@ -4680,6 +4742,17 @@ export default function App() {
           initialArticleId={docsArticleId}
           onClose={() => setDocsArticleId(null)}
           onTryIt={docsTryIt}
+        />
+      )}
+
+      {quizOpen && (
+        <QuizMode
+          key={`${project.id}-${quizNonce}`}
+          project={project}
+          pageId={page.id}
+          initialMode={quizInitialMode}
+          onClose={() => setQuizOpen(false)}
+          onLoadSample={loadGermanSampleQuiz}
         />
       )}
 

@@ -77,6 +77,10 @@ presentation, and extendable with sandboxed code and plugins.
   venn/staircase\` is one polished object instead of hand-placed boxes.
   Use \`toggles\` for "title that expands to explanation/Markdown/workflow/
   page link" content (great for lessons and FAQs).
+- **Quiz cards for learning projects.** Add \`quiz "Question" answer:"A"\`
+  lines (kind:choice with choices:"a|b|c", kind:fill-blank, or plain
+  flashcard) so 🎓 Quiz Mode can test the learner; toggles, structures,
+  and note-page headings also become cards automatically.
 - **Tell a story.** Add \`step\` lines so Present reveals the explanation
   beat by beat. Objects in no step are visible from the start (good for
   titles). Add \`animate … preset:pop\` sparingly for emphasis.
@@ -125,7 +129,9 @@ children, connections, groupId?, visible?, locked?}], connections:
 [{id, fromId, toId, label?}], groups: [{id, name, visible?, locked?}],
 steps?: [{id, title, objectIds, camera?, note?}]}]}\`.
 Object types: \`text | shape (rect|circle) | note | image | container |
-drawing | plugin | structure\`. Exporting any project as
+drawing | plugin | structure\`. Any object may carry
+\`properties.quiz = {question, kind, choices?, answer, hint?, explanation?}\`
+(an authored 🎓 Quiz Mode card; prefer the Dommand \`quiz\` line). Exporting any project as
 \`.dommand.txt\` and re-importing it round-trips this model.
 
 ## MCP server (if connected)

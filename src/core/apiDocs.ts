@@ -84,7 +84,7 @@ export const STUDIO_API: ApiMember = ns(
       m(
         'create',
         '(spec) → Promise<ObjectSnapshot>',
-        'Create an object. spec.type is required (text/shape/note/image/container/drawing); x/y/width/height/text/fill/color/fontSize/shape/src/stroke/strokeWidth/points/visible/locked/animation/keyframes/rotation/triggers/pageId optional. Returns the new snapshot (use .id).',
+        'Create an object. spec.type is required (text/shape/note/image/container/drawing); x/y/width/height/text/fill/color/fontSize/shape/src/stroke/strokeWidth/points/visible/locked/animation/keyframes/rotation/triggers/quiz/pageId optional. Returns the new snapshot (use .id).',
         {
           example: "const box = await studio.objects.create({ type: 'shape', text: 'Hi', x: 120, y: 120 });",
           snippet: "create({\n  type: '${1:shape}',\n  text: '${2:Text}',\n  x: ${3:120}, y: ${4:120},\n})",
@@ -93,7 +93,7 @@ export const STUDIO_API: ApiMember = ns(
       m(
         'update',
         '(id, patch) → Promise<ObjectSnapshot>',
-        'Patch an object (same fields as create minus type/pageId). id, type, code and codeTrigger are read-only; animation: null / keyframes: null / triggers: null remove them.',
+        'Patch an object (same fields as create minus type/pageId). id, type, code and codeTrigger are read-only; animation: null / keyframes: null / triggers: null / quiz: null remove them.',
         { example: "await studio.objects.update(box.id, { fill: '#0ea47a' });", snippet: 'update(${1:id}, {\n  ${}\n})' },
       ),
       m('remove', '(id) → Promise<{removed}>', 'Delete an object; its connections, story-step entries and singleton groups are pruned.', {
@@ -234,6 +234,11 @@ export const TRIGGER_EVENT_VALUES: EnumValue[] = [
   { value: 'step-enter', detail: 'Revealed by a story step' },
   { value: 'after-delay', detail: 'delayMs after it is revealed' },
 ];
+export const QUIZ_KIND_VALUES: EnumValue[] = [
+  { value: 'flashcard', detail: 'Recall, then flip to reveal the answer' },
+  { value: 'choice', detail: 'Multiple choice (2-6 choices, answer among them)' },
+  { value: 'fill-blank', detail: 'Type the missing word (lenient matching)' },
+];
 export const CODE_TRIGGER_VALUES: EnumValue[] = [
   { value: 'manual', detail: 'Run button only (default)' },
   { value: 'click', detail: 'Clicked during presentation' },
@@ -247,7 +252,8 @@ export type EnumName =
   | 'easing'
   | 'direction'
   | 'codeTrigger'
-  | 'triggerEvent';
+  | 'triggerEvent'
+  | 'quizKind';
 
 export function enumValues(name: EnumName, mode: ApiMode): EnumValue[] {
   switch (name) {
@@ -265,6 +271,8 @@ export function enumValues(name: EnumName, mode: ApiMode): EnumValue[] {
       return CODE_TRIGGER_VALUES;
     case 'triggerEvent':
       return TRIGGER_EVENT_VALUES;
+    case 'quizKind':
+      return QUIZ_KIND_VALUES;
   }
 }
 
@@ -337,13 +345,19 @@ export const CREATE_PROPS: PropDoc[] = [
     "Event-triggered animations (max 8): [{id?, event: 'click'|'hover'|'step-enter'|'after-delay', delayMs?, action: {type: 'animate', targetId?, preset?, keyframes?}}]. targetId is a same-page object (absent = itself); omit preset+keyframes to replay the target's own motion. Fires in presentation; click precedence code > portal > trigger > advance.",
     "triggers: [{\n  event: '${1:click}',\n  action: { type: 'animate', preset: '${2:pulse}' },\n}]",
   ),
+  p(
+    'quiz',
+    'QuizConfig',
+    "Authored Quiz Mode card (any object type): {question (≤500), kind: 'flashcard'|'choice'|'fill-blank', answer (≤500; fill-blank alternatives separated by | or /), choices? (choice kind only: 2-6 options ≤200, answer must be one of them), hint? (≤500), explanation? (≤2000)}. Validated + capped like the 🎓 Quiz authoring UI.",
+    "quiz: {\n  question: '${1:Question?}', kind: '${2:flashcard}', answer: '${3:Answer}',\n}",
+  ),
 ];
 
 /** Properties accepted by studio.objects.update (create minus type/pageId/pluginType). */
 export const UPDATE_PROPS: PropDoc[] = CREATE_PROPS.filter(
   (propDoc) => !['type', 'pageId', 'pluginType'].includes(propDoc.name),
 ).map((propDoc) =>
-  propDoc.name === 'animation' || propDoc.name === 'keyframes' || propDoc.name === 'triggers'
+  propDoc.name === 'animation' || propDoc.name === 'keyframes' || propDoc.name === 'triggers' || propDoc.name === 'quiz'
     ? { ...propDoc, info: `${propDoc.info} Pass null to remove it.` }
     : propDoc,
 );

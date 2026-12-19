@@ -133,6 +133,19 @@ markdown|page|explanation|workflow (default explanation), `content`
 other kinds. Structure title/labels/children/toggle content are searchable
 via `search_library`.
 
+## Quiz cards (🎓 Quiz Mode)
+Any object may carry an authored `quiz` card: {question (≤500), kind:
+flashcard|choice|fill-blank (default flashcard), answer (≤500; fill-blank
+alternatives separated by | or /), choices? (choice only: 2-6 distinct
+options ≤200, answer must be one of them), hint? (≤500), explanation?
+(≤2000)}. Pass it as the `quiz` param on create_object/update_object (or
+in create_objects/create_diagram specs); clear it with clear_quiz=true on
+update_object (in batch specs, quiz: null also clears). Quiz Mode also
+auto-builds cards from toggles, structures, and note-page headings, so
+author quiz cards for the questions that matter most — e.g. a text/shape
+object whose text is the question. Invalid configs are rejected with a
+fix-it message, like structures.
+
 ## Layout sense
 Default block ≈ 200x120; leave ≥40 units between objects; titles at the
 top (y≈40); flow left→right or top→bottom with ~300-unit column spacing.
@@ -211,7 +224,8 @@ command.txt): `project "Name"`, `page "Intro" layout:flow bg:#0f172a`,
 `circle "Start" id:start`, `rect "Idea" right-of:start`,
 `connect start -> idea "becomes"`, `structure cycle "Plan"
 items:"A|B|C"`, `step "Beat" objects:start,idea`, toggles, animation,
-triggers, code blocks, note pages. Omit x:/y: and auto-layout
+triggers, code blocks, note pages, and quiz cards
+(`quiz "Ich ___ müde." answer:"bin" kind:choice choices:"bin|bist|ist"`). Omit x:/y: and auto-layout
 (flow/grid/radial) places objects without overlap — prefer that when
 building blind. Fastest whole-project path: `validate_dommand` the
 script, fix line errors, then `build_from_dommand` creates it in the
@@ -735,6 +749,8 @@ _OBJECT_PARAMS_DOC = (
     "animation), rotation static degrees, triggers event-triggered animations, "
     "code + code_trigger for a Code Studio script "
     "(inert data), linked_page_id to make a container a portal, "
+    "quiz card {question, kind: flashcard|choice|fill-blank, answer, "
+    "choices?, hint?, explanation?} on any object type, "
     "structure config {kind, title, items, options?, reveal?} for type=structure "
     "diagram objects (kinds: cycle flow pyramid radial nested comparison "
     "toggles timeline funnel matrix kanban venn staircase; see "
@@ -828,6 +844,17 @@ def create_object(
     code: str | None = None,
     code_trigger: str | None = None,
     linked_page_id: str | None = None,
+    quiz: Annotated[
+        Any | None,
+        Field(
+            description=(
+                "Authored Quiz Mode card for any object type: {question, "
+                "kind: flashcard|choice|fill-blank, answer, choices? "
+                "(choice only: 2-6 options, answer among them), hint?, "
+                "explanation?}. See get_studio_guide."
+            )
+        ),
+    ] = None,
     structure: Annotated[
         Any | None,
         Field(
@@ -854,7 +881,7 @@ def create_object(
             "visible": visible, "locked": locked, "animation": animation,
             "keyframes": keyframes, "rotation": rotation, "triggers": triggers,
             "code": code, "codeTrigger": code_trigger,
-            "linkedPageId": linked_page_id, "structure": structure,
+            "linkedPageId": linked_page_id, "quiz": quiz, "structure": structure,
         }
     )
 
@@ -873,7 +900,7 @@ def create_object(
         "unchanged. " + _OBJECT_PARAMS_DOC + " Type and id cannot change. "
         "Locked objects refuse updates except locked=false. Use "
         "clear_animation / clear_keyframes / clear_triggers / clear_code / "
-        "clear_linked_page to remove those "
+        "clear_linked_page / clear_quiz to remove those "
         "properties."
     ),
 )
@@ -903,6 +930,17 @@ def update_object(
     code: str | None = None,
     code_trigger: str | None = None,
     linked_page_id: str | None = None,
+    quiz: Annotated[
+        Any | None,
+        Field(
+            description=(
+                "Authored Quiz Mode card for any object type: {question, "
+                "kind: flashcard|choice|fill-blank, answer, choices? "
+                "(choice only: 2-6 options, answer among them), hint?, "
+                "explanation?}. See get_studio_guide."
+            )
+        ),
+    ] = None,
     structure: Annotated[
         Any | None,
         Field(
@@ -923,6 +961,7 @@ def update_object(
     clear_triggers: bool = False,
     clear_code: bool = False,
     clear_linked_page: bool = False,
+    clear_quiz: bool = False,
 ) -> dict[str, Any]:
     _require_scope("write", "update_object")
     spec = _object_spec(
@@ -934,7 +973,7 @@ def update_object(
             "visible": visible, "locked": locked, "animation": animation,
             "keyframes": keyframes, "rotation": rotation, "triggers": triggers,
             "code": code, "codeTrigger": code_trigger,
-            "linkedPageId": linked_page_id, "structure": structure,
+            "linkedPageId": linked_page_id, "quiz": quiz, "structure": structure,
         }
     )
     clear = tuple(
@@ -945,6 +984,7 @@ def update_object(
             ("triggers", clear_triggers),
             ("code", clear_code),
             ("linkedPageId", clear_linked_page),
+            ("quiz", clear_quiz),
         )
         if flag
     )
@@ -1007,7 +1047,7 @@ def create_objects(
             description=(
                 "Array of object specs, each {type, text?, x?, y?, width?, "
                 "height?, fill?, color?, fontSize?, shape?, src?, "
-                "structure? (required for type=structure), ...} "
+                "structure? (required for type=structure), quiz?, ...} "
                 "(snake_case keys like font_size also accepted). Max 100. "
                 "All specs are validated before any object is created."
             )

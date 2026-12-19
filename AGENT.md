@@ -140,6 +140,14 @@ are in workspace units; `position` is the object's top-left corner.
     "pluginIcon": "🟨",          // plugin only: card icon (text only)
     "structure": { /* structure only: whole-diagram config, see
                       "Structures" below; "text" mirrors structure.title */ },
+    "quiz": {                    // optional 🎓 Quiz Mode card (any type);
+      "question": "Ich ___ Student.",  // see "Quiz Mode" below
+      "kind": "fill-blank",      // flashcard | choice | fill-blank
+      "choices": ["der", "die", "das"], // choice only: the options
+      "answer": "bin",           // fill-blank: alternatives separated by |
+      "explanation": "Ich bin Student.", // optional; shown after answering
+      "hint": "sein — مع ich"    // optional; shown on demand
+    },
     "linkedPageId": "page-…"     // container only: portal target page;
                                  // double-click dives in. Must not be the
                                  // container's own page or an ancestor
@@ -404,6 +412,49 @@ config replaces the whole config (no partial item edits; it cannot be
 cleared — delete the object instead) and re-mirrors `text` to the new
 title unless you pass `text` explicitly.
 
+### Quiz Mode (cards, auto-generation, SRS)
+
+🎓 Quiz Mode turns a project into a study session (toolbar **🎓 Quiz**
+with a due-count badge; Ctrl/Cmd+K → *Open quiz mode* / *Review due quiz
+cards* / *Load German A1 sample quiz*). A card lives on any object as
+`properties.quiz` (schema in StudioObject above), authored in the
+Inspector **🎓 Quiz** section: `question`, `kind`
+(`flashcard` | `choice` | `fill-blank`), `choices` (choice only),
+`answer`, optional `explanation` (shown after answering) and `hint`
+(shown on demand). Fill-blank answers are checked tolerantly — case and
+diacritics ignored, ä=ae ö=oe ü=ue ß=ss, alternatives separated by `|`.
+Sessions scope to page or project, filter All / Review due / New,
+shuffle optionally, re-queue wrong answers within the session, and end
+with a score summary (keys: `1`–`4` choose, `Space` flip, `Enter`
+check, `Esc` exit).
+
+**Auto-generated cards** need no authoring and are collected alongside
+authored ones: toggles items → title→content flashcards; structures →
+hide-one / which-belongs choice cards; note-page and note headings →
+flashcards (heading asks, text under it answers). Prefer authored cards
+when the exact tested fact matters (e.g. a grammar gap); rely on
+auto-generation for quick revision of existing lesson pages. The bundled
+**German A1 sample quiz** project (sein/haben, Akkusativ, articles,
+modals; German content, Arabic hints) loads from the quiz empty state,
+Ctrl/Cmd+K, or the Docs try-it — a good shape to imitate.
+
+**Spaced repetition:** grading Again / Hard / Good / Easy schedules the
+next review on a ladder, default **1 / 3 / 7 / 14 / 30 days** (adjustable
+on the quiz start screen), through states New → Learning → Review →
+Mastered. SRS state is **local-only**: `localStorage` `ves.quizSrs.v1`
+in the user's browser, keyed per project + card. It is **not** in the
+project file, exports, or the backend library — never claim review
+progress syncs or travels with a shared project; only the cards do.
+
+**Authoring paths:** Dommand `quiz "Q" answer:"A" kind:choice
+choices:"x|y" hint:".." explanation:".."` creates a text object carrying
+the card, and Dommand export round-trips it. MCP `create_object` /
+`update_object` accept a `quiz` param (no new tool; still 50). Code
+Studio snapshots expose `quiz`, and `objects.create` / `objects.update`
+accept it. When building a lesson for a learner, add quiz cards to the
+key objects (and/or toggles + note headings, which auto-generate) so the
+project is revisable the day it is presented.
+
 ### Code Studio scripts & the `studio` API (v1)
 
 Projects and objects may carry JavaScript: `project.code` (project script,
@@ -449,7 +500,7 @@ await studio.sleep(ms)               // capped at 2000
 Snapshots are `{id, pageId, type, text, position: {x, y}, size: {width,
 height}, fill?, color?, fontSize?, shape?, src?, visible, locked, groupId,
 hasCode, codeTrigger, linkedPageId?, pluginId?, pluginType?, animation?,
-keyframes?, rotation?, triggers?}`
+keyframes?, rotation?, triggers?, quiz?}`
 (`linkedPageId` present only on portal containers; scripts cannot
 create/change portals — the key is rejected in create/update). Page
 snapshots are `{id, name, parentPageId, path, depth, objectCount,
@@ -457,7 +508,8 @@ connectionCount, stepCount}` where `path` is the breadcrumb label
 (`"Journey / Inside DNS"`) and top-level `depth` is 1 — note they expose `hasCode`, never the code source. Create
 `spec`: `{type, pageId?, text?, x?, y?, width?, height?, fill?, color?,
 fontSize?, shape?, src?, stroke?, strokeWidth?, points?, visible?,
-animation?, keyframes?, rotation?, triggers?}`. Update `patch` accepts the same minus `type`/`pageId`.
+animation?, keyframes?, rotation?, triggers?, quiz?}` (`quiz` is the
+🎓 Quiz Mode card — see "Quiz Mode" above). Update `patch` accepts the same minus `type`/`pageId`.
 Host-side validation rejects: unknown/read-only keys (scripts **cannot**
 change `id`, `type`, `code`, or `codeTrigger`), non-finite numbers
 (coordinates clamp to ±100000, sizes to ≤10000), text over 5000 chars,
@@ -620,7 +672,8 @@ and page folders.
   clear), `create_page_group`/`update_page_group` (sidebar folders),
   `create_object`, `update_object` (both take a `structure` config for
   diagram-in-one-object `structure` objects — see "Structures" above;
-  there is no dedicated structure tool), and especially
+  there is no dedicated structure tool — and a `quiz` param for a
+  🎓 Quiz Mode card on the object — see "Quiz Mode" above), and especially
   **`create_diagram`** — objects with `temp_id`s plus connections, story
   `steps` ({title, object_temp_ids/object_ids, note?}), and `groups`
   ({name, object_temp_ids/object_ids}) referencing them, validated

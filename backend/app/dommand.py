@@ -36,6 +36,7 @@ Grammar sketch (see ``EXAMPLE`` for a full script)::
     plugin "Card" id:card plugin-id:my-plugin plugin-type:card plugin-icon:"🧩"
     structure cycle "Plan" id:plan items:"Plan|Build|Learn" accent:#7c5cff center:"Loop" reveal:stagger:250:fade
     structure radial "Topic" items:"Branch: a1, a2 | Other: b1"
+    quiz "Ich ___ müde." answer:"bin" kind:choice choices:"bin|bist|ist" hint:"…" id:q1
     structure toggles "Explore" id:explore reveal:click-steps:pop
     toggle-item "What is this?" content-type:explanation content:"..."
     toggle-item "Notes" content-type:markdown content:\"\"\"
@@ -132,6 +133,7 @@ rect "Root server" id:root right-of:resolver gap:90
 note "## Remember\\n\\nAnswers are **cached**." id:cache below:resolver
 container "Deep dive" id:deep portal:"Resolvers"
 structure cycle "The lookup loop" id:loop items:"Ask|Resolve|Cache|Answer" accent:#7c5cff center:"DNS" reveal:stagger:250:fade
+quiz "What does DNS return?" answer:"An IP address" kind:choice choices:"An IP address|A web page|A password" id:dns-quiz
 connect ask -> resolver "query"
 connect resolver -> root "who knows?"
 group "Query path" members:ask,resolver,root
@@ -163,7 +165,7 @@ markdown """
 _COMMANDS = (
     "project", "page", "page-group", "note-page", "background",
     "circle", "rect", "shape", "text", "note", "image", "container",
-    "drawing", "plugin", "structure", "item", "toggle-item",
+    "drawing", "plugin", "structure", "item", "toggle-item", "quiz",
     "connect", "group", "step", "animate", "keyframes", "trigger",
     "trigger-json", "code", "portal", "markdown", "content",
 )
@@ -171,7 +173,7 @@ _COMMAND_ALIASES = {"pagegroup": "page-group", "folder": "page-group",
                     "conn": "connect", "anim": "animate",
                     "toggle-item": "item"}
 _OBJECT_COMMANDS = ("circle", "rect", "shape", "text", "note", "image",
-                    "container", "drawing", "plugin", "structure")
+                    "container", "drawing", "plugin", "structure", "quiz")
 _LAYOUTS = ("flow", "grid", "radial")
 _PAGE_KINDS = {"canvas": "canvas", "note": "document",
                "document": "document", "doc": "document"}
@@ -936,6 +938,8 @@ class _Parser:
         "structure": {"kind", "items", "direction", "variant", "accent",
                       "center", "show-title", "reveal", "reveal-ms",
                       "reveal-effect", "reveal-order", "structure-json"},
+        "quiz": {"answer", "kind", "choices", "hint", "explanation",
+                 "shape"},
     }
     _OBJECT_CLEARABLE = {"fill", "color", "size", "text", "shape", "src",
                          "alt", "stroke", "stroke-width", "points",
@@ -957,6 +961,18 @@ class _Parser:
             clearable=self._OBJECT_CLEARABLE & allowed)
         obj_type = {"rect": "shape", "circle": "shape"}.get(command, command)
         shape_kind = command if command in ("rect", "circle") else None
+        if command == "quiz":
+            # quiz "Q" answer:"A" creates a text object (text = question);
+            # shape:rect|circle makes it a shape block instead.
+            obj_type = "text"
+            if options.has("shape"):
+                if options.get("shape") in ("rect", "circle"):
+                    obj_type = "shape"
+                    shape_kind = str(options.get("shape"))
+                elif not options.is_clear("shape"):
+                    self.error(st.line,
+                               f'Unknown shape "{options.get("shape")}".',
+                               "shape:rect or shape:circle.")
         structure_kind = None
         if command == "shape" and positional and not positional[0].quoted \
                 and positional[0].text in ("rect", "circle"):
@@ -1746,6 +1762,48 @@ class _Parser:
             config = self._structure_config(decl)
             if config is not None:
                 spec["structure"] = config
+        if decl["command"] == "quiz":
+            question = decl["block_text"] or decl["label"]
+            if not question:
+                self.error(line, "quiz needs a quoted question.",
+                           'Example: quiz "Question?" answer:"Answer"')
+            if not options.has("answer"):
+                self.error(line, "quiz needs an answer.",
+                           'Example: quiz "Question?" answer:"Answer" '
+                           'kind:choice choices:"a|b|c"')
+            choices = None
+            if options.has("choices"):
+                raw_choices = str(options.get("choices"))
+                if raw_choices.lstrip().startswith("["):
+                    try:
+                        parsed = json.loads(raw_choices)
+                        choices = [c for c in parsed if isinstance(c, str)] \
+                            if isinstance(parsed, list) else None
+                        if choices is None:
+                            self.error(line, "choices: JSON form must be "
+                                             "an array of strings.")
+                    except ValueError:
+                        self.error(line, "choices: is not valid JSON.")
+                else:
+                    choices = [c.strip() for c in raw_choices.split("|")
+                               if c.strip()]
+            if question and options.has("answer"):
+                quiz: dict[str, Any] = {
+                    "question": question,
+                    "kind": str(options.get("kind", "flashcard")),
+                    "answer": options.get("answer"),
+                }
+                if choices is not None:
+                    quiz["choices"] = choices
+                for key in ("hint", "explanation"):
+                    if options.has(key):
+                        quiz[key] = options.get(key)
+                try:
+                    spec["quiz"] = domain.validate_quiz(quiz)
+                except ValidationError as err:
+                    self.fail(line, err,
+                              'Example: quiz "Ich ___ müde." answer:"bin" '
+                              'kind:choice choices:"bin|bist|ist"')
         decl.setdefault("portal_ref", None)
         decl.setdefault("portal_id_ref", None)
         decl["children_refs"] = (
@@ -1892,6 +1950,16 @@ class _Parser:
                             domain.validate_structure(value)
                     except ValidationError as err:
                         self.fail(line, err)
+            elif key == "quiz":
+                try:
+                    validated = domain.validate_quiz(value)
+                except ValidationError as err:
+                    self.fail(line, err)
+                else:
+                    if validated is None:
+                        obj["properties"].pop("quiz", None)
+                    else:
+                        obj["properties"]["quiz"] = validated
             elif key == "triggers":
                 if isinstance(value, list):
                     decl["raw_triggers"].extend(value)
@@ -2923,8 +2991,22 @@ class _Exporter:
             for t in triggers)
         code_native = isinstance(props.get("code"), str)
 
+        # A valid authored quiz serializes as a native quiz line (any
+        # object type; non-text/shape types ride in meta-json,
+        # type-specific props in props-json). Invalid quiz -> props-json.
+        quiz = props.get("quiz")
+        quiz_native = None
+        if isinstance(quiz, dict):
+            try:
+                quiz_native = domain.validate_quiz(quiz)
+            except ValidationError:
+                quiz_native = None
         structure = props.get("structure") if obj_type == "structure" else None
-        if obj_type == "structure" and isinstance(structure, dict):
+        if quiz_native is not None:
+            command = "quiz"
+            label = quiz_native["question"]
+            handled.add("quiz")
+        elif obj_type == "structure" and isinstance(structure, dict):
             command = f"structure {structure.get('kind', 'cycle')}"
             title = str(structure.get("title", ""))
             label: str | None = title
@@ -2940,7 +3022,9 @@ class _Exporter:
 
         # Long/multiline text rides in a following text block.
         text_block: str | None = None
-        if obj_type == "structure" and isinstance(structure, dict):
+        if quiz_native is not None:
+            pass  # question rides quoted on the quiz line, however long
+        elif obj_type == "structure" and isinstance(structure, dict):
             text_value = props.get("text")
             if isinstance(text_value, str) and text_value != label:
                 if ("\n" in text_value or len(text_value) > 140) \
@@ -2958,6 +3042,23 @@ class _Exporter:
         parts = [command]
         if label is not None:
             parts.append(_quote(label))
+        if quiz_native is not None:
+            parts.append(f"answer:{_quote(quiz_native['answer'])}")
+            parts.append(f"kind:{quiz_native['kind']}")
+            if quiz_native.get("choices"):
+                choices = quiz_native["choices"]
+                rendered = "|".join(choices) if all(
+                    "|" not in c for c in choices) else json.dumps(
+                        choices, ensure_ascii=False)
+                parts.append(f"choices:{_quote(rendered)}")
+            if quiz_native.get("hint"):
+                parts.append(f"hint:{_quote(quiz_native['hint'])}")
+            if quiz_native.get("explanation"):
+                parts.append(
+                    f"explanation:{_quote(quiz_native['explanation'])}")
+            text_value = props.get("text")
+            if isinstance(text_value, str) and text_value != label:
+                parts.append(f"text:{_quote(text_value)}")
         parts.append(f"id:{alias}")
         parts.append(f"x:{_fmt_num(position.get('x', 120))}")
         parts.append(f"y:{_fmt_num(position.get('y', 120))}")
@@ -2986,7 +3087,9 @@ class _Exporter:
                 parts.append("shape:none")
             elif props["shape"] not in ("rect", "circle"):
                 handled.discard("shape")  # preserve via props-json
-        if obj_type == "image":
+            elif quiz_native is not None:
+                parts.append(f"shape:{props['shape']}")
+        if obj_type == "image" and quiz_native is None:
             for key in ("src", "alt"):
                 handled.add(key)
                 if key in props:
@@ -2996,7 +3099,7 @@ class _Exporter:
                                      else f"alt:{_quote(props[key])}")
                 elif key in defaults:
                     parts.append(f"{key}:none")
-        if obj_type == "drawing":
+        if obj_type == "drawing" and quiz_native is None:
             handled.update({"stroke", "strokeWidth", "points"})
             if "stroke" in props:
                 if props["stroke"] != defaults.get("stroke"):
@@ -3021,7 +3124,7 @@ class _Exporter:
                     handled.discard("points")
             elif "points" in defaults:
                 parts.append("points:none")
-        if obj_type == "plugin":
+        if obj_type == "plugin" and quiz_native is None:
             for key, option in (("pluginId", "plugin-id"),
                                 ("pluginType", "plugin-type"),
                                 ("pluginTitle", "plugin-title"),
@@ -3033,7 +3136,8 @@ class _Exporter:
                                  else f"{option}:{_bare_or_quote(props[key])}")
                 else:
                     parts.append(f"{option}:none")
-        if obj_type == "structure" and isinstance(structure, dict):
+        if obj_type == "structure" and isinstance(structure, dict) \
+                and quiz_native is None:
             parts.extend(self._structure_options(structure))
             item_lines, items_option = self._structure_items(
                 structure, toggles=structure.get("kind") == "toggles")
@@ -3044,7 +3148,8 @@ class _Exporter:
                     if cid in aliases]
         if children:
             parts.append(f"children:{','.join(children)}")
-        if obj_type == "container" and props.get("linkedPageId"):
+        if obj_type == "container" and props.get("linkedPageId") \
+                and quiz_native is None:
             handled.add("linkedPageId")
             target = self.page_alias.get(str(props["linkedPageId"]))
             if target:
@@ -3080,6 +3185,11 @@ class _Exporter:
         extra_meta = {k: v for k, v in obj.items() if k not in {
             "id", "type", "position", "size", "properties", "children",
             "connections", "groupId", "visible", "locked", "_dommand_alias"}}
+        if quiz_native is not None and (
+                obj_type not in ("text", "shape")
+                or (obj_type == "shape"
+                    and props.get("shape") not in ("rect", "circle"))):
+            extra_meta["type"] = obj_type
         if extra_meta:
             parts.append(_json_option("meta-json", extra_meta))
 

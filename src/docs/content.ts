@@ -40,7 +40,9 @@ export type TryItActionId =
   | 'theme-leklaro'
   | 'theme-dark'
   | 'theme-light'
-  | 'present-logo';
+  | 'present-logo'
+  | 'open-quiz'
+  | 'load-quiz-sample';
 
 export const TRY_IT_ACTIONS: TryItActionId[] = [
   'load-sample', 'present', 'add-text', 'draw', 'add-note-page', 'add-canvas-page',
@@ -49,6 +51,7 @@ export const TRY_IT_ACTIONS: TryItActionId[] = [
   'open-marketplace', 'open-library', 'export-json', 'backup', 'import',
   'zoom-fit', 'open-dommand', 'download-agents', 'reset-layout',
   'theme-leklaro', 'theme-dark', 'theme-light', 'present-logo',
+  'open-quiz', 'load-quiz-sample',
 ];
 
 export interface DocsCategory {
@@ -83,6 +86,7 @@ export const DOCS_CATEGORIES: DocsCategory[] = [
   { id: 'connections', icon: '➡️', title: 'Connections', blurb: 'Arrows that follow your objects.' },
   { id: 'structures', icon: '🎨', title: 'Structures & Customization', blurb: '13 diagram-in-one-object structures and toggles.' },
   { id: 'animation', icon: '🎬', title: 'Animation & presentation', blurb: 'Presets, keyframes, triggers, story steps, presenting.' },
+  { id: 'quiz', icon: '🎓', title: 'Quiz & learning', blurb: 'Flashcards, choice & fill-blank cards, spaced repetition.' },
   { id: 'assets', icon: '🖼', title: 'Images & assets', blurb: 'Upload, drop, paste and manage images.' },
   { id: 'search-commands', icon: '⌘', title: 'Search & command palette', blurb: 'Find anything; run any action by typing.' },
   { id: 'code', icon: '💻', title: 'Code Studio', blurb: 'Sandboxed JavaScript and the studio API.' },
@@ -109,6 +113,7 @@ export const FEATURE_CHECKLIST: string[] = [
   'structure-reveal', 'saved-structures',
   'animation-presets', 'story-steps-present', 'keyframe-timeline', 'curve-editor',
   'animation-copy-library', 'event-triggers',
+  'quiz-mode', 'quiz-authoring', 'quiz-srs',
   'images-assets', 'search', 'command-palette',
   'code-studio', 'studio-api', 'code-triggers-security',
   'plugins-basics', 'marketplace', 'publish-plugin', 'plugin-examples',
@@ -126,7 +131,7 @@ export const DOCS_ARTICLES: DocsArticle[] = [
   a({ id: 'welcome-tour', category: 'getting-started', icon: '👋', title: 'Welcome — what is Leklaro?',
     keywords: 'intro overview everything is an object explanation workspace',
     summary: 'Leklaro — ideas, unfolded — is a programmable, local-first workspace for building beautiful, structured, interactive explanations. Everything is an object: text, shapes, notes, images, drawings, structures — organized into pages, connected, animated, presented, and extendable with code, plugins, and AI agents.',
-    steps: ['Explore the sample project that loads on first open.', 'Press ▶ Present to see it as a story.', 'Double-click the ⤵ Dive inside DNS portal to enter a nested page.', 'Open 🎨 Customization and build a diagram as one object.', 'Press Ctrl/Cmd+K and type > to see every action as a command.'],
+    steps: ['Explore the sample project that loads on first open.', 'Press ▶ Present to see it as a story.', 'Double-click the ⤵ Dive inside DNS portal to enter a nested page.', 'Open 🎨 Customization and build a diagram as one object.', 'Press 🎓 Quiz to turn your pages into flashcards with spaced repetition.', 'Press Ctrl/Cmd+K and type > to see every action as a command.'],
     example: 'The sample “How the Internet Works” uses connections, a grouped pyramid, a markdown note, drawing, animation, story steps, a portal, toggles, and a designed background — a tour of the whole app in one project.',
     tips: ['Leklaro was formerly called Visual Explanation Studio; your projects, storage keys, and file format are unchanged.', 'Your work autosaves locally on every edit, even with no backend running.', 'Press ? anywhere (outside a text field) to reopen these docs.'],
     tryIt: { action: 'present', label: '▶ Present the sample' }, related: ['sample-project', 'interface-map'] }),
@@ -140,7 +145,7 @@ export const DOCS_ARTICLES: DocsArticle[] = [
   a({ id: 'interface-map', category: 'getting-started', icon: '🗺️', title: 'Interface map',
     keywords: 'toolbar sidebar inspector panels layout where buttons',
     summary: 'Toolbar on top (actions), left panel (pages + add objects + plugin tools), canvas in the middle, right panel (layers, story steps, inspector), status bar at the bottom. Panels can dock, float, hide, and resize.',
-    steps: ['Left panel: switch/add pages, add objects, run plugin tools.', 'Right panel: reorder layers, build story steps, edit the selected object — or page settings when nothing is selected.', 'Toolbar: undo/redo, group, draw, panels, search/commands, Code, Timeline, Customization, Plugins, Assets, Present, zoom, Library, Save, Export, Import, Docs.', 'Bottom drawers: Code Studio and the keyframe Timeline.'],
+    steps: ['Left panel: switch/add pages, add objects, run plugin tools.', 'Right panel: reorder layers, build story steps, edit the selected object — or page settings when nothing is selected.', 'Toolbar: undo/redo, group, draw, panels, search/commands, Code, Timeline, Customization, 🎓 Quiz (badge = cards due), Plugins, Assets, Present, zoom, Library, Save, Export, Import, Docs.', 'Bottom drawers: Code Studio and the keyframe Timeline.'],
     example: 'Select any object and watch the right panel become its inspector; click empty canvas and it becomes Page settings (background, folder).',
     tips: ['Sections collapse via their chevrons and remember your choice.', 'On tablets panels become edge-tab drawers so the canvas gets the screen.'],
     related: ['panels', 'tablet-touch'] }),
@@ -356,6 +361,48 @@ export const DOCS_ARTICLES: DocsArticle[] = [
     tips: ['Hover never fires while editing. Unplayable triggers fall through so the story never sticks.'],
     related: ['story-steps-present', 'code-triggers-security'] }),
 
+  /* ---------------- Quiz & learning ---------------- */
+  a({ id: 'quiz-mode', category: 'quiz', icon: '🎓', title: 'Quiz Mode — learn from your own pages',
+    keywords: 'quiz flashcards flashcard choice multiple fill blank fill-in session review due shuffle score hint explanation grading german sample study learn test',
+    summary: '🎓 Quiz turns a project into a study session: flashcards you flip, multiple-choice cards with instant feedback, and fill-blank cards you type the answer into — authored on objects or auto-generated from toggles, structures, and note headings. A badge on the toolbar button counts cards due for review.',
+    steps: ['Toolbar 🎓 Quiz (or Ctrl/Cmd+K → Open quiz mode; Review due quiz cards jumps straight to what is due). The badge is your due count.', 'On the start screen pick scope (this page or the whole project), deck (All / Review due / New), and shuffle on or off — then start.', 'Flashcards: recall first, then flip to check. Choice: pick an option for instant right/wrong feedback. Fill-blank: type the missing word and check it.', 'Stuck? Take the hint before answering; after answering, read the explanation if the card has one.', 'Grade yourself Again / Hard / Good / Easy — that sets when the card comes back (see Spaced repetition). Wrong answers re-queue inside the same session, so you meet them again before you finish.', 'The end screen scores the session. Esc exits at any point; grades you already gave are kept.'],
+    example: 'No cards yet? The empty state offers Load German A1 sample quiz — sein/haben, Akkusativ, articles, and modal verbs, German content with Arabic hints (also a Ctrl/Cmd+K command). Load it, flip through it, then author cards on your own lesson pages the same way.',
+    tips: ['Keys: 1–4 pick a choice, Space flips a flashcard, Enter checks a typed answer, Esc exits.', 'Fill-blank checking is forgiving: case and diacritics are ignored, ä/ö/ü/ß also accept ae/oe/ue/ss, and a card can list alternatives separated by | — so “schon”, “schön”, and “schoen” can all pass.', 'Cards come from the project itself, so a lesson you present today is the deck you revise tomorrow — no separate flashcard app to keep in sync.'],
+    table: { head: ['Card kind', 'You do', 'Feedback'], rows: [
+      ['Flashcard', 'Recall, then flip (Space)', 'Answer + explanation, then grade yourself'],
+      ['Choice', 'Pick 1 of the options (keys 1–4)', 'Instant right/wrong, correct option shown'],
+      ['Fill-blank', 'Type the missing word (Enter checks)', 'Tolerant match: case/diacritics, ä=ae, alternatives with |'],
+    ] },
+    tryIt: { action: 'open-quiz', label: '🎓 Open Quiz Mode' }, related: ['quiz-authoring', 'quiz-srs'] }),
+  a({ id: 'quiz-authoring', category: 'quiz', icon: '✍️', title: 'Author quiz cards (+ auto-generated ones)',
+    keywords: 'author create quiz card inspector question answer choices hint explanation dommand mcp code studio auto generate toggles structures headings flashcards',
+    summary: 'Any object can carry a quiz card — question, kind (flashcard / choice / fill-blank), choices, answer, optional hint and explanation — authored in the Inspector 🎓 Quiz section. You do not have to write every card by hand: toggles, structures, and note headings generate cards automatically.',
+    steps: ['Select an object → Inspector 🎓 Quiz → add a card: write the question, pick the kind, give the answer (plus choices for choice cards), and optionally a hint and an explanation.', 'Flashcard: question on the front, answer on the back. Choice: list the options, mark the answer. Fill-blank: the question has the gap, the answer is what belongs in it — separate accepted alternatives with |.', 'Hints are shown on demand during a session; explanations appear after answering, so write the “why” there, not in the question.', 'Nothing to author? Open 🎓 Quiz anyway — auto-generated cards (table below) are collected from the page/project alongside your authored ones.', 'Agents and scripts can author too: Dommand has a quiz command (below), MCP create_object/update_object accept a quiz param, and Code Studio snapshots expose quiz while create/update accept it.'],
+    example: 'Put a fill-blank card on the sentence object “Ich ___ Student.” with answer “bin”, an Arabic hint, and the explanation “Ich bin Student.” — present the lesson, then quiz it from the same page.',
+    tips: ['One card per object keeps cards attached to the content they test — move, group, duplicate, or export the object and its card travels with it, including Dommand export round-trips.', 'Auto-generated cards need no setup, but authored cards test exactly what you intend; mix both and use scope/deck filters to study one page at a time.', 'Keep questions answerable from memory: a good card has one clear answer, and the hint nudges without giving it away.'],
+    code: 'quiz "Ich ___ Student." answer:"bin" kind:fill-blank hint:"sein — مع ich" explanation:"Ich bin Student. — مع ich نستخدم bin."\nquiz "Welcher Artikel? ___ Hund" answer:"der" kind:choice choices:"der|die|das" hint:"Hund ist maskulin." explanation:"der Hund"\nquiz "Wie heißt du?" answer:"Ich heiße …" kind:flashcard hint:"الاسم بعد heiße"',
+    table: { head: ['Auto-generated from', 'Card you get'], rows: [
+      ['Toggles item', 'Flashcard: title asks, its content answers'],
+      ['Structure items', 'Choice cards: hide-one (which item is missing?) and which-belongs (which item fits this structure?)'],
+      ['Note-page / note headings', 'Flashcard: heading asks, the text under it answers'],
+      ['Object with 🎓 Quiz card', 'Your authored flashcard / choice / fill-blank, exactly as written'],
+    ] },
+    related: ['quiz-mode', 'toggles', 'dommand-commands'] }),
+  a({ id: 'quiz-srs', category: 'quiz', icon: '🗓️', title: 'Spaced repetition (SRS) & the review ladder',
+    keywords: 'srs spaced repetition review due ladder interval days again hard good easy grading new learning review mastered retention memory schedule german a1 sample',
+    summary: 'Grading a card schedules its next review on an adjustable ladder — by default 1, 3, 7, 14, then 30 days — so cards you know return rarely and cards you miss return soon. Cards move through New → Learning → Review → Mastered, and the 🎓 toolbar badge counts what is due today.',
+    steps: ['After each card, grade honestly: Again (forgot it), Hard (barely), Good (recalled), Easy (instant). Wrong answers also re-queue within the session.', 'Again brings the card back at the shortest step; Hard advances slowly; Good climbs the ladder; Easy climbs fastest toward Mastered.', 'Adjust the ladder intervals on the quiz start screen if 1/3/7/14/30 days does not match your pace — shorter for exam week, longer for maintenance.', 'Start a session with Review due (start screen, or Ctrl/Cmd+K → Review due quiz cards) to clear today’s queue; New studies only unseen cards; All mixes everything.', 'Check the badge before you close the app: zero due means today’s revision is done.'],
+    example: 'Load the German A1 sample quiz, grade “Ich ___ Student.” Good on day one, and it returns in 1 day, then 3, 7, 14, 30 — each successful recall stretches the gap, while an Again drops it back to frequent review until it sticks.',
+    tips: ['Honest limit: SRS progress is per-browser, not in the project file. It lives in this browser’s localStorage (ves.quizSrs.v1, keyed per project + card), so sharing or exporting a project shares its cards but not your review history, and another browser/device starts fresh.', 'Grade for recall, not recognition: if you only knew it after flipping or seeing the choices, that is Hard at best.', 'Small daily Review-due sessions beat one long cram — the ladder only works if due cards actually get reviewed.'],
+    table: { head: ['Ladder step (default)', 'Meaning'], rows: [
+      ['1 day', 'First review after learning a card'],
+      ['3 days', 'Still fragile — confirm it stuck'],
+      ['7 days', 'One week: real retention check'],
+      ['14 days', 'Two weeks: moving toward long-term memory'],
+      ['30 days', 'Monthly maintenance; sustained success = Mastered'],
+    ] },
+    tryIt: { action: 'load-quiz-sample', label: '🎓 Load German A1 sample quiz' }, related: ['quiz-mode', 'quiz-authoring'] }),
+
   /* ---------------- Assets ---------------- */
   a({ id: 'images-assets', category: 'assets', icon: '🖼', title: 'Images & asset manager',
     keywords: 'image upload drop paste asset alt replace dedupe placeholder svg rejected',
@@ -526,7 +573,7 @@ export const DOCS_ARTICLES: DocsArticle[] = [
     keywords: 'keyboard shortcuts hotkeys keys ctrl cmd shift alt esc space',
     summary: 'Every shortcut in the studio. The command palette (Ctrl+K, then >) runs all of these by name if you forget one.',
     steps: ['Ctrl/Cmd+K — search + commands (> = commands only). ? — open these docs.', 'Ctrl+Z / Ctrl+Shift+Z — undo/redo. Ctrl+G / Ctrl+Shift+G — group/ungroup.', 'P — draw. [ ] — panels. Alt+← — back a page. Esc — close/exit layer by layer.'],
-    example: 'In presentation: →/Space next, ← prev, Home/End jump, L toggles the floating 3D logo (+/− resizes it), Esc exit.',
+    example: 'In presentation: →/Space next, ← prev, Home/End jump, L toggles the floating 3D logo (+/− resizes it), Esc exit. In Quiz Mode: 1–4 choose, Space flips, Enter checks, Esc exits.',
     table: { head: ['Keys', 'Action'], rows: [
       ['Ctrl/Cmd+K', 'Search + command palette (> = commands only; ↑↓ + Enter)'],
       ['?', 'Open Docs (this tab)'],
@@ -545,6 +592,7 @@ export const DOCS_ARTICLES: DocsArticle[] = [
       ['P · Esc', 'Draw mode · exit draw/connect/group/preview'],
       ['Present: ←/→/Space · Home/End · Esc', 'Prev/next · first/last · exit'],
       ['Present: L · + / −', 'Show/hide floating 3D logo · resize it (drag to move, double-click snaps to a corner)'],
+      ['Quiz: 1–4 · Space · Enter · Esc', 'Pick a choice · flip flashcard · check typed answer · exit quiz'],
       ['Code Studio: Ctrl/Cmd+Enter · Tab', 'Run script · indent'],
       ['Timeline: Space · ←/→ · Del', 'Play/pause · nudge playhead · delete keyframe'],
       ['Delete / Backspace', 'Delete selection (locked kept)'],

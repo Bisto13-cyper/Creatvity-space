@@ -97,6 +97,15 @@ MAX_STRUCTURE_CHILD_LABEL = 80
 MAX_TOGGLE_CONTENT = 4_000
 MAX_TOGGLE_STEPS = 10
 MAX_STRUCTURE_ICON = 8
+# Quiz Mode (properties.quiz on any object type); mirror core/quiz.ts.
+QUIZ_KINDS = ("flashcard", "choice", "fill-blank")
+MAX_QUIZ_QUESTION = 500
+MAX_QUIZ_ANSWER = 500
+MAX_QUIZ_CHOICE = 200
+MAX_QUIZ_CHOICES = 6
+MAX_QUIZ_EXPLANATION = 2_000
+MAX_QUIZ_HINT = 500
+_QUIZ_KEYS = {"question", "kind", "choices", "answer", "explanation", "hint"}
 
 # Same defaults as the frontend (src/core/project.ts createObject).
 _TYPE_DEFAULTS: dict[str, dict[str, Any]] = {
@@ -157,7 +166,7 @@ _SPEC_KEYS = {
     "text", "alt", "x", "y", "width", "height", "position", "size", "fill", "color",
     "fontSize", "shape", "src", "stroke", "strokeWidth", "points", "visible",
     "locked", "animation", "keyframes", "rotation", "triggers", "code", "codeTrigger",
-    "linkedPageId", "structure",
+    "linkedPageId", "structure", "quiz",
 }
 
 _COLOR_RE = re.compile(
@@ -820,6 +829,100 @@ def validate_structure(value: Any) -> dict[str, Any]:
     return config
 
 
+def validate_quiz(value: Any) -> dict[str, Any] | None:
+    """Validate + normalize an authored quiz card, or None to clear.
+
+    Mirrors normalizeQuiz in src/core/quiz.ts, strict like
+    validate_structure: anything the app would drop, truncate, or repair
+    on import is an error here with a fix-it message. The frontend's
+    fills are kept: missing kind -> "flashcard", answer canonicalized to
+    the matching choice's exact text, empty hint/explanation omitted.
+    Shape: {question (<=500), kind: flashcard|choice|fill-blank,
+    answer (<=500), choices? (choice only: 2-6 distinct options <=200,
+    answer among them), hint? (<=500), explanation? (<=2000)}.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValidationError(
+            '"quiz" must be an object {question, kind, answer, choices?, '
+            f'hint?, explanation?}} or null to clear, got {value!r}.'
+        )
+    unknown = sorted(set(value) - _QUIZ_KEYS)
+    if unknown:
+        raise ValidationError(
+            f'Unknown key(s) {", ".join(unknown)} in quiz. Valid keys: '
+            + ", ".join(sorted(_QUIZ_KEYS))
+            + "."
+        )
+    kind = value.get("kind", "flashcard")
+    if kind not in QUIZ_KINDS:
+        raise ValidationError(
+            f'"quiz.kind" must be one of: {", ".join(QUIZ_KINDS)}; got {kind!r}.'
+        )
+    if "question" not in value:
+        raise ValidationError('"quiz.question" is required.')
+    if "answer" not in value:
+        raise ValidationError('"quiz.answer" is required.')
+    quiz: dict[str, Any] = {
+        "question": _structure_text(
+            value["question"], "quiz.question", MAX_QUIZ_QUESTION, required=True
+        ),
+        "kind": kind,
+    }
+    answer = _structure_text(
+        value["answer"], "quiz.answer", MAX_QUIZ_ANSWER, required=True
+    )
+    if kind == "choice":
+        raw_choices = value.get("choices")
+        if not isinstance(raw_choices, list):
+            raise ValidationError(
+                '"quiz.choices" must be an array of 2-6 option strings '
+                'for kind "choice".'
+            )
+        if len(raw_choices) < 2 or len(raw_choices) > MAX_QUIZ_CHOICES:
+            raise ValidationError(
+                f'"quiz.choices" needs 2-{MAX_QUIZ_CHOICES} options; '
+                f"got {len(raw_choices)}."
+            )
+        choices = [
+            _structure_text(entry, f"quiz.choices[{i}]", MAX_QUIZ_CHOICE,
+                            required=True)
+            for i, entry in enumerate(raw_choices)
+        ]
+        seen: set[str] = set()
+        for choice in choices:
+            if choice.lower() in seen:
+                raise ValidationError(
+                    f'Duplicate choice "{choice}" in quiz.choices; '
+                    "options must be distinct."
+                )
+            seen.add(choice.lower())
+        match = next(
+            (c for c in choices if c.lower() == answer.lower()), None
+        )
+        if match is None:
+            raise ValidationError(
+                f'"quiz.answer" "{answer}" is not one of the choices '
+                f'({", ".join(choices)}). The answer must match an option.'
+            )
+        quiz["choices"] = choices
+        answer = match  # canonicalize to the choice text, like the app
+    elif value.get("choices") is not None:
+        raise ValidationError(
+            f'"quiz.choices" is only allowed for kind "choice"; '
+            f'this quiz kind is "{kind}". Remove it.'
+        )
+    quiz["answer"] = answer
+    for field, limit in (("explanation", MAX_QUIZ_EXPLANATION),
+                         ("hint", MAX_QUIZ_HINT)):
+        if value.get(field) is not None:
+            text = _structure_text(value[field], f"quiz.{field}", limit)
+            if text:
+                quiz[field] = text
+    return quiz
+
+
 def normalize_spec(raw: Any, *, context: str = "object") -> dict[str, Any]:
     """Validate spec keys and canonicalize aliases. Values checked later."""
     if not isinstance(raw, dict):
@@ -833,7 +936,9 @@ def normalize_spec(raw: Any, *, context: str = "object") -> dict[str, Any]:
                 + ", ".join(sorted(_SPEC_KEYS))
                 + ". (id and type cannot be set this way.)"
             )
-        if value is not None:
+        if value is not None or canonical == "quiz":
+            # quiz:null clears an authored card on update (validate_quiz
+            # maps None to a clear); other nulls mean "leave unchanged".
             spec[canonical] = value
     return spec
 
@@ -932,6 +1037,8 @@ def _spec_properties(
         # layers/search/inspector have a plain label (see core/types.ts).
         if "text" not in spec:
             props["text"] = props["structure"]["title"]
+    if "quiz" in spec:
+        props["quiz"] = validate_quiz(spec["quiz"])  # None = clear
     return props
 
 
@@ -1105,7 +1212,8 @@ def apply_object_patch(
 ) -> dict[str, Any]:
     """Apply a validated patch to an existing object in place.
 
-    ``clear`` names properties to remove (animation/keyframes/triggers/code/linkedPageId).
+    ``clear`` names properties to remove (animation/keyframes/triggers/code/linkedPageId/quiz);
+    passing ``quiz: null`` in the spec clears the authored quiz card too.
     A structure object's config is replaced wholesale by passing a new
     ``structure`` (never cleared — delete the object instead). Locked
     objects refuse everything except unlocking (locked=false), mirroring

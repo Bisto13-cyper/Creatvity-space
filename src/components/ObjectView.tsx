@@ -5,6 +5,7 @@ import { parseAssetRef, resolveImageSrc } from '../core/assets';
 import { renderMarkdown } from '../core/markdown';
 import { strokePath } from '../core/drawing';
 import { triggersOf } from '../core/triggers';
+import { normalizeQuiz } from '../core/quiz';
 import { StructureView } from './StructureView';
 import { normalizeStructure } from '../core/structures';
 import type { RevealProgress } from '../core/structureReveal';
@@ -243,6 +244,7 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
   };
 
   const hasCode = typeof p.code === 'string' && p.code.trim().length > 0;
+  const quiz = normalizeQuiz(p.quiz);
   const clickTrigger = hasCode && p.codeTrigger === 'click';
   const animTriggers = triggersOf(object);
   const hasAnimTrigger = animTriggers.length > 0;
@@ -267,6 +269,14 @@ export const ObjectView = memo(function ObjectView({ object, selected, connectSo
       {hasAnimTrigger && (
         <span className="obj-trigger-badge" title={triggerTitle}>
           ⚡{animTriggers.length}
+        </span>
+      )}
+      {quiz && (
+        <span
+          className="obj-quiz-badge"
+          title={`🎓 Quiz card (${quiz.kind}) — study it via 🎓 Quiz in the toolbar; edit in the inspector`}
+        >
+          🎓
         </span>
       )}
       {hasCode && (
